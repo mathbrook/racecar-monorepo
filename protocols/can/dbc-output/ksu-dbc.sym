@@ -25,35 +25,52 @@ Sig="VCU_AIN10_VOLTAGE" unsigned 16 /u:"bits" /max:65535 /min:0 // VCU pcb non s
 Sig="RPM_FL" unsigned 32 /u:"rpm" /f:0.01 /max:4294967296 /min:0 // front left wheel speed sensor
 Sig="RPM_FR" unsigned 32 /u:"rpm" /f:0.01 /max:4294967296 /min:0 // front right wheel speed sensor
 Sig="VCU_IMD_OK_HIGH" unsigned 1 /max:255 /min:0 // IMD status, high = good
-Sig="VCU_SHUTDOWN_B_OK_HIGH" unsigned 1 /max:255 /min:0 // (UNUSED) Shutdown loop voltage at point D, high = good
-Sig="VCU_BMS_OK_HIGH" unsigned 1 /max:255 /min:0 // BMS status, high = good
-Sig="VCU_SHUTDOWN_C_OK_HIGH" unsigned 1 /max:255 /min:0 // (UNUSED) Shutdown loop voltage at point C, high = good
-Sig="VCU_BSPD_OK_HIGH" unsigned 1 /max:255 /min:0 // BSPD status, high = good (latched)
-Sig="VCU_SHUTDOWN_D_OK_HIGH" unsigned 1 /max:255 /min:0 // (UNUSED) Shutdown loop voltage at point D, high = good
-Sig="VCU_SOFTWARE_OK_HIGH" unsigned 1 /max:255 /min:0 // (UNUSED) VCU heartbeat status, high = good
-Sig="VCU_SHUTDOWN_E_OK_HIGH" unsigned 1 /max:255 /min:0 // (UNUSED) Shutdown loop voltage at point E, high = good
-Sig="VCU_ACCEL_IMPLAUSIBLE" unsigned 1 /max:255 /min:0
-Sig="VCU_BRAKE_IMPLAUSIBLE" unsigned 1 /max:255 /min:0
-Sig="VCU_BRAKE_ACTIVE" unsigned 1 /max:255 /min:0
-Sig="VCU_BSPD_CURRENT_HIGH" unsigned 1 /max:255 /min:0
-Sig="VCU_BSPD_BRAKE_HIGH" unsigned 1 /max:255 /min:0
-Sig="VCU_ACCEL_BRAKE_IMPLAUSIBLE" unsigned 1 /max:255 /min:0
-Sig="VCU_STATEMACHINE_STATE" unsigned 3 /max:255 /min:0 // 0 = STARTUP, 1 = TS NOT ACTIVE, 2 = TS ACTIVE, 3 = ENABLING INVERTER, 4 = WAIT RTD SOUND, 5=RTD
-Sig="VCU_INVERTER_POWERED" unsigned 1 /max:255 /min:0
-Sig="VCU_ENERGY_METER_PRESENT" unsigned 1 /max:255 /min:0
-Sig="VCU_ACTIVATE_BUZZER" unsigned 1 /max:255 /min:0
-Sig="VCU_SOFTWARE_OK" unsigned 1 /max:255 /min:0
-Sig="VCU_LAUNCH_CONTROL_ACTIVE" unsigned 1 /max:255 /min:0
-Sig="MAX_TORQUE" unsigned 8 /max:255 /min:0
-Sig="TORQUE_MODE" unsigned 8 /max:255 /min:0
-Sig="DISTANCE_TRAVELLED" unsigned 16 /max:65535 /min:0
-Sig="vcu_fw_version" unsigned 32
-Sig="dash_button1status" unsigned 1
-Sig="dash_button2status" unsigned 1
-Sig="dash_button3status" unsigned 1
-Sig="dash_button4status" unsigned 1
-Sig="dash_button5status" unsigned 1
-Sig="dash_button6status" unsigned 1
+Sig="VCU_SHUTDOWN_B_OK_HIGH" bit 1 /max:1 /min:0 // (UNUSED) Shutdown loop voltage at point D, high = good
+Sig="VCU_BMS_OK_HIGH" bit 1 /max:1 /min:0 // BMS status, high = good
+Sig="VCU_SHUTDOWN_C_OK_HIGH" bit 1 /max:1 /min:0 // (UNUSED) Shutdown loop voltage at point C, high = good
+Sig="VCU_BSPD_OK_HIGH" bit 1 /max:1 /min:0 // BSPD status, high = good (latched)
+Sig="VCU_SHUTDOWN_D_OK_HIGH" bit 1 /max:1 /min:0 // (UNUSED) Shutdown loop voltage at point D, high = good
+Sig="VCU_SOFTWARE_OK_HIGH" bit 1 /max:1 /min:0 // (UNUSED) VCU heartbeat status, high = good
+Sig="VCU_SHUTDOWN_E_OK_HIGH" bit 1 /max:1 /min:0 // (UNUSED) Shutdown loop voltage at point E, high = good
+Sig="VCU_ACCEL_IMPLAUSIBLE" bit 1 /max:1 /min:0
+Sig="VCU_BRAKE_IMPLAUSIBLE" bit 1 /max:1 /min:0
+Sig="VCU_BRAKE_ACTIVE" bit 1 /max:1 /min:0
+Sig="VCU_BSPD_CURRENT_HIGH" bit 1 /max:1 /min:0
+Sig="VCU_BSPD_BRAKE_HIGH" bit 1 /max:1 /min:0
+Sig="VCU_ACCEL_BRAKE_IMPLAUSIBLE" bit 1 /max:1 /min:0
+Sig="VCU_STATEMACHINE_STATE" unsigned 3 /max:7 /min:0 // 0 = STARTUP, 1 = TS NOT ACTIVE, 2 = TS ACTIVE, 3 = ENABLING INVERTER, 4 = WAIT RTD SOUND, 5=RTD
+Sig="VCU_INVERTER_POWERED" bit 1 /max:1 /min:0
+Sig="VCU_ENERGY_METER_PRESENT" bit 1 /max:1 /min:0
+Sig="VCU_ACTIVATE_BUZZER" bit 1 /max:1 /min:0
+Sig="VCU_SOFTWARE_OK" bit 1 /max:1 /min:0
+Sig="VCU_LAUNCH_CONTROL_ACTIVE" bit 1 /max:1 /min:0
+Sig="VCU_MAX_TORQUE" unsigned 8 /max:255 /min:0
+Sig="VCU_TORQUE_MODE" unsigned 8 /max:255 /min:0
+Sig="VCU_DISTANCE_TRAVELLED" unsigned 16 /u:"meters" /max:65535 /min:0
+Sig="vcu_fw_version" unsigned 32 /max:4294967295 /min:0
+Sig="vcu_on_time_seconds" unsigned 16 /u:"seconds" /max:65535 /min:0 // time in seconds which the VCU has been powered on and running
+Sig="vcu_project_on_main" bit 1 /max:1 /min:0 // if the compiled fw was from main branch (1) or not (0)
+Sig="vcu_project_is_dirty" bit 1 /max:1 /min:0 // if the compiled fw had uncommitted changes (1) or not (0)
+Sig="vcu_pedals_settings_MUX" unsigned 8 /max:255 /min:0 // mux signal for VCU pedal threshold information message
+Sig="vcu_brake_active_threshold" unsigned 16 /max:65535 /min:0
+Sig="vcu_apps1_end_threshold" unsigned 16 /max:65535 /min:0
+Sig="vcu_apps2_start_threshold" unsigned 16 /max:65535 /min:0
+Sig="vcu_apps1_uv_threshold" unsigned 16 /max:65535 /min:0
+Sig="vcu_apps1_ov_threshold" unsigned 16 /max:65535 /min:0
+Sig="vcu_apps2_end_threshold" unsigned 16 /max:65535 /min:0
+Sig="vcu_apps1_start_threshold" unsigned 16 /max:65535 /min:0
+Sig="vcu_apps2_uv_threshold" unsigned 16 /max:65535 /min:0
+Sig="vcu_apps2_ov_threshold" unsigned 16 /max:65535 /min:0
+Sig="dash_button1status" bit 1 /max:1 /min:0
+Sig="dash_button2status" bit 1 /max:1 /min:0
+Sig="dash_button3status" bit 1 /max:1 /min:0
+Sig="dash_button4status" bit 1 /max:1 /min:0
+Sig="dash_button5status" bit 1 /max:1 /min:0
+Sig="dash_button6status" bit 1 /max:1 /min:0
+Sig="dash_fw_version" unsigned 32 /max:4294967295 /min:0
+Sig="dash_on_time_seconds" unsigned 16 /u:"seconds" /max:65535 /min:0 // time in seconds which the dash has been powered on and running
+Sig="dash_project_on_main" bit 1 /max:1 /min:0 // if the compiled dash fw was from main branch (1) or not (0)
+Sig="dash_project_is_dirty" bit 1 /max:1 /min:0 // if the compiled dash fw had uncommitted changes (1) or not (0)
 Sig="cell1temp" unsigned 8 /f:0.019607 /max:5.0 /min:0.0
 Sig="cell2temp" unsigned 8 /f:0.019607 /max:5.0 /min:0.0
 Sig="cell3temp" unsigned 8 /f:0.019607 /max:5.0 /min:0.0
@@ -848,30 +865,30 @@ Sig="STEERING" 48
 
 ["VCU_STATUS"]
 ID=0C3h
-Len=8
-Sig="VCU_IMD_OK_HIGH" 8
-Sig="VCU_SHUTDOWN_B_OK_HIGH" 9
-Sig="VCU_BMS_OK_HIGH" 10
-Sig="VCU_SHUTDOWN_C_OK_HIGH" 11
-Sig="VCU_BSPD_OK_HIGH" 12
-Sig="VCU_SHUTDOWN_D_OK_HIGH" 13
-Sig="VCU_SOFTWARE_OK_HIGH" 14
-Sig="VCU_SHUTDOWN_E_OK_HIGH" 15
-Sig="VCU_ACCEL_IMPLAUSIBLE" 16
-Sig="VCU_BRAKE_IMPLAUSIBLE" 17
-Sig="VCU_BRAKE_ACTIVE" 20
-Sig="VCU_BSPD_CURRENT_HIGH" 21
-Sig="VCU_BSPD_BRAKE_HIGH" 22
-Sig="VCU_ACCEL_BRAKE_IMPLAUSIBLE" 23
-Sig="VCU_STATEMACHINE_STATE" 24
-Sig="VCU_INVERTER_POWERED" 27
-Sig="VCU_ENERGY_METER_PRESENT" 28
-Sig="VCU_ACTIVATE_BUZZER" 29
-Sig="VCU_SOFTWARE_OK" 30
-Sig="VCU_LAUNCH_CONTROL_ACTIVE" 31
-Sig="MAX_TORQUE" 32
-Sig="TORQUE_MODE" 40
-Sig="DISTANCE_TRAVELLED" 48
+Len=7
+Sig="VCU_IMD_OK_HIGH" 0
+Sig="VCU_SHUTDOWN_B_OK_HIGH" 1
+Sig="VCU_BMS_OK_HIGH" 2
+Sig="VCU_SHUTDOWN_C_OK_HIGH" 3
+Sig="VCU_BSPD_OK_HIGH" 4
+Sig="VCU_SHUTDOWN_D_OK_HIGH" 5
+Sig="VCU_SOFTWARE_OK_HIGH" 6
+Sig="VCU_SHUTDOWN_E_OK_HIGH" 7
+Sig="VCU_ACCEL_IMPLAUSIBLE" 8
+Sig="VCU_BRAKE_IMPLAUSIBLE" 9
+Sig="VCU_BRAKE_ACTIVE" 12
+Sig="VCU_BSPD_CURRENT_HIGH" 13
+Sig="VCU_BSPD_BRAKE_HIGH" 14
+Sig="VCU_ACCEL_BRAKE_IMPLAUSIBLE" 15
+Sig="VCU_STATEMACHINE_STATE" 16
+Sig="VCU_INVERTER_POWERED" 19
+Sig="VCU_ENERGY_METER_PRESENT" 20
+Sig="VCU_ACTIVATE_BUZZER" 21
+Sig="VCU_SOFTWARE_OK" 22
+Sig="VCU_LAUNCH_CONTROL_ACTIVE" 23
+Sig="VCU_MAX_TORQUE" 24
+Sig="VCU_TORQUE_MODE" 32
+Sig="VCU_DISTANCE_TRAVELLED" 40
 
 ["VCU_WHEELSPEED_READINGS"]
 ID=0C6h // VCU wheel speed sensor readings
@@ -888,6 +905,14 @@ Sig="dash_button3status" 2
 Sig="dash_button4status" 3
 Sig="dash_button5status" 4
 Sig="dash_button6status" 5
+
+["dash_firmware_version"]
+ID=0ECh // information on the running dash firmware and system on-timer
+Len=8
+Sig="dash_fw_version" 0
+Sig="dash_on_time_seconds" 32
+Sig="dash_project_on_main" 48
+Sig="dash_project_is_dirty" 49
 
 ["megasquirt_gp0"]
 ID=5F0h
@@ -1591,7 +1616,32 @@ Sig="mintemp67to72" 48
 Sig="maxtemp67to72" 56
 
 ["vcu_firmware_version"]
-ID=0C8h // commit hash of the firmware on the VCU
-Len=4
+ID=0C8h // information on the running vcu firmware and system on-timer
+Len=8
 Sig="vcu_fw_version" 0
+Sig="vcu_on_time_seconds" 32
+Sig="vcu_project_on_main" 48
+Sig="vcu_project_is_dirty" 49
+
+["vcu_pedal_threshold_settings"]
+ID=0C7h
+Len=8
+Mux="vcu_pedals_settings_MUX" 0,8 0h 
+Sig="vcu_brake_active_threshold" 8
+Sig="vcu_apps1_uv_threshold" 24
+Sig="vcu_apps1_start_threshold" 40
+
+["vcu_pedal_threshold_settings"]
+Len=8
+Mux="vcu_pedals_settings_MUX" 0,8 1h 
+Sig="vcu_apps1_end_threshold" 8
+Sig="vcu_apps1_ov_threshold" 24
+Sig="vcu_apps2_uv_threshold" 40
+
+["vcu_pedal_threshold_settings"]
+Len=8
+Mux="vcu_pedals_settings_MUX" 0,8 2h 
+Sig="vcu_apps2_start_threshold" 8
+Sig="vcu_apps2_end_threshold" 24
+Sig="vcu_apps2_ov_threshold" 40
 
