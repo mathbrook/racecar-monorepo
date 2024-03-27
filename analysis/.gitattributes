@@ -9,3 +9,8 @@
 /motor_power_graphs.ipynb filter=lfs diff=lfs merge=lfs -text
 /motor_power_graphs_6ePowerPull.ipynb filter=lfs diff=lfs merge=lfs -text
 /motorandbatterysim.ipynb filter=lfs diff=lfs merge=lfs -text
+/cardata/ks6e/acc-test-no-fans-data/temps.csv filter=lfs diff=lfs merge=lfs -text
+/cardata/ks6e/acc-test-no-fans-data/temps_raw.csv filter=lfs diff=lfs merge=lfs -text
+/cardata/ks6e/acc-test-no-fans-data/temps_real.csv filter=lfs diff=lfs merge=lfs -text
+/cardata/ks6e/acc-test-with-fans-data/temps_raw.csv filter=lfs diff=lfs merge=lfs -text
+/cardata/ks6e/acc-test-with-fans-data/temps_real.csv filter=lfs diff=lfs merge=lfs -text
