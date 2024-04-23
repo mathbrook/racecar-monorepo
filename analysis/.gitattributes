@@ -15,3 +15,5 @@
 /cardata/ks6e/acc-test-with-fans-data/temps_raw.csv filter=lfs diff=lfs merge=lfs -text
 /cardata/ks6e/acc-test-with-fans-data/temps_real.csv filter=lfs diff=lfs merge=lfs -text
 /car_run_analysis.ipynb filter=lfs diff=lfs merge=lfs -text
+/ic_car_run_analysis.ipynb filter=lfs diff=lfs merge=lfs -text
+/omnilogviewer.ipynb filter=lfs diff=lfs merge=lfs -text
