@@ -1,3 +1,5 @@
+*.ipynb filter=nbstripout
+*.ipynb diff=ipynb
 /accel_weight_transfer.ipynb filter=lfs diff=lfs merge=lfs -text
 /batterySimTest.ipynb filter=lfs diff=lfs merge=lfs -text
 /cardata/ks5e/parseddata0001CSV_run_0.csv filter=lfs diff=lfs merge=lfs -text
