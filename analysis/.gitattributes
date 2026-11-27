@@ -20,3 +20,4 @@
 /ic_car_run_analysis.ipynb filter=lfs diff=lfs merge=lfs -text
 /omnilogviewer.ipynb filter=lfs diff=lfs merge=lfs -text
 /cardata/dyno/228hv_2024-03-03_inverter.csv filter=lfs diff=lfs merge=lfs -text
+/cardata/aero/2024-07-06_aero_11-14-16.csv.gz filter=lfs diff=lfs merge=lfs -text
