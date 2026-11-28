@@ -45,19 +45,24 @@ jobs:
               - '.github/workflows/ci.yml'
             can:
               - *ci
+              - '.github/workflows/_can.yml'
               - 'protocols/can/**'
             vcu:
               - *ci
+              - '.github/workflows/_vcu.yml'
               - 'firmware/vcu/**'
               - 'firmware/common/**'
             daq:
               - *ci
+              - '.github/workflows/_daq.yml'
               - 'software/daq/**'
             os:
               - *ci
+              - '.github/workflows/_os.yml'
               - 'software/os/**'
             analysis:
               - *ci
+              - '.github/workflows/_analysis.yml'
               - 'analysis/**'
 
   can:
