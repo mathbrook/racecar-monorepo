@@ -1,10 +1,11 @@
 {
   "comment": "The cars the DBCs are built for (vehicles.py): the physical CAN buses, which bus each logical network of can_descriptor.json's messages (their bus_name) is on, the vendor DBCs every car has, and each car's inverters. Vehicle names match kmslap's drivetrain variants (python-data-analysis, kmslap/car/drivetrain.py), so a simulated car and its DBC line up by name. The default vehicle builds car.dbc, the one the firmware pins; every vehicle also builds car_<name>.dbc.",
   "buses": {
-    "KSX": {"bitrate": 500000, "comment": "can bus of KSU motorsports vehicles"}
+    "KSX": {"bitrate": 500000, "comment": "can bus of KSU motorsports vehicles"},
+    "DAQ": {"bitrate": 1000000}
   },
   "networks": {
-    "daq": "KSX",
+    "daq": "DAQ",
     "inverter": "KSX",
     "accumulator": "KSX"
   },

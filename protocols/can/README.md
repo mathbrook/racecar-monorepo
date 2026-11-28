@@ -57,8 +57,11 @@ the first argument, ```.\can_descriptor.json``` is the input json file which get
 
 - `buses`: the physical CAN buses (name, bitrate);
 - `networks`: which bus each logical network a message names (`bus_name`: `daq`,
-  `inverter`, `accumulator`) is on. Today all are on one bus, `KSX`; splitting the car
-  onto more buses is an edit here;
+  `inverter`, `accumulator`) is on. `daq` is on `DAQ`, the VCU's CAN3 at 1 Mbps
+  (`DAQ_CAN_BAUD_RATE`): the car computer (ksu_nixos sets its CAN bitrate from this), OTA
+  updates and the Pi's commands; the VCU mirrors the inverter and accumulator traffic it
+  uses onto it. `inverter` and `accumulator` are on `KSX` at 500 kbps (the VCU's CAN2 and
+  CAN1). A DBC doesn't record which bus a message is on, so this changes no DBC;
 - `inverter_kinds`: how a kind's messages come in: a vendor DBC as is (Cascadia
   PM100DX with the EMRAX), DTI's HV500 DBC instantiated per node (extended IDs,
   `packet << 8 | node`), or the AMK KW26 racing kit's telegrams
