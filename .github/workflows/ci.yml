@@ -34,9 +34,9 @@ jobs:
       analysis: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.analysis == 'true' }}
     steps:
       - uses: actions/checkout@v4
-      # A project's filter lists what it builds from. daq and os still take the
-      # DBC and the SIL VCU from GitHub flake inputs; once those point into the
-      # repo, add protocols/can/** (and firmware/vcu/**) to their filters.
+      # A project's filter lists everything it builds from, so a change runs
+      # the projects downstream of it too: daq takes the DBC and the SIL VCU
+      # (with firmware/common), os takes the DBC and daq.
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -56,10 +56,17 @@ jobs:
               - *ci
               - '.github/workflows/_daq.yml'
               - 'software/daq/**'
+              - 'protocols/can/**'
+              - 'firmware/vcu/**'
+              - 'firmware/common/**'
             os:
               - *ci
               - '.github/workflows/_os.yml'
               - 'software/os/**'
+              - 'software/daq/**'
+              - 'protocols/can/**'
+              - 'firmware/vcu/**'
+              - 'firmware/common/**'
             analysis:
               - *ci
               - '.github/workflows/_analysis.yml'
