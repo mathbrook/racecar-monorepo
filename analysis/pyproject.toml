@@ -1,0 +1,63 @@
+[project]
+name = "python-data-analysis"
+version = "0.1.0"
+description = "kmslap: Kennesaw Motorsports lap sim: FSAE EV car model, events, VCU controller in the loop, strategy tuning"
+requires-python = ">=3.11"
+dependencies = [
+    # sim
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "scipy>=1.11",
+    # notebooks and plots
+    "matplotlib>=3.8",
+    "plotly>=5",
+    "seaborn>=0.13",
+    "jupyterlab>=4",
+    "ipykernel>=6",
+    "ipympl>=0.9",
+    "nbconvert>=7",
+    "nbformat>=5",
+    "nbstripout>=0.7",
+    # visualization. Pinned to the Rerun viewer nixpkgs ships (flake.nix), since
+    # the SDK and viewer versions must match; bump both together.
+    "rerun-sdk==0.43.*",
+    # older log/CAN scripts in the repo root
+    "cantools>=39",
+    "pyserial>=3.5",
+    "requests>=2.31",
+    "casadi>=3.6",
+    # simulated car logs in the logger's MCAP format (reporting/mcap_log.py)
+    "mcap>=1.1",
+    "mcap-protobuf-support>=0.5",
+    "protobuf>=4.25",
+    "foxglove-schemas-protobuf>=0.3",
+    # cell in the loop (kmslap hil): live Foxglove server, CAN to the rig
+    "foxglove-sdk>=0.16",
+    "python-can>=4.4",
+    "rich>=13",
+    "typer>=0.12",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-html>=4", "ruff>=0.6"]
+
+[project.scripts]
+kmslap = "kmslap.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# Installed editable (uv sync; the Nix shell via uv2nix's editable overlay) so the
+# `kmslap` command exists for tab completion. Code is always run from the repo: the
+# editable install puts the repo root on sys.path (dev-mode-dirs), where kmslap/ and
+# its data (datasheets/, tracks/, controller/, ...) live.
+[tool.hatch.build]
+dev-mode-dirs = ["."]
+
+[tool.hatch.build.targets.wheel]
+packages = ["kmslap"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

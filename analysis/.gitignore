@@ -1,0 +1,18 @@
+*.pyc
+*.log
+.direnv/
+__pycache__/
+.ipynb_checkpoints/
+controller/build/
+build/
+.venv/
+# the commands' outputs (kmslap/dirs.py), and CI's report (kmslap report --out report)
+/out/
+/report/
+
+# DTI kit documents (public on DTI's site): the large ones stay local
+/datasheets/DTI F-SiC Documents/*.exe
+/datasheets/DTI F-SiC Documents/*.step
+/datasheets/DTI F-SiC Documents/**/*.step
+/datasheets/DTI F-SiC Documents/*Application_Manual*
+/datasheets/DTI F-SiC Documents/**/*Application_Manual*
