@@ -29,13 +29,12 @@ from kmslap.events import track as T
 CACHE = dirs.BUILD / "mintime"
 
 
-def plan(track: T.Track, grip: float = 0.85, margin: float = T.EDGE_MARGIN, step: float = 2.0,
-         car: Car = None, verbose: bool = False, regen: bool = False, soc: float = 1.0, label: str = ""):
-    """mintime_dt.solve, cached in build/mintime/ by the track, car, settings and the
-    solvers' sources (a solve takes ~5-7 minutes)."""
+def cache_path(track: T.Track, grip: float, margin: float, step: float, car: Car, regen: bool = False,
+               soc: float = 1.0):
+    """Where plan() keeps this plan: keyed by the track, car, settings and the solvers'
+    sources."""
     from kmslap.models import envelope, mintime, mintime_dt
 
-    car = car or Car()
     key = (dataclasses.astuple(car), grip, margin, step) + ((regen, soc) if regen or soc != 1.0 else ())
     h = hashlib.sha1(repr(key).encode())
     for a in (track.center.x, track.center.y, track.w_left, track.w_right):
@@ -44,13 +43,43 @@ def plan(track: T.Track, grip: float = 0.85, margin: float = T.EDGE_MARGIN, step
         h.update(np.round(np.asarray(a), 6).tobytes())
     for mod in (mintime_dt, mintime, envelope):         # the track itself is hashed above
         h.update(open(mod.__file__, "rb").read())
-    path = CACHE / f"{h.hexdigest()[:16]}.pkl"
+    return CACHE / f"{h.hexdigest()[:16]}.pkl"
+
+
+def store(path, result):
+    """Write a plan into the cache (atomically: another process may be reading it)."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.stem + ".partial" + path.suffix)
+    part.write_bytes(pickle.dumps(result))
+    part.replace(path)
+
+
+def plan(track: T.Track, grip: float = 0.85, margin: float = T.EDGE_MARGIN, step: float = 2.0,
+         car: Car = None, verbose: bool = False, regen: bool = False, soc: float = 1.0, label: str = "",
+         warm=None):
+    """mintime_dt.solve, cached in build/mintime/ by the track, car, settings and the
+    solvers' sources (a solve takes ~5-7 minutes). warm: a plan on the same nodes to start
+    from (a neighbouring setting's; not part of the key: the problem is the same)."""
+    from kmslap.models import mintime_dt
+
+    car = car or Car()
+    path = cache_path(track, grip, margin, step, car, regen, soc)
     if path.exists():
         return pickle.loads(path.read_bytes())
     result = mintime_dt.solve(track, car=car, grip=grip, margin=margin, step=step, verbose=verbose,
-                              regen=regen, soc=soc, label=label)
-    CACHE.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(pickle.dumps(result))
+                              regen=regen, soc=soc, label=label, warm=warm)
+    if not result.stats["success"] and warm is None and (grip != 0.85 or car.power_limit != 80e3):
+        # again from the plan at the usual grip and power: a closer start than the
+        # quasi-steady line (120 kW and grip 0.9 stalled from it)
+        base = plan(track, 0.85, margin, step, dataclasses.replace(car, power_limit=80e3), verbose,
+                    regen, soc, label)
+        if base.stats["success"]:
+            retry = mintime_dt.solve(track, car=car, grip=grip, margin=margin, step=step, verbose=verbose,
+                                     regen=regen, soc=soc, label=f"{label} (from the 85 % / 80 kW plan)",
+                                     warm=base)
+            if retry.stats["success"] or retry.lap_time < result.lap_time:
+                result = retry
+    store(path, result)
     return result
 
 

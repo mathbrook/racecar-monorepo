@@ -230,6 +230,7 @@ def race(track: Annotated[TrackName, typer.Argument()] = TrackName.michigan2026,
 def mcap(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
          laps: int = 2, grip: float = 0.85,
          margin: Annotated[float, typer.Option(help="m kept between the car's side and the edge / cones")] = 0.35,
+         step: Annotated[float, typer.Option(help="m between the solver's nodes (coned tracks want 1)")] = 2.0,
          width: Annotated[Optional[float], typer.Option(help="track width, m (michigan2026)")] = None,
          out: Out = None,
          start: Annotated[Optional[str], typer.Option(help="log start time, ISO (default now)")] = None,
@@ -242,7 +243,7 @@ def mcap(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
     from kmslap.reporting.mcap_log import run
     name = (track.value + ("" if drivetrain.value == "rwd_emrax" else f"_{drivetrain.value}")
             + ("" if power == 80.0 else f"_{power:g}kw"))
-    run(track.value, laps, grip, margin, width=width, out=str(_into(dirs.out("mcap", out, f"{name}.mcap"))),
+    run(track.value, laps, grip, margin, step, width=width, out=str(_into(dirs.out("mcap", out, f"{name}.mcap"))),
         start=start, drivetrain=drivetrain.value, soc=soc, power=power, lateral=lateral.value)
 
 
@@ -271,6 +272,30 @@ def hil(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
                   realtime=realtime or pack.value != "sim", port=port, out=str(dirs.out("hil", out)),
                   can_interface=can_interface, can_channel=can_channel)
     r.serve(autostart=autostart, once=once)
+
+
+@app.command("power-sweep")
+def power_sweep(track: Annotated[TrackName, typer.Argument()] = TrackName.michigan2026,
+                drivetrain: Annotated[list[Drivetrain], typer.Option("--drivetrain", "-d",
+                                                                     help="variants (repeatable)")] = [],
+                power: Annotated[list[float], typer.Option("--power", "-p", help="kW limits (repeatable)")] = [],
+                grip: Annotated[list[float], typer.Option("--grip", "-g", help="plan grips (repeatable; "
+                                                          "several: contour plots too)")] = [],
+                margin: Annotated[float, typer.Option(help="m kept between the car's side and the edge / cones")] = 0.15,
+                step: Annotated[float, typer.Option(help="m between the solver's nodes")] = 2.0,
+                soc: Annotated[float, typer.Option(help="pack state of charge")] = 1.0,
+                remote: Remote = [],
+                local_only: Annotated[bool, typer.Option("--local-only", help="don't use other machines")] = False,
+                threads: Annotated[int, typer.Option(help="OMP threads per solve")] = 2,
+                out: Out = None):
+    """Planned lap time vs the power limit (and grip) per drivetrain: CSV, line and contour
+    plots. Each power step starts from the one below (~5-15 min a plan, cached). The
+    solves spread over this machine and the remotes free now (ops.dispatch; default: the
+    desktop)."""
+    from kmslap.events.power_sweep import run
+    run(track.value, [d.value for d in drivetrain] or ["rwd_emrax", "4wd_dti"],
+        power or [80, 90, 100, 110, 120, 140], grip or [0.85], margin, step, soc,
+        str(_into(dirs.out("power-sweep", out))), [] if local_only else (remote or None), threads)
 
 
 @app.command("torque-bench")
@@ -375,10 +400,11 @@ def cluster_selftest(n: int = 60, remote: Remote = [], workers: Workers = None):
 
 @cluster_app.command("node", hidden=True)
 def cluster_node(address: Annotated[str, typer.Option()], authkey: Annotated[str, typer.Option()],
-                 name: Annotated[str, typer.Option()], workers: Annotated[int, typer.Option()]):
+                 name: Annotated[str, typer.Option()], workers: Annotated[int, typer.Option()],
+                 threads: Annotated[int, typer.Option()] = 0):
     """(started by kmslap.ops.cluster) run workers against a coordinator."""
     from kmslap.ops.cluster import node
-    node(address, bytes.fromhex(authkey), name, workers)
+    node(address, bytes.fromhex(authkey), name, workers, threads)
 
 
 def main():

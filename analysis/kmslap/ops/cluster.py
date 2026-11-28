@@ -94,9 +94,11 @@ def _cpu_times():
     return out
 
 
-def node(address: str, authkey: bytes, host: str, workers: int):
+def node(address: str, authkey: bytes, host: str, workers: int, threads: int = 0):
     """Run `workers` workers against the coordinator and report this machine's
-    per-core load until they're done."""
+    per-core load until they're done. threads: OMP threads per worker (0: unset)."""
+    if threads:
+        os.environ["OMP_NUM_THREADS"] = str(threads)     # the workers inherit it
     procs = [mp.Process(target=_worker, args=(address, authkey, host, i)) for i in range(workers)]
     for p in procs:
         p.start()
@@ -119,12 +121,15 @@ def node(address: str, authkey: bytes, host: str, workers: int):
 
 class Cluster:
     """Workers on this machine (local_workers, default all cores; 0 = none) and on
-    each remote (remote.py's host strings; workers = its core count)."""
+    each remote (remote.py's host strings; workers = its core count, or a {host: workers}
+    dict, as ops.dispatch.choose gives). threads: OMP threads per worker (0: unset)."""
 
     def __init__(self, local_workers: int | None = None, remotes=(), remote_dir: str = remote.DEFAULT_DIR,
-                 dashboard: bool = True):
+                 dashboard: bool = True, threads: int = 0):
         self.local_workers = os.cpu_count() if local_workers is None else local_workers
+        self.remote_workers = dict(remotes) if isinstance(remotes, dict) else {}
         self.remotes = list(remotes)
+        self.threads = threads
         self.remote_dir = remote_dir
         self.dashboard = dashboard
         self.history = []          # (tid, host, worker, t0, t1, label)
@@ -142,7 +147,7 @@ class Cluster:
         server = mgr.get_server()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         address = f"127.0.0.1:{self.port}"
-        args = ["--address", address, "--authkey", self.authkey.hex()]
+        args = ["--address", address, "--authkey", self.authkey.hex(), "--threads", str(self.threads)]
         self.hosts = {}
         if self.local_workers:
             name = socket.gethostname()
@@ -154,8 +159,8 @@ class Cluster:
             sha = remote.snapshot()
             for host in self.remotes:
                 remote.push(host, self.remote_dir, sha)
-                cores = int(subprocess.run(remote.ssh_command(host, "nproc"), capture_output=True,
-                                           text=True, check=True).stdout)
+                cores = self.remote_workers.get(host) or int(subprocess.run(
+                    remote.ssh_command(host, "nproc"), capture_output=True, text=True, check=True).stdout)
                 name = host.split("@")[-1]
                 self.hosts[name] = cores
                 script = remote.job_script(self.remote_dir, sha, [

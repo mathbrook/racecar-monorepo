@@ -254,7 +254,8 @@ def solve(center, env=None, *, car: Car = None, motor: MotorMap | str = "228HV",
     grip: the tires' friction scale (a driver uses ~0.9 of it).
     w_*: penalties on the rates of steer (rad/m), torque / brake (per 100 Nm / kNm
         per m) and wheel slip ratios (per m): smooth, drivable controls.
-    warm: a mintime.MinTime (quasi-steady) to start from; solved here if None.
+    warm: a mintime.MinTime (quasi-steady) to start from, solved here if None; or a
+        MinTimeDT on the same nodes (another plan's solution).
     regen: the motors brake too (a brake pedal whose first travel is regen only, FSAE
         T.3.2.4), within their torque curves and the pack's charge current. With
         regen in the brake pedal's travel some motors can drive while others
@@ -290,26 +291,36 @@ def solve(center, env=None, *, car: Car = None, motor: MotorMap | str = "228HV",
     p_charge = i_chg * (v_oc + i_chg * pack.resistance) if regen else None
     model = _model(car, motor, tire, bus_v, grip, p_charge).map(N)
 
-    # warm start: the quasi-steady solution, sampled at these nodes
-    if warm is None:
-        warm = qss.solve(track, env, car=car, car_width=car_width, margin=margin,
-                         grip=grip, step=step, label=label)
-    sw = np.interp(ref.s, warm.s, warm.n, period=ref.length)
-    vw = np.interp(ref.s, warm.s, warm.speed, period=ref.length)
-    axw = np.interp(ref.s, warm.s, warm.ax, period=ref.length)
-    ayw = np.interp(ref.s, warm.s, warm.ay, period=ref.length)
-    nw = np.clip(sw, lo + 0.02, hi - 0.02)
-    dn = (np.roll(nw, -1) - np.roll(nw, 1)) / (2 * ds)
-    xiw = np.arctan(dn / np.maximum(1 - nw * k, 0.2))
-    ctl = _warm_controls(env, vw, axw, ayw)
-    betaw = np.clip(ctl[:, 0], -0.9 * max_beta, 0.9 * max_beta)
-    xiw = xiw - betaw                                    # velocity, not body, along the line
-    x0 = np.vstack([vw, betaw, ayw / np.maximum(vw, 1.0), nw, xiw])
     hubs = hub_wheels(car)
     names = controls(car)
     u_scale = np.concatenate([U_SCALE, np.full(len(hubs), HUB_SCALE)])
-    u0 = np.vstack([ctl[:, 1], *ctl[:, 2:6].T, ctl[:, 6], ctl[:, 7], axw, ayw,
-                    *[ctl[:, 8 if w[0] == "f" else 9] for w in hubs]])
+    if isinstance(warm, MinTimeDT):
+        # warm start: another plan on these nodes (a neighbour's settings: closer than the
+        # quasi-steady line where that one doesn't converge)
+        if len(warm.s) != N or set(warm.u) != set(names):
+            raise ValueError("warm: a plan on the same nodes, with the same motors")
+        x0 = np.vstack([warm.x[c] for c in STATES])
+        u0 = np.vstack([warm.u[c] for c in names])
+        lap_qss = warm.stats.get("lap_time_qss")
+    else:
+        # warm start: the quasi-steady solution, sampled at these nodes
+        if warm is None:
+            warm = qss.solve(track, env, car=car, car_width=car_width, margin=margin,
+                             grip=grip, step=step, label=label)
+        sw = np.interp(ref.s, warm.s, warm.n, period=ref.length)
+        vw = np.interp(ref.s, warm.s, warm.speed, period=ref.length)
+        axw = np.interp(ref.s, warm.s, warm.ax, period=ref.length)
+        ayw = np.interp(ref.s, warm.s, warm.ay, period=ref.length)
+        nw = np.clip(sw, lo + 0.02, hi - 0.02)
+        dn = (np.roll(nw, -1) - np.roll(nw, 1)) / (2 * ds)
+        xiw = np.arctan(dn / np.maximum(1 - nw * k, 0.2))
+        ctl = _warm_controls(env, vw, axw, ayw)
+        betaw = np.clip(ctl[:, 0], -0.9 * max_beta, 0.9 * max_beta)
+        xiw = xiw - betaw                                    # velocity, not body, along the line
+        x0 = np.vstack([vw, betaw, ayw / np.maximum(vw, 1.0), nw, xiw])
+        u0 = np.vstack([ctl[:, 1], *ctl[:, 2:6].T, ctl[:, 6], ctl[:, 7], axw, ayw,
+                        *[ctl[:, 8 if w[0] == "f" else 9] for w in hubs]])
+        lap_qss = warm.lap_time
 
     opti = ca.Opti()
     Xs = opti.variable(len(STATES), N)
@@ -412,4 +423,4 @@ def solve(center, env=None, *, car: Car = None, motor: MotorMap | str = "228HV",
                      at(steer_full), at(beta_full),
                      float(val(lap_time)), ref.s, xs, us,
                      {"success": stats.get("success", False), "iterations": stats.get("iter_count"),
-                      "status": stats.get("return_status"), "lap_time_qss": warm.lap_time})
+                      "status": stats.get("return_status"), "lap_time_qss": lap_qss})

@@ -229,3 +229,14 @@ def test_mcap_marks_cone_hits_when_they_happen(tmp_path):
         r = make_reader(fh, decoder_factories=[DecoderFactory()])
         logs = [m for _, ch, _, m in r.iter_decoded_messages(topics=["/sim/events"])]
     assert "cone 0 hit" in logs[0].message and "+2 s" in logs[0].message
+
+
+def test_power_sweep_plots(tmp_path):
+    from kmslap.events import power_sweep as ps
+    rows = [dict(drivetrain=d, grip=g, power_kw=p, lap_time=60 - 0.02 * (p - 80) - 10 * (g - 0.85) - off,
+                 converged=not (p == 140 and d == "4wd_dti"), iterations=300, v_max=36.0)
+            for d, off in (("rwd_emrax", 0.0), ("4wd_dti", 4.0)) for g in (0.85, 0.9) for p in (80, 100, 120, 140)]
+    written = ps.plot(pd.DataFrame(rows), tmp_path, "test")
+    assert [p.name for p in written] == ["lap_time_vs_power.png", "power_grip_contours.png"]
+    assert all(p.stat().st_size > 10_000 for p in written)
+    assert not list(tmp_path.glob("*.partial*"))
