@@ -206,6 +206,37 @@ def test_export_plant_c_steps_like_the_drive_plant(tmp_path):
     assert sides == {"left", "right"} and len(tr["centerline"]["x"]) == len(tr["w_left"])
 
 
+def test_export_plan_matches_the_follower(tmp_path, monkeypatch):
+    """export-plan writes the plan's line and feedforward as the follower uses them (the
+    re-trimmed steer and body slip, its speed profile acceleration), with its gains."""
+    import csv
+    import json
+    from kmslap.car import export_plant as E
+    from kmslap.driving.follower import PathFollower
+    from kmslap.driving.paths import Path
+    from kmslap.events import laptime
+    t = np.linspace(0, 2 * np.pi, 200, endpoint=False)
+    line = Path(40 * np.cos(t), 25 * np.sin(t), closed=True)
+    n = len(line.s)
+
+    class Plan:                               # a stand-in plan on an ellipse (no solve in tests)
+        v = 10 + np.sin(line.s / 20)
+        steer_full, beta_full, yaw_ff = 0.05 * np.ones(n), 0.01 * np.ones(n), 0.3 * np.ones(n)
+        steer_ff, beta_ff, lap_time = steer_full, beta_full, 20.0
+        stats, u = {"success": True}, {"ax": np.zeros(5)}
+    Plan.line = line
+    monkeypatch.setattr(laptime, "plan", lambda *a, **k: Plan)
+    E.write_plan("ac18", "rwd_emrax", 0.85, 0.25, 1.0, tmp_path)
+    rows = list(csv.DictReader((tmp_path / "plans" / "ac18_rwd_emrax.csv").open()))
+    f = PathFollower.for_plan(Plan, car=variant("rwd_emrax"), lateral="lqr")
+    assert len(rows) == n
+    assert [float(r["a_target"]) for r in rows] == list(f._a_target)
+    assert [float(r["steer_ff"]) for r in rows] == list(Plan.steer_full)
+    doc = json.loads((tmp_path / "plans" / "ac18_rwd_emrax.json").read_text())
+    assert doc["follower"]["gains"]["k_heading"] == f.k_heading
+    assert np.array(doc["follower"]["lqr"]["gains"]).shape == (38, 6, 4)
+
+
 def test_wheel_load_estimate_without_load_cells():
     """The IMU / speed estimate sums to the weight plus downforce and moves load the
     right ways."""

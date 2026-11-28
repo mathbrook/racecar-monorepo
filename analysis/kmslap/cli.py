@@ -316,6 +316,24 @@ def export_plant(vehicle: Annotated[Optional[list[Drivetrain]], typer.Argument(h
     run([v.value for v in vehicle or []], str(_into(dirs.out("export-plant", out))))
 
 
+@app.command("export-plan")
+def export_plan(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
+                drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
+                grip: Annotated[float, typer.Option(help="plan grip")] = 0.85,
+                margin: Annotated[float, typer.Option(help="m kept between the car's side and the edge / cones")] = 0.25,
+                step: Annotated[float, typer.Option(help="m between the solver's nodes")] = 1.0,
+                lateral: Annotated[Optional[Lateral], typer.Option(help="the follower's lateral feedback "
+                                                                   "(default: the track's best)")] = None,
+                soc: Annotated[float, typer.Option(help="pack state of charge (hub cars plan with regen)")] = 1.0,
+                out: Out = None):
+    """A lap plan for a scripted driver in ksu_daq: the line, speeds and feedforward per
+    0.5 m (CSV) and the follower's gains (JSON). Defaults: ac18's best (59.11 s, clean)."""
+    from pathlib import Path
+    from kmslap.car.export_plant import write_plan
+    write_plan(track.value, drivetrain.value, grip, margin, step, Path(_into(dirs.out("export-plan", out))),
+               lateral.value if lateral else None, soc)
+
+
 @app.command("torque-bench")
 def torque_bench(car: Annotated[list[Drivetrain], typer.Option("--car", "-c", help="variants (repeatable)")] = [],
                  mode: Annotated[list[TorqueMode], typer.Option("--mode", "-m", help="modes (repeatable)")] = [],

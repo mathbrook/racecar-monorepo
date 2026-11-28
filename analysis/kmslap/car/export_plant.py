@@ -36,6 +36,7 @@ from kmslap.car.drivetrain import VARIANTS, variant
 from kmslap.car.params import provenance
 
 CFLAGS = ["-O2", "-ffp-contract=off", "-fPIC", "-shared"]
+BEST_LATERAL = {"ac18": "lqr", "michigan2026": "pid"}
 HOLD = 10                   # steps each scripted input is held (2 ms at the sim's dt)
 SECONDS = 3.0
 
@@ -312,6 +313,92 @@ def write(names, out: Path, tracks=None) -> list[Path]:
         paths.append(p)
         print(f"  track {tname}: tracks/{tname}.json")
     return paths
+
+
+def write_plan(track_name: str, drivetrain: str, grip: float, margin: float, step: float, out: Path,
+               lateral: str | None = None, soc: float = 1.0) -> list[Path]:
+    """plans/<track>_<drivetrain>.csv: the lap plan per line point (0.5 m): s, x, y,
+    heading, curvature, speed, the speed profile's acceleration, and the driver's
+    feedforward (steer and body slip re-trimmed to the car's tires, yaw rate); and .json:
+    the plan's settings and the follower's gains (PathFollower.for_plan), with the
+    speed-scheduled LQR gains, so a driver can be built the same way. As kmslap laptime
+    plans and drives it: a car with hub motors with regen (the brake pedal's first 0.9
+    regen only), at the pack's soc; the rear-drive car without."""
+    from kmslap.car.export import _csv, _rev
+    from kmslap.driving.follower import PathFollower, lateral_lqr_gains, peak_lateral_accel
+    from kmslap.events import track as T
+    from kmslap.events.laptime import plan
+    from kmslap.events.laptime import regen_power, regen_wheel_torque
+    # the lateral feedback that drove each track best: LQR on ac18 (59.11 s, clean), PID
+    # at Michigan (the LQR slides at its speeds)
+    lateral = lateral or BEST_LATERAL.get(track_name, "pid")
+    car = variant(drivetrain)
+    regen = bool(car.hub_front or car.hub_rear)
+    p = plan(T.TRACK_NAMES[track_name](), grip, margin, step, car, regen=regen, soc=soc,
+             label=f"{track_name} {drivetrain}")
+    kw = {}
+    if regen:
+        from kmslap.car.powertrain import PACKS, Pack
+        from kmslap.driving.policies import RegenPolicy
+        pol = RegenPolicy(regen_travel=0.9)
+        kw = dict(regen_travel=0.9, regen_wheel_torque=regen_wheel_torque(car, pol),
+                  regen_power=regen_power(car, Pack(PACKS["cosmx600v"]), soc))
+    f = PathFollower.for_plan(p, car=car, lateral=lateral, **kw)
+    line = p.line
+    base = out / "plans" / f"{track_name}_{drivetrain}"
+    _csv(base.with_suffix(".csv"), ["s", "x", "y", "heading", "curvature", "v", "a_target", "steer_ff",
+                                    "beta_ff", "yaw_ff"],
+         zip(line.s, line.x, line.y, line.heading, line.k, p.v, f._a_target, p.steer_full, p.beta_full,
+             p.yaw_ff))
+    gains = {k: getattr(f, k) for k in ("steer_preview", "k_lateral", "k_lateral_i", "k_heading", "k_yaw",
+                                        "speed_preview", "max_steering_wheel", "speed_kp", "speed_ki",
+                                        "accel_max", "brake_max", "peak_torque", "slide_lift", "lateral",
+                                        "regen_travel", "regen_wheel_torque", "regen_power")}
+    lqr_v, lqr_f = np.linspace(3.0, 40.0, 38), np.array([0.0, 0.3, 0.5, 0.7, 0.8, 0.9])
+    doc = {
+        "schema": 1, "track": track_name, "drivetrain": drivetrain,
+        "generated_by": f"kmslap export-plan, python-data-analysis {_rev()}",
+        "plan": {"grip": grip, "margin_m": margin, "node_step_m": step, "regen": regen, "soc": soc,
+                 "lap_time_s": p.lap_time,
+                 "converged": bool(p.stats["success"]), "solver": "models/mintime_dt (double-track min-time OCP)",
+                 "closed": bool(line.closed), "line_length_m": float(line.length)},
+        "columns": {
+            "s": "m, arc length along the line", "x": "m, track frame (x east, y north)", "y": "m",
+            "heading": "rad, the line's tangent, unwrapped", "curvature": "1/m, + left",
+            "v": "m/s, planned speed", "a_target": "m/s^2, v dv/ds to the next point (the speed feedforward)",
+            "steer_ff": "rad, road wheel angle that drives the plan on the car's own tires",
+            "beta_ff": "rad, planned body slip (velocity angle from the body x axis)",
+            "yaw_ff": "rad/s, planned yaw rate"},
+        "follower": {"gains": gains, "units": "rad per m, rad per (m s), rad per rad, rad per rad/s, s, rad, "
+                                              "m/s^2 per m/s, ..., N m (pedal map peak), rad (rear slip lift band)",
+                     "lqr": {"speeds_m_s": lqr_v.tolist(), "ay_fractions": lqr_f.tolist(),
+                             "gains": lateral_lqr_gains(car, lqr_v, lqr_f).tolist(),
+                             "gains_order": "[speed][ay fraction][k_e_lat, k_e_lat_rate, k_e_head, k_yaw_err]",
+                             "ay_peak_speeds_m_s": lqr_v[::6].tolist(),
+                             "ay_peak_m_s2": [float(peak_lateral_accel(car, v=v)) for v in lqr_v[::6]]},
+                     "law": "kmslap/driving/follower.py PathFollower.__call__ at 100 Hz: nearest line point i "
+                            "(searching forward); e_lat = left offset from it; ratio = clamp(vx / v[i], 0, 1.5), "
+                            "slip = ratio^2; beta = lr k + (beta_ff - lr k) slip (lr = front_weight x wheelbase); "
+                            "e_head = wrap(psi - (heading - beta)); delta_ff = L k + (steer_ff - L k) slip (no "
+                            "preview with a plan); yaw_ref = yaw_ff ratio; fb = LQR(e_lat, e_lat_rate, e_head, "
+                            "r - yaw_ref) + integral (or the PID gains); delta = delta_ff - fb; steering wheel = "
+                            "delta x steer_ratio within max_steering_wheel. Speed: min target over speed_preview "
+                            "s ahead, a = a_ff + kp err + integral, pedal / brake from m a + drag + rolling "
+                            "through the gearing and max_brake_torque; pedal lifted as rear slip passes "
+                            "slide_lift. Hub-motor cars: the pedal asks for a fraction of ALL motors' torque "
+                            "(peak_torque is their total in EMRAX-equivalent N m: wheel torque / (final_drive x "
+                            "driveline_eff)), split per motor by kmslap/vcu/torque_control.TorqueController "
+                            "(qp mode in kmslap laptime); braking: brake_t = -force x tire_radius; up to "
+                            "regen_wheel_torque (less regen_power x r / v at speed) it's regen only, brake = "
+                            "regen_travel x brake_t / regen_wheel_torque, past it regen_travel + (1 - regen_travel) "
+                            "x the rest / max_brake_torque"},
+        "driven_in_kmslap": "ac18 rwd_emrax grip 0.85, margin 0.25, 1 m nodes, LQR: plan 57.64 s, driven "
+                            "flying lap 59.11 s, 0 cones" if (track_name, drivetrain, grip, margin, step, lateral)
+                            == ("ac18", "rwd_emrax", 0.85, 0.25, 1.0, "lqr") else None,
+    }
+    base.with_suffix(".json").write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"  plans/{base.name}.csv, .json (plan {p.lap_time:.2f} s, converged {p.stats['success']})")
+    return [base.with_suffix(".csv"), base.with_suffix(".json")]
 
 
 def run(names=None, out: str | None = None):
