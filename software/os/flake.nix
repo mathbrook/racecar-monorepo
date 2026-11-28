@@ -26,12 +26,12 @@
 
     # The source of truth for the DBC, the vehicles and the CAN bitrate.
     ksu-ms-dbc = {
-      url = "github:KSU-MS/ksu-ms-dbc/vcu-traction-pi";
+      url = "path:../../protocols/can";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     data_acq = {
-      url = "github:KSU-MS/ksu_daq/cpp-logger";
+      url = "path:../daq";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.can_pkg_flake.follows = "ksu-ms-dbc";
     };

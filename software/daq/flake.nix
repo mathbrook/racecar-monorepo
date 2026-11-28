@@ -13,15 +13,15 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
-    # The DBC per vehicle (vehicles.json) is only on this branch until it merges to main.
+    # The DBC per vehicle (vehicles.json), from this repo's protocols/can.
     can_pkg_flake = {
-      url = "github:KSU-MS/ksu-ms-dbc/vcu-traction-pi";
+      url = "path:../../protocols/can";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     # The VCU firmware as a Linux program (its SIL), for checking the controller against
     # the VCU's supervisor in the VM test. On its own nixpkgs, the one it's tested with.
-    kms-vcu.url = "github:KSU-MS/VCU/ota-sil";
+    kms-vcu.url = "path:../../firmware/vcu";
   };
 
   outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, ... }:
