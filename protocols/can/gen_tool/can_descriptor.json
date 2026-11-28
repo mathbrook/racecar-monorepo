@@ -1007,7 +1007,7 @@
             "start": 32,
             "length": 16,
             "byte_order": "little_endian",
-            "comment": "time in seconds which the board has been powered on and running",
+            "comment": "time in seconds which the board has been powered on and running (demo: throwaway change)",
             "units": "seconds"
         },
         {
