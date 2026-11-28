@@ -12,6 +12,19 @@ jobs:
         working-directory: analysis
     steps:
       - uses: actions/checkout@v4
+
+      # The tests read the car logs in cardata/ (Git LFS; nothing else in LFS is
+      # needed). Cached on the list of objects, so a run downloads only new ones.
+      - name: List cardata's LFS objects
+        working-directory: .
+        run: git lfs ls-files -l -I 'analysis/cardata/**' | cut -d' ' -f1 | sort > .lfs-cardata-id
+      - uses: actions/cache@v4
+        with:
+          path: .git/lfs/objects
+          key: lfs-cardata-${{ hashFiles('.lfs-cardata-id') }}
+      - name: Pull cardata from LFS
+        working-directory: .
+        run: git lfs pull --include='analysis/cardata/**'
       - uses: cachix/install-nix-action@v31
 
       # builds controller/ natively and runs it in the loop with the sim. JUnit XML and
@@ -54,6 +67,19 @@ jobs:
         working-directory: analysis
     steps:
       - uses: actions/checkout@v4
+
+      # The tests read the car logs in cardata/ (Git LFS; nothing else in LFS is
+      # needed). Cached on the list of objects, so a run downloads only new ones.
+      - name: List cardata's LFS objects
+        working-directory: .
+        run: git lfs ls-files -l -I 'analysis/cardata/**' | cut -d' ' -f1 | sort > .lfs-cardata-id
+      - uses: actions/cache@v4
+        with:
+          path: .git/lfs/objects
+          key: lfs-cardata-${{ hashFiles('.lfs-cardata-id') }}
+      - name: Pull cardata from LFS
+        working-directory: .
+        run: git lfs pull --include='analysis/cardata/**'
       - uses: astral-sh/setup-uv@v6
 
       - name: Sync and test

@@ -4,6 +4,12 @@ name: vcu
 on:
   workflow_call:
 
+# Checkouts leave LFS files as pointers: the Renode test makes a git worktree
+# of the repo inside a network namespace with no DNS, where a smudge would fail,
+# and nothing here reads LFS data.
+env:
+  GIT_LFS_SKIP_SMUDGE: 1
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
