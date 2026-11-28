@@ -73,6 +73,11 @@ Drivetrain = Enum("Drivetrain", {k: k for k in ("rwd_emrax", "awd_emrax_dti", "a
 TorqueMode = Enum("TorqueMode", {k: k for k in ("fixed", "load", "yaw", "qp", "qp_lc")}, type=str)
 
 
+class Lateral(str, Enum):
+    pid = "pid"
+    lqr = "lqr"
+
+
 class Bench(str, Enum):
     single = "single"
     parallel = "parallel"
@@ -183,11 +188,13 @@ def laptime(track: Annotated[TrackName, typer.Argument(help="michigan2026: the t
                      "0: no regen. Default: 0.9 with hub motors, 0 for the rear-drive car")] = None,
             soc: Annotated[float, typer.Option(help="pack state of charge the lap is driven at "
                                                     "(a full pack takes little regen)")] = 1.0,
+            power: Annotated[float, typer.Option(help="kW the accumulator may deliver (FSAE: 80; more is a what-if)")] = 80.0,
+            lateral: Annotated[Lateral, typer.Option(help="the driver's lateral feedback: pid, or lqr (speed-scheduled)")] = "pid",
             verbose: bool = False):
     """Minimum-time racing line (double track, ~5-7 min, cached), driven, scored, lap saved."""
     from kmslap.events.laptime import run
     run(track.value, grip, margin, step, label, verbose, width, drivetrain.value, torque_mode.value, inverters,
-        regen_travel, soc)
+        regen_travel, soc, power, lateral.value)
 
 
 @app.command()
@@ -228,12 +235,15 @@ def mcap(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
          start: Annotated[Optional[str], typer.Option(help="log start time, ISO (default now)")] = None,
          drivetrain: Annotated[Drivetrain, typer.Option(help="car/drivetrain.py variant: hub motor cars log their "
                                                              "inverters in their vehicle's DBC")] = "rwd_emrax",
-         soc: Annotated[float, typer.Option(help="pack state of charge")] = 1.0):
+         soc: Annotated[float, typer.Option(help="pack state of charge")] = 1.0,
+         power: Annotated[float, typer.Option(help="kW the accumulator may deliver (FSAE: 80; more is a what-if)")] = 80.0,
+         lateral: Annotated[Lateral, typer.Option(help="the driver's lateral feedback: pid, or lqr (speed-scheduled)")] = "pid"):
     """A simulated log in the car logger's MCAP format (same topics / schemas), for Foxglove."""
     from kmslap.reporting.mcap_log import run
-    name = track.value + ("" if drivetrain.value == "rwd_emrax" else f"_{drivetrain.value}")
+    name = (track.value + ("" if drivetrain.value == "rwd_emrax" else f"_{drivetrain.value}")
+            + ("" if power == 80.0 else f"_{power:g}kw"))
     run(track.value, laps, grip, margin, width=width, out=str(_into(dirs.out("mcap", out, f"{name}.mcap"))),
-        start=start, drivetrain=drivetrain.value, soc=soc)
+        start=start, drivetrain=drivetrain.value, soc=soc, power=power, lateral=lateral.value)
 
 
 class PackBackend(str, Enum):

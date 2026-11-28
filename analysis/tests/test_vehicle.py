@@ -139,9 +139,9 @@ def test_controller_in_the_loop(motor, pack):
     assert len(res.controller_log) > 4000
 
 
-def test_plan_feedforward_scales_to_the_actual_speed_and_the_plans_grip():
+def test_plan_feedforward_scales_to_the_actual_speed():
     # a 10 m circle planned at 10 m/s: the plan's steer / body slip beyond the kinematic
-    # scale with v^2 and its grip, its yaw rate with v
+    # scale with v^2, its yaw rate with v
     car = Car()
     a = np.linspace(0, 2 * np.pi, 400, endpoint=False)
     line = Path(10 * np.cos(a), 10 * np.sin(a), closed=True)
@@ -153,15 +153,28 @@ def test_plan_feedforward_scales_to_the_actual_speed_and_the_plans_grip():
     beta = lr * line.k - 0.03
     obs = dict(X=10.0, Y=0.0, psi=math.pi / 2, vy=0.0, r=1.0)
 
-    def ff(vx, grip):
-        f = PathFollower(line, speed=np.full(n, 10.0), car=car, steer_ff=steer, yaw_ff=yaw,
-                         beta_ff=beta, plan_grip=grip)
+    def ff(vx):
+        f = PathFollower(line, speed=np.full(n, 10.0), car=car, steer_ff=steer, yaw_ff=yaw, beta_ff=beta)
         f(0.0, {**obs, "vx": vx})
         return f.plan_ff
 
-    d, r = ff(10.0, 1.0)
+    d, r = ff(10.0)
     assert d == pytest.approx(steer[0]) and r == pytest.approx(yaw[0])     # the plan as planned
-    d, r = ff(5.0, 1.0)
+    d, r = ff(5.0)
     assert d == pytest.approx(kin[0] + 0.02 / 4) and r == pytest.approx(yaw[0] / 2)
-    d, _ = ff(10.0, 0.85)
-    assert d == pytest.approx(kin[0] + 0.02 * 0.85)
+
+
+def test_lateral_lqr_is_stable_and_stiffens_with_speed():
+    from kmslap.driving.follower import lateral_lqr_gains
+    car = Car()
+    k = lateral_lqr_gains(car, [5.0, 30.0], [0.0, 0.8])
+    assert np.all(k[:, 0] > 0)
+    assert k[1, 0, 1] > k[0, 0, 1]          # more damping on the lateral rate at speed
+    assert not np.allclose(k[:, 0], k[:, 1])   # and other gains near the tires' peak
+    # a constant-radius line at 10 m/s: steady, the LQR driver holds it within 0.1 m
+    a = np.linspace(0, 2 * np.pi, 800, endpoint=False)
+    line = Path(15 * np.cos(a), 15 * np.sin(a), closed=True)
+    f = PathFollower(line, speed=10.0, car=car, lateral="lqr", laps=1)
+    res = drive(f, car, psi0=math.pi / 2, X0=15.0, Y0=0.0, t_max=20.0, log_period=0.05)
+    d = res.df[res.df.t > 4.0]
+    assert np.abs(np.hypot(d.X, d.Y) - 15).max() < 0.1

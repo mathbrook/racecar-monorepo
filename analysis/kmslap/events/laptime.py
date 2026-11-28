@@ -76,18 +76,22 @@ def regen_power(car: Car, pack, soc: float) -> float:
 def run(track_name: str = "michigan2026", grip: float = 0.85, margin: float = T.EDGE_MARGIN,
         step: float = 2.0, label: str | None = None, verbose: bool = False,
         width: float | None = None, drivetrain: str = "rwd_emrax", torque_mode: str = "qp",
-        inverters: bool = False, regen_travel: float | None = None, soc: float = 1.0) -> dict:
+        inverters: bool = False, regen_travel: float | None = None, soc: float = 1.0,
+        power: float = 80.0, lateral: str = "pid") -> dict:
     """width: the track's width (m), for a track that's a line only (michigan2026).
     drivetrain: a car/drivetrain.VARIANTS name; torque_mode / inverters: its hub
     motors' control (vcu/torque_control.MODES; through vcu/inverter's models).
     regen_travel: the brake pedal's regen-only travel (driving.policies.RegenPolicy);
-    None: 0.9 with hub motors, 0 (no regen) without. soc: the pack's, planned and driven."""
+    None: 0.9 with hub motors, 0 (no regen) without. soc: the pack's, planned and driven.
+    power: kW the accumulator may deliver (FSAE EV.3.3.1: 80); more is a what-if, held only
+    by the motors' torque curves (the models don't limit the pack's discharge current).
+    lateral: the driver's lateral feedback (PathFollower.lateral)."""
     from kmslap.car.drivetrain import variant
     from kmslap.driving.drive import drive
     from kmslap.driving.follower import PathFollower
     from kmslap.reporting import runs
 
-    car = variant(drivetrain)
+    car = variant(drivetrain, power_limit=power * 1e3)
     hubs = car.hub_front or car.hub_rear
     track = T.TRACK_NAMES[track_name](width) if width is not None else T.TRACK_NAMES[track_name]()
     if regen_travel is None:
@@ -105,7 +109,7 @@ def run(track_name: str = "michigan2026", grip: float = 0.85, margin: float = T.
         regen = RegenPolicy(regen_travel=regen_travel)
         kw = dict(regen_travel=regen_travel, regen_wheel_torque=regen_wheel_torque(car, regen),
                   regen_power=regen_power(car, Pack(PACKS["cosmx600v"]), soc))
-    f = PathFollower.for_plan(p, car=car, laps=3, plan_grip=grip, **kw)
+    f = PathFollower.for_plan(p, car=car, laps=3, lateral=lateral, **kw)
     line = p.line
     res = drive(f, car, psi0=float(line.heading[0] - p.beta_ff[0]), X0=float(line.x[0]),
                 Y0=float(line.y[0]), t_max=3 * 4 * p.lap_time, log_period=0.02, torque_mode=torque_mode,
@@ -122,11 +126,13 @@ def run(track_name: str = "michigan2026", grip: float = 0.85, margin: float = T.
                       + (f", {width:g} m wide" if width is not None else "")
                       + (f", {drivetrain} {torque_mode}" + (" +inv" if inverters else "") if hubs else "")
                       + (f", regen {regen_travel:.0%} travel" if regen_travel > 0 and not hubs else "")
-                      + (f", {soc:.0%} soc" if soc != 1.0 else ""))
+                      + (f", {soc:.0%} soc" if soc != 1.0 else "")
+                      + (f", {power:g} kW" if power != 80.0 else "")
+                      + (f", {lateral}" if lateral != "pid" else ""))
     runs.save_lap(track_name, label, res.df, t1, t2, finished=finished, penalties=str(pen),
                   penalty_s=pen.seconds, plan_lap_time=p.lap_time, grip=grip, margin=margin, width=width,
                   drivetrain=drivetrain, torque_mode=torque_mode if hubs else None,
-                  regen_travel=regen_travel, soc=soc,
+                  regen_travel=regen_travel, soc=soc, power_kw=power, lateral=lateral,
                   max_beta_deg=math.degrees(float(np.abs(d.beta).max())))
     lap = t2 - t1
     print(f"{track.name}\n  plan {p.lap_time:.2f} s | driven flying lap "

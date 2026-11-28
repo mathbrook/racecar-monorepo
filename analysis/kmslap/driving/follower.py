@@ -13,6 +13,80 @@ import numpy as np
 from kmslap.car.params import Car
 from kmslap.driving.paths import Path
 
+
+def _tire_loads(car: Car, v: float) -> tuple[float, float]:
+    """N on a front and a rear tire, static weight + the downforce at v (m/s)."""
+    down = 0.5 * car.rho * v ** 2 * car.cla
+    lr = car.front_weight * car.wheelbase
+    return ((car.mass * 9.81 * lr / car.wheelbase + down * car.aero_front) / 2,
+            (car.mass * 9.81 * (car.wheelbase - lr) / car.wheelbase + down * (1 - car.aero_front)) / 2)
+
+
+def _lateral_curve(tire, fz: float):
+    """(slip angles rad, Fy N) of a free-rolling tire at load fz, 0-15 deg."""
+    import casadi as ca
+    alphas = np.radians(np.linspace(0.0, 15.0, 61))
+    fy = np.array([abs(float(tire.symbolic_fxy(ca.DM(0.0), ca.DM(a), ca.DM(fz), tire.scale)[1])) for a in alphas])
+    return alphas, fy
+
+
+def cornering_stiffness(car: Car, tire=None, v: float = 15.0, frac: float = 0.0) -> tuple[float, float]:
+    """(front, rear) N/rad per tire at speed v (its downforce): the slope of the lateral
+    force curve where the tire makes `frac` of its peak force (0: from 0 to 1 deg). Near
+    the peak the curve flattens, so a car near its limit answers steer and slip much less
+    than its small-slip stiffness says (floored at a tenth of it)."""
+    from kmslap.car.tire import default_tire
+    tire = tire or default_tire()
+    out = []
+    for fz in _tire_loads(car, v):
+        a, fy = _lateral_curve(tire, fz)
+        lin = fy[4] / a[4]                                       # 0-1 deg
+        if frac <= 0:
+            out.append(lin)
+            continue
+        j = min(int(np.searchsorted(fy[:int(np.argmax(fy)) + 1], frac * fy.max())), len(a) - 2)
+        out.append(max((fy[j + 1] - fy[j]) / (a[j + 1] - a[j]), 0.1 * lin))
+    return out[0], out[1]
+
+
+def peak_lateral_accel(car: Car, tire=None, v: float = 15.0) -> float:
+    """m/s^2 the four tires' peak lateral forces give (no load transfer)."""
+    from kmslap.car.tire import default_tire
+    tire = tire or default_tire()
+    return 2 * sum(_lateral_curve(tire, fz)[1].max() for fz in _tire_loads(car, v)) / car.mass
+
+
+def lateral_lqr_gains(car: Car, speeds, fracs=(0.0,), q=(1.0 / 0.1 ** 2, 0.0, 1.0 / 0.05 ** 2, 0.0),
+                      r: float = 1.0 / 0.05 ** 2, tire=None) -> np.ndarray:
+    """LQR gains on the path error model of a linear single-track car (Rajamani, Vehicle
+    Dynamics and Control, 2nd ed., sec. 2.5: states lateral error, its rate, heading error,
+    its rate; input road wheel angle), [speed, frac, state]: the model's cornering
+    stiffness at each speed is the tires' where they make `frac` of their peak force
+    (cornering_stiffness), so the gains follow the tires' saturation. The unconstrained,
+    infinite horizon MPC: every error is weighed against the steer it costs (q / r,
+    Bryson's rule: 1 / the acceptable value squared)."""
+    from scipy.linalg import solve_continuous_are
+    m, iz = car.mass, car.yaw_inertia
+    lr = car.front_weight * car.wheelbase
+    lf = car.wheelbase - lr
+    # the tire curves vary slowly with speed (downforce): a few, interpolated
+    v_grid = np.linspace(min(speeds), max(speeds), 5)
+    stiff = np.array([[cornering_stiffness(car, tire, v, f) for f in fracs] for v in v_grid])
+    gains = np.zeros((len(speeds), len(fracs), 4))
+    for i, v in enumerate(speeds):
+        for j in range(len(fracs)):
+            cf, cr = (float(np.interp(v, v_grid, stiff[:, j, c])) for c in range(2))
+            a = np.array([[0, 1, 0, 0],
+                          [0, -2 * (cf + cr) / (m * v), 2 * (cf + cr) / m, 2 * (-cf * lf + cr * lr) / (m * v)],
+                          [0, 0, 0, 1],
+                          [0, -2 * (cf * lf - cr * lr) / (iz * v), 2 * (cf * lf - cr * lr) / iz,
+                           -2 * (cf * lf ** 2 + cr * lr ** 2) / (iz * v)]])
+            b = np.array([[0], [2 * cf / m], [0], [2 * cf * lf / iz]])
+            p = solve_continuous_are(a, b, np.diag(q), np.array([[r]]))
+            gains[i, j] = (b.T @ p).ravel() / r
+    return gains
+
+
 @dataclass
 class ScriptedDriver:
     """Open loop: pedal(t), brake(t), steering_wheel(t)."""
@@ -62,6 +136,12 @@ class PathFollower:
     k_yaw: float = 0.06              # rad per rad/s of yaw rate error
     speed_preview: float = 0.3       # s: aim for the lowest target speed this far ahead
     max_steering_wheel: float = math.radians(120)
+    # lateral feedback: "pid" (the gains above) or "lqr", speed-scheduled LQR on the path
+    # errors and their rates (lateral_lqr_gains; lqr_q / lqr_r its weights, None: its
+    # defaults), with the same feedforward and lateral integral
+    lateral: str = "pid"
+    lqr_q: tuple | None = None
+    lqr_r: float | None = None
     speed_kp: float = 2.0            # m/s^2 asked per m/s of speed error
     # integral, only where the target is steady (|profile accel| < 0.5 m/s^2): it
     # takes up cornering drag the feedforward doesn't model, without winding up
@@ -78,9 +158,6 @@ class PathFollower:
     # heading / yaw rate feedback relative to the plan's body slip and yaw rate, so the
     # driver doesn't steer out the slip the line is driven with. None: kinematic.
     steer_ff: np.ndarray | None = None
-    # the tire grip the plan was solved with (its fraction of the tires' friction): the
-    # plan's slip angles are for that tire; the car's full-grip tires need less
-    plan_grip: float = 1.0
     beta_ff: np.ndarray | None = None
     yaw_ff: np.ndarray | None = None
     # brake feel with regen blending: braking torque per unit pedal is this much more
@@ -108,16 +185,17 @@ class PathFollower:
     @classmethod
     def for_plan(cls, plan, car: Car = None, **kw) -> "PathFollower":
         """Follow a models/mintime_dt plan: its line and speeds, with its steer, body
-        slip and yaw rate as feedforward. With the plan's steer the feedback is only a
-        correction, so it can be stiffer (and the steer isn't previewed: the plan's
-        steer already leads its path); these gains tracked the Michigan 2026 plan best
-        (to ~0.25 m median, no penalties).
+        slip and yaw rate as feedforward (the steer and body slip re-trimmed to the car's
+        own tires: the plan's are for its tires scaled to its grip). With the plan's
+        steer the feedback is only a correction, so it can be stiffer (and the steer
+        isn't previewed: the plan's steer already leads its path); these gains tracked
+        the Michigan 2026 plan best (to ~0.25 m median, no penalties).
 
         A car with hub motors: the pedal asks for a fraction of all its motors' torque
         (vcu/torque_control), so the pedal feedforward is scaled to it, and the
         acceleration is allowed up to the plan's (front drive accelerates harder)."""
         car = car or Car()
-        opts = dict(steer_ff=plan.steer_ff, beta_ff=plan.beta_ff, yaw_ff=plan.yaw_ff,
+        opts = dict(steer_ff=plan.steer_full, beta_ff=plan.beta_full, yaw_ff=plan.yaw_ff,
                     steer_preview=0.0, k_lateral=0.08, k_heading=1.0)
         if car.hub_front or car.hub_rear:
             from kmslap.car.drivetrain import HubMotor
@@ -137,6 +215,14 @@ class PathFollower:
         ds = np.diff(self.path.s, append=self.path.s[0] + self.path.length if self.path.closed
                      else self.path.s[-1] + 1.0)
         self._a_target = (nxt ** 2 - v ** 2) / (2 * np.maximum(ds, 1e-6))
+        if self.lateral == "lqr":
+            self._lqr_v = np.linspace(3.0, 40.0, 38)
+            self._lqr_f = np.array([0.0, 0.3, 0.5, 0.7, 0.8, 0.9])
+            w = {k: val for k, val in (("q", self.lqr_q), ("r", self.lqr_r)) if val is not None}
+            self._lqr_k = lateral_lqr_gains(self.car, self._lqr_v, self._lqr_f, **w)
+            self._ay_peak = np.array([peak_lateral_accel(self.car, v=v) for v in self._lqr_v[::6]])
+        elif self.lateral != "pid":
+            raise ValueError(f"lateral {self.lateral!r}: pid or lqr")
 
     def __call__(self, t, obs):
         p = self.path
@@ -160,11 +246,10 @@ class PathFollower:
         e_lat = -math.sin(h) * (X - p.x[i]) + math.cos(h) * (Y - p.y[i])    # + left of the line
         # the plan's feedforward is for its own speed: at another speed the same path
         # takes the yaw rate v k, and the steer and body slip beyond the kinematic
-        # (L k, l_r k) scale with the lateral acceleration, v^2 (steady-state bicycle),
-        # and with the plan's grip (a tire scaled to it is that much less stiff). Unscaled,
-        # the car turns tighter than the plan and clips the apex cones
+        # (L k, l_r k) scale with the lateral acceleration, v^2 (steady-state bicycle).
+        # Unscaled, the car turns tighter than the plan and clips the apex cones
         ratio = min(max(vx / max(float(self._v_target[i]), 1.0), 0.0), 1.5)
-        slip = ratio ** 2 * self.plan_grip
+        slip = ratio ** 2
         lr = self.car.front_weight * self.car.wheelbase
         if self.beta_ff is not None:
             beta = lr * p.k[i] + (self.beta_ff[i] - lr * p.k[i]) * slip
@@ -176,8 +261,20 @@ class PathFollower:
         yaw_ref = vx * p.k[i] if self.yaw_ff is None else self.yaw_ff[i] * ratio
         if self.yaw_ff is not None and self.steer_ff is not None:       # for the torque vectoring
             self.plan_ff = (delta_ff, yaw_ref)
-        fb = (self.k_lateral * e_lat + self.k_heading * e_head
-              + self.k_yaw * (obs["r"] - yaw_ref) + self._lat_integral)
+        if self.lateral == "lqr":
+            # the errors' rates: the velocity's angle to the path, the yaw rate's to the plan's
+            beta_now = math.atan2(obs["vy"], max(vx, 0.5))
+            e_lat_rate = math.hypot(vx, obs["vy"]) * math.sin(psi + beta_now - p.heading[i])
+            # gains for how near the tires are to their peak (the lateral acceleration's
+            # fraction of what they can give at this speed)
+            frac = min(abs(obs["ay"]) / np.interp(vx, self._lqr_v[::6], self._ay_peak), self._lqr_f[-1])
+            k = [np.interp(frac, self._lqr_f, [np.interp(vx, self._lqr_v, self._lqr_k[:, j, c])
+                                               for j in range(len(self._lqr_f))]) for c in range(4)]
+            fb = (k[0] * e_lat + k[1] * e_lat_rate + k[2] * e_head + k[3] * (obs["r"] - yaw_ref)
+                  + self._lat_integral)
+        else:
+            fb = (self.k_lateral * e_lat + self.k_heading * e_head
+                  + self.k_yaw * (obs["r"] - yaw_ref) + self._lat_integral)
         delta = delta_ff - fb
         sw = delta * self.car.steer_ratio
         if abs(sw) < self.max_steering_wheel:              # anti-windup

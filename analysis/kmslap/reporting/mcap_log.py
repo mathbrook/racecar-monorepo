@@ -727,13 +727,13 @@ def write(d: pd.DataFrame, track, out, car: Car = None, plan_line=None,
 
 def run(track_name: str = "ac18", laps: int = 2, grip: float = 0.85, margin: float = 0.35,
         step: float = 2.0, width: float | None = None, out: str = "sim.mcap", start: str | None = None,
-        drivetrain: str = "rwd_emrax", soc: float = 1.0) -> dict:
+        drivetrain: str = "rwd_emrax", soc: float = 1.0, power: float = 80.0, lateral: str = "pid") -> dict:
     """Drive `laps` laps of the track's minimum-time plan (events/laptime, cached) and
     write the log, plus a Foxglove layout beside it (<out>.layout.json).
     start: the log's start time (ISO, e.g. 2025-06-13T14:00); default now.
     drivetrain: a car/drivetrain variant: hub motor cars plan and drive as kmslap laptime
     does (QP torque control, the brake pedal's regen travel, the inverters' command
-    models), in their vehicle's DBC."""
+    models), in their vehicle's DBC. power: kW the accumulator may deliver (as laptime)."""
     from kmslap.driving.drive import drive
     from kmslap.driving.follower import PathFollower
     from kmslap.events import track as T
@@ -744,7 +744,7 @@ def run(track_name: str = "ac18", laps: int = 2, grip: float = 0.85, margin: flo
     from kmslap.driving.policies import RegenPolicy
     from kmslap.events.laptime import regen_power, regen_wheel_torque
 
-    car = variant(drivetrain)
+    car = variant(drivetrain, power_limit=power * 1e3)
     hubs = car.hub_front or car.hub_rear
     track = T.TRACK_NAMES[track_name](width) if width is not None else T.TRACK_NAMES[track_name]()
     p = plan(track, grip, margin, step, car, regen=bool(hubs), soc=soc, label=f"{track.name} {drivetrain}")
@@ -753,7 +753,7 @@ def run(track_name: str = "ac18", laps: int = 2, grip: float = 0.85, margin: flo
         regen = RegenPolicy(regen_travel=0.9)
         kw = dict(regen_travel=0.9, regen_wheel_torque=regen_wheel_torque(car, regen),
                   regen_power=regen_power(car, Pack(PACKS["cosmx600v"]), soc))
-    f = PathFollower.for_plan(p, car=car, laps=laps, plan_grip=grip, **kw)
+    f = PathFollower.for_plan(p, car=car, laps=laps, lateral=lateral, **kw)
     line = p.line
     res = drive(f, car, psi0=float(line.heading[0] - p.beta_ff[0]), X0=float(line.x[0]), Y0=float(line.y[0]),
                 t_max=(laps + 1) * 4 * p.lap_time, log_period=0.005, regen=regen, soc0=soc,

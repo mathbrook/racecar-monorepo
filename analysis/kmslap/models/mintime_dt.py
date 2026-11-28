@@ -72,6 +72,8 @@ class MinTimeDT:
     steer_ff: np.ndarray      # road wheel angle along `line`, rad
     beta_ff: np.ndarray       # body slip along `line`, rad
     yaw_ff: np.ndarray        # yaw rate along `line`, rad/s
+    steer_full: np.ndarray    # steer and body slip along `line` that make the same forces
+    beta_full: np.ndarray     # on the car's own tires (grip 1): the driver's feedforward
     lap_time: float           # s, the OCP's
     s: np.ndarray             # centerline arc length of the nodes
     x: dict                   # states at the nodes
@@ -198,6 +200,28 @@ def _model(car: Car, motor: MotorMap, tire, bus_v: float, grip: float, p_charge:
     ineq = ca.vertcat(*pos, *[alpha[w] for w in WHEELS], *[fz[w] for w in WHEELS])
     net = t_c + sum(hub_wheel.values())
     return ca.Function("dt_model", [x, u, k], [rates, sf, eq, ineq, net])
+
+
+def _retrim(plan_model: ca.Function, full_model: ca.Function, xv, uv, k) -> tuple[np.ndarray, np.ndarray]:
+    """(steer, body slip) at each node that give the plan's lateral force and yaw moment
+    (its d beta / ds and dr / ds) with full_model's tires, the rest of the state and
+    controls held, and the velocity's heading to the track (xi + beta). A tire scaled
+    down makes a force at a larger slip angle than the car's own, and near its peak far
+    larger (the curve flattens), so the plan's slip angles overstate the car's."""
+    nx_, nu = xv.shape[0], uv.shape[0]
+    z, p = ca.MX.sym("z", 2), ca.MX.sym("p", nx_ + nu + 3)
+    x, u, kk, target = p[:nx_], p[nx_:nx_ + nu], p[nx_ + nu], p[nx_ + nu + 1:]
+    steer, beta = z[0], z[1]
+    x2 = ca.vertcat(x[0], beta, x[2], x[3], x[4] + x[1] - beta)
+    u2 = ca.vertcat(steer, u[1:])
+    g = ca.Function("g", [z, p], [full_model(x2, u2, kk)[0][1:3] - target])
+    rf = ca.rootfinder("retrim", "newton", g, {"error_on_fail": False})
+    n = xv.shape[1]
+    target = np.asarray(plan_model.map(n)(xv, uv, k)[0])[1:3, :]
+    z0 = np.vstack([uv[0], xv[1]])
+    sol = np.asarray(rf.map(n)(z0, np.vstack([xv, uv, np.reshape(k, (1, n)), target])))
+    ok = np.all(np.isfinite(sol), axis=0) & (np.abs(sol - z0).max(axis=0) < 0.2)
+    return np.where(ok, sol[0], uv[0]), np.where(ok, sol[1], xv[1])
 
 
 def _warm_controls(env, v, ax, ay):
@@ -374,12 +398,18 @@ def solve(center, env=None, *, car: Car = None, motor: MotorMap | str = "228HV",
     uv = np.asarray(val(U))
     xs = dict(zip(STATES, xv))
     us = dict(zip(names, uv))
+    if grip != 1.0:
+        steer_full, beta_full = _retrim(_model(car, motor, tire, bus_v, grip, p_charge),
+                                        _model(car, motor, tire, bus_v, 1.0, p_charge), xv, uv, k)
+    else:
+        steer_full, beta_full = us["steer"], xs["beta"]
 
     nx_, ny_ = track_mod.normals(ref)
     line = Path(ref.x + xs["n"] * nx_, ref.y + xs["n"] * ny_, closed=True)
     fine = track_mod._resample(line, track.center.s[1] - track.center.s[0])
     at = lambda a: np.interp(fine.s, line.s, a, period=line.length)
     return MinTimeDT(fine, at(xs["v"]), at(us["steer"]), at(xs["beta"]), at(xs["r"]),
+                     at(steer_full), at(beta_full),
                      float(val(lap_time)), ref.s, xs, us,
                      {"success": stats.get("success", False), "iterations": stats.get("iter_count"),
                       "status": stats.get("return_status"), "lap_time_qss": warm.lap_time})

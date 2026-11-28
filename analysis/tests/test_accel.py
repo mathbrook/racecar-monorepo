@@ -134,3 +134,11 @@ def test_rerun_recording(tmp_path, motor):
     path = show_runs(runs, Car(), save=str(tmp_path / "runs.rrd"))
     assert (tmp_path / "runs.rrd").stat().st_size > 10_000
     assert path.endswith("runs.rrd")
+
+
+def test_power_limit_is_a_what_if_dimension(motor):
+    # past the 80 kW rule the 228HV's torque curve takes over: faster, but not unbounded
+    rule = quasi_static(Car(), motor).accel_time
+    more = quasi_static(Car(power_limit=120e3), motor).accel_time
+    lots = quasi_static(Car(power_limit=1e6), motor).accel_time
+    assert more < rule and lots <= more and rule - lots < 1.0
