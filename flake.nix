@@ -1,0 +1,52 @@
+{
+  description = "KSU racecar: CAN protocols, firmware, car computer software and analysis";
+
+  # The projects' own caches (software/daq, software/os use the same one)
+  nixConfig = {
+    extra-substituters = [ "https://mathbrook.cachix.org" ];
+    extra-trusted-public-keys = [
+      "mathbrook.cachix.org-1:GH6dm1WHKRf7aFFUKHMTyXHPSiLO0QXR1kNKPKTGySI="
+    ];
+  };
+
+  # Each project keeps its own flake and nixpkgs pin; this one only gathers
+  # them. Its own tools come from daq's nixpkgs rather than another pin.
+  inputs = {
+    can.url = "path:./protocols/can";
+    vcu.url = "path:./firmware/vcu";
+    daq.url = "path:./software/daq";
+    os.url = "path:./software/os";
+    nixpkgs.follows = "daq/nixpkgs";
+  };
+
+  outputs = { nixpkgs, can, vcu, daq, os, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+      prefixed = prefix: nixpkgs.lib.mapAttrs' (n: v: nixpkgs.lib.nameValuePair "${prefix}-${n}" v);
+    in
+    {
+      # Everything CI builds that Nix can, in one place: `nix flake check`.
+      # Not here: PlatformIO's tests and builds, the SIL e2e and Renode tests,
+      # and analysis's pytest (they run in each project's devshell), and the
+      # aarch64 boards (built on the remote builder; see software/os).
+      #
+      # os-virtual here differs from `nix build ./software/os#virtual` only in
+      # the logger's revision stamp: two inputs deep (here -> os -> daq), Nix
+      # gives daq no git revision, so it reads "unknown". Build car images
+      # from software/os, where it's the repo's revision.
+      checks.${system} = {
+        can-dbc = can.packages.${system}.default;
+        vcu-sil = vcu.packages.${system}.sil;
+        vcu-sil-4wd_dti = vcu.packages.${system}."sil-4wd_dti";
+        os-virtual = os.packages.${system}.virtual;
+      } // prefixed "daq" daq.checks.${system};
+
+      # Repo-wide tools. Each project's own devshell is in its directory.
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [ pkgs.git-lfs pkgs.actionlint pkgs.git-filter-repo pkgs.gitleaks ];
+      };
+
+      formatter.${system} = pkgs.nixfmt;
+    };
+}
