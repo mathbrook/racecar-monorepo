@@ -45,7 +45,8 @@
           ksu_daq = perVehicle (vehicle: final.callPackage ./nix/ksu-daq-cpp.nix {
             inherit vehicle;
             daqRev = self.shortRev or self.dirtyShortRev or "unknown";
-            dbcRev = can_pkg_flake.shortRev or "unknown";
+            # The DBC is in this repo (protocols/can), so its revision is the repo's
+            dbcRev = can_pkg_flake.shortRev or self.shortRev or self.dirtyShortRev or "unknown";
           });
           pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
             (import ./nix/python-packages.nix { inherit (final) fetchgit; })
