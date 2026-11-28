@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import can
 import pytest
@@ -88,8 +89,19 @@ def hang_main_loop(renode):
 def build_b(tmp_path_factory):
     """(vcu-b.ota bytes, firmware.elf path) for build B"""
     out = tmp_path_factory.mktemp("b")
-    tree = out / "src"
-    run("git", "worktree", "add", "-q", "--detach", str(tree), "HEAD")
+    worktree = out / "src"
+    # The repo is the monorepo, and this project is its firmware/vcu. Check out
+    # only firmware/ (this project and firmware/common, which
+    # lib/ksu-fw-common links to): the rest has LFS files and notebook
+    # filters this doesn't need. Hooks stay off (git lfs install's would want
+    # git-lfs).
+    git = ("git", "-c", "core.hooksPath=/dev/null")
+    prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], cwd=ROOT,
+                            check=True, capture_output=True, text=True).stdout.strip()
+    run(*git, "worktree", "add", "-q", "--detach", "--no-checkout", str(worktree), "HEAD")
+    run(*git, "sparse-checkout", "set", str(Path(prefix).parent), cwd=worktree)
+    run(*git, "checkout", "-q", cwd=worktree)
+    tree = worktree / prefix
     try:
         # This checkout as it is, committed in the worktree: same code as A,
         # but the version is the commit hash, so B reports a different one.
@@ -104,8 +116,8 @@ def build_b(tmp_path_factory):
             if (ROOT / f).is_file():
                 (tree / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / f, tree / f)
-        run("git", "add", "-A", cwd=tree)
-        run("git", "-c", "user.name=ota-e2e", "-c", "user.email=ota-e2e@localhost",
+        run(*git, "add", "-A", cwd=tree)
+        run(*git, "-c", "user.name=ota-e2e", "-c", "user.email=ota-e2e@localhost",
             "commit", "-q", "--allow-empty", "-m", "ota e2e: build B", cwd=tree)
         # Reuse A's libdeps: this may run in a network namespace with no
         # network. Same for Python: sign with the interpreter running us.
@@ -116,7 +128,7 @@ def build_b(tmp_path_factory):
         shutil.copy(tree / ".pio/build/teensy41_b/firmware.elf", out / "b.elf")
         return (out / "vcu-b.ota").read_bytes(), out / "b.elf"
     finally:
-        run("git", "worktree", "remove", "--force", str(tree))
+        run("git", "worktree", "remove", "--force", str(worktree))
 
 
 @pytest.fixture
