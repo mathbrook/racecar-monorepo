@@ -60,6 +60,9 @@ jobs:
           path: analysis/report/
 
   # the non-Nix setup from analysis/README: plain uv against the same uv.lock
+  # Minus the export-plant parity test: it checks the exported C against
+  # CasADi bit for bit, which holds for nix's CasADi build (the one exports
+  # are made with) but not PyPI's wheel. The sim job above runs it.
   uv:
     runs-on: ubuntu-latest
     defaults:
@@ -85,7 +88,7 @@ jobs:
       - name: Sync and test
         run: |
           uv sync --locked
-          uv run pytest -q
+          uv run pytest -q --deselect tests/test_drivetrain.py::test_export_plant_c_steps_like_the_drive_plant
 
   # same controller sources, cross-compiled for the VCU's Cortex-M7 with
   # -Werror -Wdouble-promotion (single-precision FPU)
