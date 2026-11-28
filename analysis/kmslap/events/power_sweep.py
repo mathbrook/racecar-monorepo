@@ -6,12 +6,18 @@ at 80 kW (EV.3.3.1); past it this is a what-if, held only by the motors' torque 
 Each drivetrain and grip is a chain of solves up the power steps, each started from the
 step below's plan: a small change from a converged plan, where a solve from the
 quasi-steady line can stall (120 kW did). The plan's lap time is what the car can do;
-a driver's lap adds tracking (kmslap laptime drives them)."""
+a driver's lap adds tracking (kmslap laptime drives them).
+
+Sweep solves stop at MAX_ITER iterations: of 92 converged plans the slowest took 1665,
+and every one that failed ran to the 3000 limit (~40 min each), so a stop at 2000
+loses no converged plan and saves a third of each failure."""
 import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+MAX_ITER = 2000
 
 
 def _plan(track_name, drivetrain, grip, kw, margin, step, soc, warm=None, label=""):
@@ -26,7 +32,7 @@ def _plan(track_name, drivetrain, grip, kw, margin, step, soc, warm=None, label=
     car = dataclasses.replace(base, power_limit=kw * 1e3)
     track = T.TRACK_NAMES[track_name]()
     regen = bool(base.hub_front or base.hub_rear)
-    p = plan(track, grip, margin, step, car, regen=regen, soc=soc, warm=warm,
+    p = plan(track, grip, margin, step, car, regen=regen, soc=soc, warm=warm, max_iter=MAX_ITER,
              label=label or f"{track.name} {drivetrain} {kw:g} kW, grip {grip:.0%}")
     return p, cache_path(track, grip, margin, step, car, regen, soc).name
 

@@ -48,6 +48,24 @@ from kmslap.car.params import G, Car
 WHEELS = ("fl", "fr", "rl", "rr")
 MODES = ("fixed", "load", "yaw", "qp", "qp_lc")
 CENTRAL_EFF = 0.93          # EMRAX x its inverter, for the QP's power row: ESTIMATE
+FZ_MIN = 50.0               # N, the least load a wheel is given (a lifted wheel's)
+
+
+def wheel_loads(car: Car, vx, ax, ay):
+    """Wheel loads fl, fr, rl, rr (N) from speed and the body accelerations (m/s, m/s^2,
+    ay + left; scalars or arrays): static weight, longitudinal load transfer, lateral
+    load transfer split by the front roll stiffness share, and downforce, each wheel at
+    least FZ_MIN. Steady state (no pitch / roll lag). The reference ksu_daq's C++ port
+    is checked against (kmslap export-params writes its vectors)."""
+    c = car
+    down = 0.5 * c.rho * vx * vx * c.cla
+    long = c.mass * ax * c.cg_height / c.wheelbase
+    front = c.mass * G * c.front_weight - long + down * c.aero_front
+    rear = c.mass * G * (1 - c.front_weight) + long + down * (1 - c.aero_front)
+    lat = c.mass * ay * c.cg_height
+    d_f = c.roll_stiffness_front * lat / c.track_front
+    d_r = (1 - c.roll_stiffness_front) * lat / c.track_rear
+    return np.maximum(np.array([front / 2 - d_f, front / 2 + d_f, rear / 2 - d_r, rear / 2 + d_r]), FZ_MIN)
 
 
 @lru_cache(maxsize=None)
@@ -262,17 +280,7 @@ class TorqueController:
     def estimate_fz(self, s: VehicleState):
         """Wheel loads fl, fr, rl, rr (N) from the IMU and speed: static weight, load
         transfer (longitudinal; lateral split by roll stiffness) and downforce."""
-        c = self.car
-        ay = s.ay if s.ay is not None else s.vx * s.yaw_rate
-        down = 0.5 * c.rho * s.vx * s.vx * c.cla
-        long = c.mass * s.ax * c.cg_height / c.wheelbase
-        front = c.mass * G * c.front_weight - long + down * c.aero_front
-        rear = c.mass * G * (1 - c.front_weight) + long + down * (1 - c.aero_front)
-        lat = c.mass * ay * c.cg_height
-        d_f = c.roll_stiffness_front * lat / c.track_front
-        d_r = (1 - c.roll_stiffness_front) * lat / c.track_rear
-        fz = np.array([front / 2 - d_f, front / 2 + d_f, rear / 2 - d_r, rear / 2 + d_r])
-        return np.maximum(fz, 50.0)
+        return wheel_loads(self.car, s.vx, s.ax, s.ay if s.ay is not None else s.vx * s.yaw_rate)
 
     def _qp(self, s: VehicleState, om, cap, central_cap, ask):
         c = self.car

@@ -298,6 +298,24 @@ def power_sweep(track: Annotated[TrackName, typer.Argument()] = TrackName.michig
         str(_into(dirs.out("power-sweep", out))), [] if local_only else (remote or None), threads)
 
 
+@app.command("export-params")
+def export_params(vehicle: Annotated[Optional[list[Drivetrain]], typer.Argument(help="variants (default: all)")] = None,
+                  out: Out = None):
+    """Vehicle parameters (TOML, with units and sources) and reference vectors (CSV) for
+    the car's C++ in ksu_daq: vehicle_params/<vehicle>.toml, vectors/wheel_loads_<vehicle>.csv."""
+    from kmslap.car.export import run
+    run([v.value for v in vehicle or []], str(_into(dirs.out("export-params", out))))
+
+
+@app.command("export-plant")
+def export_plant(vehicle: Annotated[Optional[list[Drivetrain]], typer.Argument(help="variants (default: all)")] = None,
+                 out: Out = None):
+    """The double-track car model as CasADi-generated C for ksu_daq's plant node, with its
+    vector layouts (JSON), parity vectors (CSV) and the tracks (centerline, cones)."""
+    from kmslap.car.export_plant import run
+    run([v.value for v in vehicle or []], str(_into(dirs.out("export-plant", out))))
+
+
 @app.command("torque-bench")
 def torque_bench(car: Annotated[list[Drivetrain], typer.Option("--car", "-c", help="variants (repeatable)")] = [],
                  mode: Annotated[list[TorqueMode], typer.Option("--mode", "-m", help="modes (repeatable)")] = [],

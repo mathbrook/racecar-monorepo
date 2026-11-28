@@ -56,10 +56,11 @@ def store(path, result):
 
 def plan(track: T.Track, grip: float = 0.85, margin: float = T.EDGE_MARGIN, step: float = 2.0,
          car: Car = None, verbose: bool = False, regen: bool = False, soc: float = 1.0, label: str = "",
-         warm=None):
+         warm=None, max_iter: int = 3000):
     """mintime_dt.solve, cached in build/mintime/ by the track, car, settings and the
     solvers' sources (a solve takes ~5-7 minutes). warm: a plan on the same nodes to start
-    from (a neighbouring setting's; not part of the key: the problem is the same)."""
+    from (a neighbouring setting's; not part of the key: the problem is the same).
+    max_iter: Ipopt's limit (a stopped solve is cached too, as not converged)."""
     from kmslap.models import mintime_dt
 
     car = car or Car()
@@ -67,16 +68,17 @@ def plan(track: T.Track, grip: float = 0.85, margin: float = T.EDGE_MARGIN, step
     if path.exists():
         return pickle.loads(path.read_bytes())
     result = mintime_dt.solve(track, car=car, grip=grip, margin=margin, step=step, verbose=verbose,
-                              regen=regen, soc=soc, label=label, warm=warm)
+                              regen=regen, soc=soc, label=label, warm=warm,
+                              max_iter=max_iter)
     if not result.stats["success"] and warm is None and (grip != 0.85 or car.power_limit != 80e3):
         # again from the plan at the usual grip and power: a closer start than the
         # quasi-steady line (120 kW and grip 0.9 stalled from it)
         base = plan(track, 0.85, margin, step, dataclasses.replace(car, power_limit=80e3), verbose,
-                    regen, soc, label)
+                    regen, soc, label, max_iter=max_iter)
         if base.stats["success"]:
             retry = mintime_dt.solve(track, car=car, grip=grip, margin=margin, step=step, verbose=verbose,
                                      regen=regen, soc=soc, label=f"{label} (from the 85 % / 80 kW plan)",
-                                     warm=base)
+                                     warm=base, max_iter=max_iter)
             if retry.stats["success"] or retry.lap_time < result.lap_time:
                 result = retry
     store(path, result)

@@ -168,6 +168,56 @@ class Pack:
         v = self.v_oc - current * r
         return v, current, v * current
 
+    # The pack as the double-track model (models/twotrack.py) runs it, at a state of
+    # charge and temperature, both ways: plain numpy, the reference ksu_daq's C++ port
+    # is checked against (kmslap export-params writes its vectors). Scalars.
+
+    CHARGE_PEAK_RECOVERY = 0.1      # the charge peak's time comes back at this share of
+                                    # the rate it's used, ESTIMATE
+
+    def ocv(self, soc: float) -> float:
+        """V, the pack's open-circuit voltage: the cell curve, linear between its points."""
+        return self.series * float(np.interp(min(max(soc, 0.0), 1.0), self.ocv_soc, self.ocv_cell))
+
+    def resistance_at(self, temp_c: float) -> float:
+        """Ohm, the pack's resistance at this temperature: R25 exp(-k (T - 25))."""
+        return self.resistance * math.exp(-self.resistance_temp_coeff * (temp_c - 25.0))
+
+    def solve_at(self, soc: float, temp_c: float, power: float, charge_peak: bool = True):
+        """Bus (voltage, current) for `power` W at the pack's terminals (+ out of the
+        pack, - into it) at this state of charge and temperature, P = V I with
+        V = Voc - I R. Discharge: within the continuous current and the current that
+        holds the loaded cells at v_cell_min (none at all below it). Charge: within the
+        charge peak while charge_peak (its time not used up), else the continuous
+        charge current, and the current that holds the cells at v_cell_max. Past a
+        limit the pack gives (takes) less power than asked."""
+        v_oc, r = self.ocv(soc), self.resistance_at(temp_c)
+        if power > 0:
+            i_limit = min(self.max_current, max((v_oc - self.series * self.v_cell_min) / r, 0.0))
+            disc = v_oc * v_oc - 4 * r * power
+            current = (v_oc - math.sqrt(disc)) / (2 * r) if disc >= 0 else v_oc / (2 * r)
+            current = min(current, i_limit)
+        elif power < 0:
+            i_chg_max = self.peak_charge_current if charge_peak else self.max_charge_current
+            i_floor = max(-i_chg_max, min(0.0, (v_oc - self.series * self.v_cell_max) / r))
+            current = max((v_oc - math.sqrt(v_oc * v_oc - 4 * r * power)) / (2 * r), i_floor)
+        else:
+            current = 0.0
+        return v_oc - current * r, current
+
+    def step(self, soc: float, temp_c: float, current: float, dt: float, coulombic_eff: float,
+             charge_peak_used: float = 0.0):
+        """(soc, temp_c, charge_peak_used) after dt s at `current` A (+ discharge),
+        explicit Euler: charge in at coulombic_eff; I^2 R(T) heat against h_a to
+        ambient; the charge peak's time used while charging past the continuous
+        rating, recovering otherwise."""
+        cap = self.capacity_ah * 3600
+        soc_next = soc - (current * coulombic_eff if current < 0 else current) * dt / cap
+        heat = current * current * self.resistance_at(temp_c)
+        temp_next = temp_c + dt * (heat - self.h_a * (temp_c - self.ambient_c)) / self.thermal_mass
+        used = charge_peak_used + dt * (1.0 if current < -self.max_charge_current else -self.CHARGE_PEAK_RECOVERY)
+        return soc_next, temp_next, min(max(used, 0.0), self.peak_charge_s + 0.1)
+
 
 PACKS = {name: getattr(battery.batt_models, name)
          for name in vars(battery.batt_models) if not name.startswith("_")}

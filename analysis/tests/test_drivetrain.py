@@ -96,6 +96,116 @@ def test_qp_holds_the_power_limit_and_drives():
     assert (d.bus_v * d.bus_i).max() <= 80.5e3
 
 
+def test_export_params_round_trips_with_provenance(tmp_path):
+    """export-params: every Car field in the TOML with a unit and a known source, values
+    reading back to the exact car; the wheel-load vectors match the controller's
+    estimate (float for float) and exercise the clamp and both cornering directions."""
+    import csv
+    import dataclasses
+    import tomllib
+    from kmslap.car.export import write
+    from kmslap.car.params import SOURCES, provenance
+    from kmslap.car.powertrain import MotorMap
+    from kmslap.vcu.torque_control import FZ_MIN, TorqueController, VehicleState
+    for f in dataclasses.fields(Car):
+        assert provenance(f.name)["source"] in SOURCES, f.name
+    write(["rwd_emrax", "4wd_dti"], tmp_path)
+    for name in ("rwd_emrax", "4wd_dti"):
+        doc = tomllib.loads((tmp_path / "vehicle_params" / f"{name}.toml").read_text())
+        assert doc["schema"] == 1 and doc["vehicle"] == name
+        car = Car(**{k: v["value"] for k, v in doc["car"].items()})
+        assert car == variant(name)
+        assert all(v["source"] in doc["sources"] for v in doc["car"].values())
+        rows = list(csv.DictReader((tmp_path / "vectors" / f"wheel_loads_{name}.csv").open()))
+        ctl = TorqueController(car, MotorMap("228HV"), "load")
+        fz = np.array([[float(r[k]) for k in ("fz_fl", "fz_fr", "fz_rl", "fz_rr")] for r in rows])
+        for r, want in zip(rows[::97], fz[::97]):
+            got = ctl.estimate_fz(VehicleState(0, 0, 0, (0,) * 4, float(r["vx"]), 0.0, float(r["ax"]), 580.0,
+                                               ay=float(r["ay"])))
+            assert np.array_equal(got, want)
+        assert (fz == FZ_MIN).any() and (fz > FZ_MIN).all(axis=1).any()
+        ay = np.array([float(r["ay"]) for r in rows])
+        assert (ay < 0).any() and (ay > 0).any()
+
+
+def test_export_params_pack_section_and_vectors(tmp_path):
+    """The [pack.*] tables carry the model's values with known sources, and the pack
+    vectors reach every limit: the discharge current, the voltage floor (none at all
+    when empty) and ceiling, the charge peak and the continuous charge current."""
+    import csv
+    import tomllib
+    from kmslap.car.export import default_pack, write
+    write(["rwd_emrax"], tmp_path)
+    doc = tomllib.loads((tmp_path / "vehicle_params" / "rwd_emrax.toml").read_text())
+    pk, pack = doc["pack"], default_pack()
+    assert all(v["source"] in doc["sources"] for v in pk.values())
+    assert pk["series"]["value"] * pk["cell_resistance"]["value"] / pk["parallel"]["value"] == pytest.approx(pack.resistance)
+    assert len(pk["soc_breakpoints"]["value"]) == len(pk["ocv_v"]["value"]) == len(pack.ocv_soc)
+    assert pk["ocv_v"]["source"] == "estimate"
+    rows = [{k: float(v) for k, v in r.items()} for r in csv.DictReader((tmp_path / "vectors" / "pack_solve_rwd_emrax.csv").open())]
+    for r in rows:
+        assert (r["bus_v"], r["current_a"]) == pack.solve_at(r["soc"], r["temp_c"], r["power_w"], bool(r["charge_peak"]))
+    n, vmin, vmax = pack.series, pack.v_cell_min, pack.v_cell_max
+    dis = [r for r in rows if r["power_w"] > 0]
+    chg = [r for r in rows if r["power_w"] < 0]
+    assert any(r["current_a"] == pack.max_current for r in dis)
+    assert any(r["current_a"] == 0 for r in dis)                                  # empty: nothing
+    assert any(0 < r["current_a"] < pack.max_current and abs(r["bus_v"] - n * vmin) < 1e-6 for r in dis)
+    assert any(r["current_a"] == -pack.peak_charge_current for r in chg)
+    assert any(r["current_a"] == -pack.max_charge_current for r in chg)
+    assert any(abs(r["bus_v"] - n * vmax) < 1e-6 for r in chg)
+    steps = list(csv.DictReader((tmp_path / "vectors" / "pack_step_rwd_emrax.csv").open()))
+    assert len(steps) > 1000 and set(steps[0]) >= {"soc", "temp_c", "current_a", "dt", "soc_next", "temp_next"}
+
+
+def test_pack_reference_matches_the_double_track_model():
+    """Pack.solve_at / Pack.step (the C++ port's reference) are the double-track model's
+    pack, tick for tick: a launch into the discharge limit, then regen."""
+    from kmslap.car.powertrain import PACKS, Pack
+    from kmslap.driving.policies import RegenPolicy
+    car, pack, dt = Car(), Pack(PACKS["cosmx600v"]), 2e-4
+    d = ScriptedDriver(pedal=lambda t: 1.0 if t < 1.5 else 0.0, brake=lambda t: 0.0 if t < 1.5 else 0.3)
+    df = drive(d, car, pack=pack, dt=dt, t_max=2.5, log_period=dt, soc0=0.5, pack_temp0=40.0,
+               regen=RegenPolicy(regen_travel=0.9)).df
+    soc, temp, used, i, bus_v = (df[c].to_numpy() for c in ("soc", "pack_temp", "charge_peak_used", "bus_i", "bus_v"))
+    assert (i == pack.max_current).any() and (i < 0).any()
+    for k in range(len(df) - 1):        # a row's outputs come from its state; bus_v is the next row's
+        assert pack.step(soc[k], temp[k], i[k], dt, car.regen_coulombic_eff, used[k]) == pytest.approx(
+            (soc[k + 1], temp[k + 1], used[k + 1]), rel=1e-12, abs=1e-12)
+        v, cur = pack.solve_at(soc[k], temp[k], bus_v[k + 1] * i[k], used[k] < pack.peak_charge_s)
+        assert cur == pytest.approx(i[k], abs=1e-9) and v == pytest.approx(bus_v[k + 1], abs=1e-9)
+
+
+def test_export_plant_c_steps_like_the_drive_plant(tmp_path):
+    """export-plant: the generated C, compiled on its own, steps bit for bit as drive()'s
+    plant does through the scripted drive; the JSON layouts match the model's vectors;
+    the parity CSV starts from the initial state; ac18's cones come with a side."""
+    import csv
+    import json
+    from kmslap.car import export_plant as E
+    from kmslap.models import twotrack
+    E.write(["rwd_emrax"], tmp_path, tracks=["ac18"])
+    car, motor, tire, pack, params, x0 = E._parts("rwd_emrax")
+    step = E.CStep(tmp_path / "plant" / "car_step_dti.c", params)
+    ref = twotrack.car_step(motor, tire, pack, params, x0, hub_kind="dti")
+    x = list(x0)
+    for k in range(0, 12000, 7):              # through the launch, steer and DRS
+        u = E.scripted_inputs(car, k * 2e-4)
+        x, y = step(x, u)
+        ref(*u)
+        assert x == ref.state and y == ref.out
+    doc = json.loads((tmp_path / "plant" / "rwd_emrax.json").read_text())
+    assert [s["name"] for s in doc["state"]] == twotrack.STATES
+    assert [s["name"] for s in doc["inputs"]] == twotrack.INPUTS
+    assert [s["name"] for s in doc["outputs"]] == twotrack.OUTPUTS
+    assert [p["value"] for p in doc["params"]] == list(params)
+    row = next(csv.DictReader((tmp_path / "vectors" / "plant_rwd_emrax.csv").open()))
+    assert [float(row[k]) for k in twotrack.STATES] == list(x0)
+    tr = json.loads((tmp_path / "tracks" / "ac18.json").read_text())
+    sides = {c["side"] for c in tr["cones"] if c["role"] == "course"}
+    assert sides == {"left", "right"} and len(tr["centerline"]["x"]) == len(tr["w_left"])
+
+
 def test_wheel_load_estimate_without_load_cells():
     """The IMU / speed estimate sums to the weight plus downforce and moves load the
     right ways."""
