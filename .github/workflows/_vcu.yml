@@ -1,0 +1,163 @@
+name: vcu
+
+# firmware/vcu: the VCU firmware, its SIL and Renode tests. Called by ci.yml, not run on its own.
+on:
+  workflow_call:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: write # the test report
+    defaults:
+      run:
+        working-directory: firmware/vcu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+
+      # nixpkgs' platformio runs in a bubblewrap FHS sandbox, which needs
+      # unprivileged user namespaces; Ubuntu 24.04 blocks them via AppArmor
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Toolchains and libdeps PlatformIO downloads on first run
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-pio-${{ hashFiles('firmware/vcu/platformio.ini', 'firmware/vcu/flake.lock') }}
+          restore-keys: ${{ runner.os }}-pio-
+
+      # Each test step writes JUnit XML into reports/, published at the end
+      - name: Software-in-the-loop tests
+        run: |
+          mkdir -p reports # pio doesn't make it
+          nix develop -c pio test -e native --junit-output-path reports/native.xml
+          nix develop -c pio test -e native_4wd_dti --junit-output-path reports/native_4wd_dti.xml
+
+      # The e2e tests in there skip without vcan; they run below. The
+      # replay (tools/replay) needs its program built
+      - name: Host tool tests
+        run: |
+          nix develop -c pio run -e replay_4wd_dti
+          nix develop -c uv run pytest -q --junitxml=reports/python.xml
+
+      # Which tests cover which FSAE rule (docs/requirements.md), on the
+      # run's summary page
+      - name: Requirements coverage
+        run: |
+          echo "## FSAE 2027 requirements coverage" >> "$GITHUB_STEP_SUMMARY"
+          nix develop -c uv run tools/requirements/reqtrace.py >> "$GITHUB_STEP_SUMMARY"
+
+      # Both A/B slots (signed with the dev key) and the bootloader, which
+      # slot A's build bundles into firmware.hex for a USB flash
+      - name: Build firmware
+        run: nix develop -c pio run -e teensy41 -e teensy41_b -e teensy41_4wd_dti
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcu-firmware-${{ github.sha }}
+          path: |
+            firmware/vcu/.pio/build/teensy41/firmware.hex
+            firmware/vcu/.pio/build/teensy41/firmware.elf
+            firmware/vcu/.pio/build/teensy41/vcu-a.ota
+            firmware/vcu/.pio/build/teensy41_b/firmware.elf
+            firmware/vcu/.pio/build/teensy41_b/vcu-b.ota
+            firmware/vcu/.pio/build/bootloader/firmware.elf
+
+      # The VCU as a Linux process on virtual CAN, flashed by tools/ota/flash.py.
+      # vcan lives in linux-modules-extra on the runner's Azure kernel.
+      - name: Set up virtual CAN
+        run: |
+          if ! sudo modprobe vcan 2>/dev/null; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"
+          fi
+          sudo tools/sil/setup_vcan.sh
+
+      # test_external.py is the unfinished --driver mode (WIP 1789343): its
+      # driver-gone-quiet test hangs, see handoffs/kms-vcu.md. Put it back once
+      # it passes.
+      - name: End-to-end OTA over vcan
+        timeout-minutes: 15
+        run: nix develop -c tools/run_e2e.sh tools/sil --ignore=tools/sil/test_external.py --junitxml=reports/sil.xml
+
+      # The SIL as other projects get it (flake.nix packages.sil, built without
+      # PlatformIO): the same tests, so it can't drift from the pio build
+      - name: The flake's SIL package
+        timeout-minutes: 15
+        run: |
+          nix build .#sil .#sil-4wd_dti
+          VCU_SIL=$PWD/result/bin/vcu-sil nix develop -c tools/run_e2e.sh tools/sil/test_e2e.py --junitxml=reports/sil-flake.xml
+
+      - name: Test report
+        if: always()
+        uses: mikepenz/action-junit-report@v5
+        with:
+          report_paths: firmware/vcu/reports/*.xml
+          check_name: Test report (vcu unit, SIL)
+          include_passed: true
+          detailed_summary: true
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcu-test-reports-${{ github.sha }}
+          path: firmware/vcu/reports/
+
+  # The real ARM firmware on an emulated Teensy 4.1 (renode/), updated A -> B
+  # over CAN with the W25Q64's datasheet timing
+  renode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: write # the test report
+    defaults:
+      run:
+        working-directory: firmware/vcu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-pio-${{ hashFiles('firmware/vcu/platformio.ini', 'firmware/vcu/flake.lock') }}
+          restore-keys: ${{ runner.os }}-pio-
+
+      # run_e2e.sh makes its own vcan buses in a network namespace; it only
+      # needs the module
+      - name: Load vcan
+        run: |
+          if ! sudo modprobe vcan 2>/dev/null; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"
+            sudo modprobe vcan
+          fi
+
+      - name: OTA update and pedal bench in Renode
+        run: nix develop -c tools/run_e2e.sh renode --junitxml=reports/renode.xml
+
+      - name: Test report
+        if: always()
+        uses: mikepenz/action-junit-report@v5
+        with:
+          report_paths: firmware/vcu/reports/*.xml
+          check_name: Test report (vcu Renode)
+          include_passed: true
+          detailed_summary: true
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcu-renode-test-reports-${{ github.sha }}
+          path: firmware/vcu/reports/

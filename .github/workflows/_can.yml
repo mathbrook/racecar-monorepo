@@ -1,0 +1,29 @@
+name: can
+
+# protocols/can: the CAN database. Called by ci.yml, not run on its own.
+on:
+  workflow_call:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: protocols/can
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+
+      - name: Test the generator and every vehicle's DBC
+        run: nix develop -c pytest -q gen_tool
+
+      - name: Build the DBCs
+        run: nix build .#default
+
+      - name: Upload the DBCs
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbc-files
+          path: |
+            protocols/can/result/*.dbc
+            protocols/can/result/vehicles/*.dbc

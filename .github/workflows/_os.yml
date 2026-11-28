@@ -1,0 +1,27 @@
+name: os
+
+# software/os: NixOS for the car computers. Called by ci.yml, not run on its own.
+on:
+  workflow_call:
+
+jobs:
+  # GitHub's runners are x86: the QEMU `virtual` target is built, the aarch64
+  # boards only evaluated (their builds go to the laptop's remote builder).
+  virtual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: software/os
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+
+      - name: Build the virtual car computer
+        run: nix build --accept-flake-config -L .#virtual
+
+      - name: Evaluate the boards
+        run: |
+          for b in pi5 orin-nx xavier-nx; do
+            nix eval --accept-flake-config --raw ".#packages.aarch64-linux.$b.drvPath"; echo
+          done

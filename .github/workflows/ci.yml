@@ -1,0 +1,105 @@
+name: CI
+
+# The repo's one CI pipeline. `changes` works out which projects a push or PR
+# touched, and only those projects' workflows run (a manual run does all of
+# them). Each project's jobs live in its own _<project>.yml, called from here,
+# so it's still one run with one graph. `ci-ok` sums it up: it's the one check
+# to require on PRs.
+#
+# Project jobs were lifted from the old repos' CI: ksu-ms-dbc release_lib.yml
+# (minus releases), kms-vcu ci.yml (minus the devcontainer publish) and
+# python-data-analysis ci.yml (minus the base-branch report diff). Checkouts
+# skip LFS: no job reads analysis/cardata or hardware/.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      can: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.can == 'true' }}
+      vcu: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.vcu == 'true' }}
+      daq: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.daq == 'true' }}
+      os: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.os == 'true' }}
+      analysis: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.analysis == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      # A project's filter lists what it builds from. daq and os still take the
+      # DBC and the SIL VCU from GitHub flake inputs; once those point into the
+      # repo, add protocols/can/** (and firmware/vcu/**) to their filters.
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            ci: &ci
+              - '.github/workflows/ci.yml'
+            can:
+              - *ci
+              - 'protocols/can/**'
+            vcu:
+              - *ci
+              - 'firmware/vcu/**'
+              - 'firmware/common/**'
+            daq:
+              - *ci
+              - 'software/daq/**'
+            os:
+              - *ci
+              - 'software/os/**'
+            analysis:
+              - *ci
+              - 'analysis/**'
+
+  can:
+    needs: changes
+    if: needs.changes.outputs.can == 'true'
+    uses: ./.github/workflows/_can.yml
+
+  vcu:
+    needs: changes
+    if: needs.changes.outputs.vcu == 'true'
+    permissions:
+      contents: read
+      checks: write # the vcu test reports
+    uses: ./.github/workflows/_vcu.yml
+
+  daq:
+    needs: changes
+    if: needs.changes.outputs.daq == 'true'
+    uses: ./.github/workflows/_daq.yml
+
+  os:
+    needs: changes
+    if: needs.changes.outputs.os == 'true'
+    uses: ./.github/workflows/_os.yml
+
+  analysis:
+    needs: changes
+    if: needs.changes.outputs.analysis == 'true'
+    uses: ./.github/workflows/_analysis.yml
+
+  # Passes when every project that ran passed (skipped ones count as passing),
+  # so branch protection can require just this.
+  ci-ok:
+    if: always()
+    needs: [changes, can, vcu, daq, os, analysis]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every project that ran passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            case $r in success|skipped) ;; *) exit 1 ;; esac
+          done
