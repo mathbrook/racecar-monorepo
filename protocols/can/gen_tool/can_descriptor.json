@@ -899,6 +899,36 @@
                 "pi"
             ]
         },
+        "bms_cell_voltages": {
+            "id": 1717,
+            "length": 8,
+            "signals": [
+                "bms_cell_voltages_group",
+                "bms_cell_voltage_a",
+                "bms_cell_voltage_b",
+                "bms_cell_voltage_c"
+            ],
+            "comment": "Every cell's voltage, 3 cells a frame: group g carries cells 3g+1 to 3g+3 (144 cells, groups 0-47), all groups once every 200 ms. The BMS sends them on the DAQ bus as well as its own, for the car computer",
+            "bus_name": "daq",
+            "senders": [ "BMS" ]
+        },
+        "bms_cell_temps": {
+            "id": 1718,
+            "length": 8,
+            "signals": [
+                "bms_cell_temps_group",
+                "bms_cell_temp_a",
+                "bms_cell_temp_b",
+                "bms_cell_temp_c",
+                "bms_cell_temp_d",
+                "bms_cell_temp_e",
+                "bms_cell_temp_f",
+                "bms_cell_temp_g"
+            ],
+            "comment": "Every cell temperature sensor, 7 a frame: group g carries sensors 7g+1 to 7g+7 (144, groups 0-20), all groups once every 200 ms. The BMS sends them on the DAQ bus as well as its own, for the car computer",
+            "bus_name": "daq",
+            "senders": [ "BMS" ]
+        },
         "pi_motor_torque_command": {
             "id": 17,
             "length": 8,
@@ -2367,6 +2397,140 @@
             "start": 56,
             "length": 8,
             "comment": "CRC-8 SAE J1850 over the ID (2 bytes, little endian) and bytes 0-6"
+        },
+
+        {
+            "name": "bms_cell_voltages_group",
+            "start": 0,
+            "length": 8,
+            "max": 47,
+            "comment": "Which cells: 3 * group + 1 to 3 * group + 3",
+            "is_multiplexer": true
+        },
+        {
+            "name": "bms_cell_voltage_a",
+            "start": 8,
+            "length": 16,
+            "conversion": {"scale": 0.0001, "offset": 0, "is_float": true},
+            "max": 6.5535,
+            "comment": "Cell 3 * group + 1 (0xFFFF raw: no cell)",
+            "units": "Volts",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47],
+            "multiplexer_signal": "bms_cell_voltages_group"
+        },
+        {
+            "name": "bms_cell_voltage_b",
+            "start": 24,
+            "length": 16,
+            "conversion": {"scale": 0.0001, "offset": 0, "is_float": true},
+            "max": 6.5535,
+            "comment": "Cell 3 * group + 2 (0xFFFF raw: no cell)",
+            "units": "Volts",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47],
+            "multiplexer_signal": "bms_cell_voltages_group"
+        },
+        {
+            "name": "bms_cell_voltage_c",
+            "start": 40,
+            "length": 16,
+            "conversion": {"scale": 0.0001, "offset": 0, "is_float": true},
+            "max": 6.5535,
+            "comment": "Cell 3 * group + 3 (0xFFFF raw: no cell)",
+            "units": "Volts",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47],
+            "multiplexer_signal": "bms_cell_voltages_group"
+        },
+        {
+            "name": "bms_cell_temps_group",
+            "start": 0,
+            "length": 8,
+            "max": 20,
+            "comment": "Which sensors: 7 * group + 1 to 7 * group + 7",
+            "is_multiplexer": true
+        },
+        {
+            "name": "bms_cell_temp_a",
+            "start": 8,
+            "length": 8,
+            "conversion": {"scale": 0.5, "offset": -40, "is_float": true},
+            "min": -40,
+            "max": 87.5,
+            "comment": "Sensor 7 * group + 1 (0xFF raw: no sensor)",
+            "units": "Celsius",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            "multiplexer_signal": "bms_cell_temps_group"
+        },
+        {
+            "name": "bms_cell_temp_b",
+            "start": 16,
+            "length": 8,
+            "conversion": {"scale": 0.5, "offset": -40, "is_float": true},
+            "min": -40,
+            "max": 87.5,
+            "comment": "Sensor 7 * group + 2 (0xFF raw: no sensor)",
+            "units": "Celsius",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            "multiplexer_signal": "bms_cell_temps_group"
+        },
+        {
+            "name": "bms_cell_temp_c",
+            "start": 24,
+            "length": 8,
+            "conversion": {"scale": 0.5, "offset": -40, "is_float": true},
+            "min": -40,
+            "max": 87.5,
+            "comment": "Sensor 7 * group + 3 (0xFF raw: no sensor)",
+            "units": "Celsius",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            "multiplexer_signal": "bms_cell_temps_group"
+        },
+        {
+            "name": "bms_cell_temp_d",
+            "start": 32,
+            "length": 8,
+            "conversion": {"scale": 0.5, "offset": -40, "is_float": true},
+            "min": -40,
+            "max": 87.5,
+            "comment": "Sensor 7 * group + 4 (0xFF raw: no sensor)",
+            "units": "Celsius",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            "multiplexer_signal": "bms_cell_temps_group"
+        },
+        {
+            "name": "bms_cell_temp_e",
+            "start": 40,
+            "length": 8,
+            "conversion": {"scale": 0.5, "offset": -40, "is_float": true},
+            "min": -40,
+            "max": 87.5,
+            "comment": "Sensor 7 * group + 5 (0xFF raw: no sensor)",
+            "units": "Celsius",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            "multiplexer_signal": "bms_cell_temps_group"
+        },
+        {
+            "name": "bms_cell_temp_f",
+            "start": 48,
+            "length": 8,
+            "conversion": {"scale": 0.5, "offset": -40, "is_float": true},
+            "min": -40,
+            "max": 87.5,
+            "comment": "Sensor 7 * group + 6 (0xFF raw: no sensor)",
+            "units": "Celsius",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            "multiplexer_signal": "bms_cell_temps_group"
+        },
+        {
+            "name": "bms_cell_temp_g",
+            "start": 56,
+            "length": 8,
+            "conversion": {"scale": 0.5, "offset": -40, "is_float": true},
+            "min": -40,
+            "max": 87.5,
+            "comment": "Sensor 7 * group + 7 (0xFF raw: no sensor)",
+            "units": "Celsius",
+            "multiplexer_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            "multiplexer_signal": "bms_cell_temps_group"
         },
 
         {
