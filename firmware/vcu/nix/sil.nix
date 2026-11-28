@@ -43,10 +43,15 @@ stdenv.mkDerivation {
   pname = "vcu-sil-${vehicle}";
   version = "0";
 
+  # Rooted at firmware/ so lib/ksu-fw-common, a symlink to ../../common,
+  # resolves inside the source
   src = lib.fileset.toSource {
-    root = ./..;
-    fileset = lib.fileset.unions [ ../include ../src ../sil ../lib ../keys/ota-dev.pub ];
+    root = ../..;
+    fileset = lib.fileset.unions [
+      ../include ../src ../sil ../lib ../keys/ota-dev.pub ../../common
+    ];
   };
+  sourceRoot = "source/vcu";
 
   buildPhase = ''
     runHook preBuild
