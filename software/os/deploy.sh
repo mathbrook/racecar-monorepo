@@ -41,8 +41,12 @@ remote() { "${SSH[@]}" "$TARGET" "$@"; }
 
 build() {
     local system
-    # extra-platforms keeps aarch64 work on the builder instead of emulating it.
-    system=$(nix build --max-jobs 1 --option extra-platforms i686-linux --no-link --print-out-paths \
+    local extra_opts=()
+    # Optional override (e.g. EXTRA_PLATFORMS=i686-linux to force aarch64 builds onto a remote builder).
+    if [ -n "${EXTRA_PLATFORMS-}" ]; then
+        extra_opts=(--option extra-platforms "$EXTRA_PLATFORMS")
+    fi
+    system=$(nix build --max-jobs 1 "${extra_opts[@]}" --no-link --print-out-paths \
         "path:$HERE#nixosConfigurations.$HOST.config.system.build.toplevel")
     # Share what was built, if this machine can write to the cache.
     if [ -n "${CACHIX_AUTH_TOKEN-}" ] || [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/cachix/cachix.dhall" ]; then

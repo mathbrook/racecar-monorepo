@@ -24,8 +24,7 @@ in
     # The console is the terminal it runs in; Ctrl-a x quits
     graphics = false;
     forwardPorts = [
-      (forward 8765) # Foxglove: the Python logger, or the C++ one alone
-      (forward 8766) # Foxglove: the C++ logger beside the Python one
+      (forward 8765) # Foxglove (ksu_daq C++ logger)
       (forward 3000) # offload app
       { from = "host"; host = { address = "127.0.0.1"; port = 2222; }; guest.port = 22; }
     ];
@@ -87,9 +86,9 @@ in
 
       cat >&2 <<EOF
       ${hostname}: can0 is $can. Ctrl-a x quits.
-        Foxglove    ws://localhost:8765 (Python logger), ws://localhost:8766 (C++ logger)
+        Foxglove    ws://localhost:8765
         offload     http://localhost:3000
-        SSH         ssh -p 2222 nixos@localhost (password nixos)
+        SSH         ssh -p 2222 nixos@localhost (SSH key)
         recordings  $KSU_RECORDINGS
     EOF
 

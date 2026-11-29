@@ -5,7 +5,7 @@
 # services.ksu_daq module; and the controller against the VCU's supervisor, kms-vcu's SIL VCU
 # (the firmware as a Linux program), by itself and as services.ksu_daq_control; and the
 # simulated BMS (ksu_daq_bms_sim), and the plant (ksu_daq_plant) closing the loop with it.
-{ testers, python3, ksu_daq, ksu_can, ksu_can_default_vehicle, py_data_acq_pkg, proto_gen_pkg, can_pkg
+{ testers, python3, ksu_daq, ksu_can, ksu_can_default_vehicle, can_pkg
 , vcu-sil }:
 
 let
@@ -47,15 +47,8 @@ testers.runNixOSTest {
         machine.succeed("${cpp.tests}/bin/socket_can_test >&2")
 
     with subtest("end to end"):
-        machine.succeed("${python}/bin/python ${../tests/e2e_cpp.py} ${cpp}/bin/ksu_daq ${can}/share/car.dbc /tmp/e2e >&2")
-
-    with subtest("parity with the Python logger"):
         machine.succeed("cmp ${can_pkg}/car.dbc ${can}/share/car.dbc")
-        machine.succeed(
-            "${python}/bin/python ${../tests/parity.py} ${py_data_acq_pkg}/bin/runner.py"
-            + " ${proto_gen_pkg}/bin/ksu_can.bin ${can_pkg}/car.dbc ${cpp}/bin/ksu_daq"
-            + " ${can}/share/decode_vectors.txt /tmp/parity >&2"
-        )
+        machine.succeed("${python}/bin/python ${../tests/e2e_cpp.py} ${cpp}/bin/ksu_daq ${can}/share/car.dbc /tmp/e2e >&2")
 
     with subtest("clock from the VectorNav"):
         # The service has been recording (from vcan1, empty) since boot; a VectorNav 5 s ahead

@@ -53,20 +53,17 @@ in
       default = "/home/nixos/recordings";
     };
 
-    logger = lib.mkOption {
-      type = lib.types.enum [ "python" "cpp" "both" ];
-      default = "both";
-      description = ''
-        Which logger runs. "both" while the C++ one proves itself on the car: the Python
-        logger as before, the C++ one on Foxglove port 8766 recording to
-        <recordingsDir>-cpp. "cpp" gives it port 8765 and recordingsDir.
-      '';
+    sshAuthorizedKeys = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN7Z5ILsaG1EqdaLHeELPagVTCqCNNUNHLHapRF+Hh/4"
+      ];
+      description = "SSH public keys allowed to log in as `nixos` (password login is disabled).";
     };
 
     control.enable = lib.mkEnableOption ''
       ksu_daq_control on the DAQ bus: a torque ceiling for the VCU's supervisor, which only
-      ever commands less than the driver asks for (a fixed 240 Nm for now, the VCU's maximum,
-      so nothing is taken away)
+      ever commands less than the driver asks for
     '';
   };
 
@@ -76,31 +73,35 @@ in
     # NTP time sync flag (network time protocol)
     services.timesyncd.enable = false;
 
-    # Disable needing a signature on bins
-    nix.settings.require-sigs = false;
     nix.settings.experimental-features = [ "nix-command" "flakes" ];
     # deploy.sh copies store paths as nixos and activates them with sudo.
     nix.settings.trusted-users = [ "nixos" ];
     security.sudo.wheelNeedsPassword = false;
 
-    # User setup
-    users.users.root.initialPassword = "root";
+    # User setup: SSH key auth only (no default passwords on a CAN-connected car computer)
+    users.mutableUsers = false;
     users.users.nixos = {
       isNormalUser = true;
       group = "nixos";
-      password = "nixos";
       extraGroups = [ "wheel" "dialout" ];
-      openssh.authorizedKeys.keys = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN7Z5ILsaG1EqdaLHeELPagVTCqCNNUNHLHapRF+Hh/4"
-      ];
+      openssh.authorizedKeys.keys = cfg.sshAuthorizedKeys;
     };
     users.groups.nixos = { };
 
-    services.openssh.enable = true;
+    services.openssh = {
+      enable = true;
+      openFirewall = true;
+      settings = {
+        PasswordAuthentication = false;
+        KbdInteractiveAuthentication = false;
+        PermitRootLogin = "no";
+      };
+    };
     # <hostname>.local
     services.avahi = {
       enable = true;
       nssmdns4 = true;
+      openFirewall = true;
       publish = {
         enable = true;
         addresses = true;
@@ -127,7 +128,13 @@ in
 
     # Network settings. networkd matches by link type, so no host needs its
     # interface names, and it brings CAN up whenever an adapter appears.
-    networking.firewall.enable = false;
+    networking.firewall = {
+      enable = true;
+      allowedTCPPorts = [
+        8765 # ksu_daq Foxglove WebSocket
+        3000 # data_offload_app
+      ];
+    };
     networking.useDHCP = false;
     networking.useNetworkd = true;
     systemd.network = {
@@ -162,21 +169,12 @@ in
       # Symlink it for a consistant name
     '';
 
-    services.data_writer = {
-      enable = cfg.logger != "cpp";
-      user = "nixos";
-      recordingsDir = cfg.recordingsDir;
-      dbc = if cfg.vehicle == defaultVehicle
-        then "${pkgs.can_pkg}/car.dbc"
-        else "${pkgs.can_pkg}/vehicles/car_${cfg.vehicle}.dbc";
-    };
-
     services.ksu_daq = {
-      enable = cfg.logger != "python";
+      enable = true;
       inherit (cfg) vehicle;
       user = "nixos";
-      recordingsDir = if cfg.logger == "both" then "${cfg.recordingsDir}-cpp" else cfg.recordingsDir;
-      port = if cfg.logger == "both" then 8766 else 8765;
+      recordingsDir = cfg.recordingsDir;
+      port = 8765;
       # On the breakout the VectorNav's time arrives on CAN; over USB or UART it will come
       # through the logger's own VectorNav reader, which doesn't exist yet
       clockFromVectornav.enable = config.ksu.vectornav.connection == "breakout";
@@ -193,11 +191,5 @@ in
       enable = true;
       recordingsDir = cfg.recordingsDir;
     };
-
-    warnings = lib.optional (cfg.vehicle != defaultVehicle && cfg.logger != "cpp") ''
-      ksu.carComputer.vehicle = "${cfg.vehicle}": the Python logger's protobuf schema is still
-      generated from car.dbc (${defaultVehicle}), so frames only ${cfg.vehicle} has are
-      decoded but not logged (the C++ logger is built per vehicle).
-    '';
   };
 }

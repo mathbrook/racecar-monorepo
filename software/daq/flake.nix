@@ -1,8 +1,7 @@
-# 🍳 cookin 👩‍🍳
 {
-  description = "python data aquisition flake";
+  description = "KSU car computer software: C++ CAN logger, controller, models and virtual car";
 
-  # Prebuilt logger, Python packages and car computer kernels (ksu_nixos cache-push.sh)
+  # Prebuilt logger, Python packages and car computer kernels (software/os cache-push.sh)
   nixConfig = {
     extra-substituters = [ "https://mathbrook.cachix.org" ];
     extra-trusted-public-keys = [
@@ -28,7 +27,7 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
-      # The cars ksu-ms-dbc builds a DBC for (car_<vehicle>.dbc); one C++ logger build each.
+      # The cars protocols/can builds a DBC for (car_<vehicle>.dbc); one C++ logger build each.
       vehiclesJson = (builtins.fromJSON (builtins.readFile "${can_pkg_flake}/gen_tool/vehicles.json")).vehicles;
       vehicles = builtins.attrNames vehiclesJson;
       defaultVehicle = nixpkgs.lib.findFirst (v: vehiclesJson.${v}.default or false) (builtins.head vehicles) vehicles;
@@ -36,9 +35,7 @@
 
       my_overlays = [
         (final: prev: {
-          py_data_acq_pkg = final.callPackage ./default.nix { };
           py_dbc_proto_gen_pkg = final.callPackage ./dbc_proto_gen_script.nix { };
-          proto_gen_pkg = final.callPackage ./dbc_proto_bin_gen.nix { };
           foxglove-sdk = final.callPackage ./nix/foxglove-sdk.nix { };
           ksu_can = perVehicle (vehicle: final.callPackage ./nix/vehicle-can.nix { inherit vehicle; });
           ksu_can_default_vehicle = defaultVehicle;
@@ -50,11 +47,6 @@
           });
           pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
             (import ./nix/python-packages.nix { inherit (final) fetchgit; })
-            (pyfinal: pyprev: {
-              ksu_can_proto_py = pyfinal.callPackage ./nix/ksu-can-proto-py.nix {
-                inherit (final) proto_gen_pkg;
-              };
-            })
           ];
         })
         can_pkg_flake.overlays.default
@@ -69,16 +61,15 @@
 
       overlays.default = nixpkgs.lib.composeManyExtensions my_overlays;
 
-      # The loggers as systemd services (Python: data_writer, C++: ksu_daq); brings the overlay with it.
+      # The C++ logger and controller as systemd services; brings the overlay with it.
       nixosModules.default = {
-        imports = [ ./module.nix ./cpp-module.nix ];
+        imports = [ ./cpp-module.nix ];
         nixpkgs.overlays = [ self.overlays.default ];
       };
 
       packages = forAllSystems (pkgs: {
-        inherit (pkgs) py_data_acq_pkg py_dbc_proto_gen_pkg proto_gen_pkg can_pkg foxglove-sdk;
-        ksu_can_proto_py = pkgs.python3Packages.ksu_can_proto_py;
-        default = pkgs.py_data_acq_pkg;
+        inherit (pkgs) py_dbc_proto_gen_pkg can_pkg foxglove-sdk;
+        default = pkgs.ksu_daq.${defaultVehicle};
         ksu_daq = pkgs.ksu_daq.${defaultVehicle};
         ksu_daq_models_py = pkgs.callPackage ./nix/ksu-daq-models-py.nix { };
         virtual-car = pkgs.callPackage ./nix/virtual-car.nix { ksu_daq = pkgs.ksu_daq.${defaultVehicle}; };
@@ -95,49 +86,18 @@
         });
 
       devShells = forAllSystems (pkgs: {
-        default = pkgs.mkShell rec {
-          # Update the name to something that suites your project.
+        default = pkgs.mkShell {
           name = "ksu_daq";
           packages = with pkgs; [
             jq
-            py_data_acq_pkg
             py_dbc_proto_gen_pkg
-            proto_gen_pkg
             can_pkg
             cmake
             can-utils
-          ];
-
-          # Setting up the environment variables you need during development.
-          shellHook = let icon = "f121";
-          in ''
-            path=${pkgs.proto_gen_pkg}
-            bin_path=$path"/bin"
-            dbc_path=${pkgs.can_pkg}
-            export BIN_PATH=$bin_path
-            export DBC_PATH=$dbc_path
-
-            echo -e "PYTHONPATH=$PYTHONPATH\nBIN_PATH=$bin_path\nDBC_PATH=$dbc_path\n" > .env
-            export PS1="$(echo -e '\u${icon}') {\[$(tput sgr0)\]\[\033[38;5;228m\]\w\[$(tput sgr0)\]\[\033[38;5;15m\]} (${name}) \\$ \[$(tput sgr0)\]"
-          '';
-        };
-
-        ci = pkgs.mkShell {
-          name = "ksu_daq";
-          packages = with pkgs; [
-            # Development Tools
-            py_dbc_proto_gen_pkg
-            proto_gen_pkg
-            can_pkg
             protobuf
           ];
-
           shellHook = ''
-            path=${pkgs.proto_gen_pkg}
-            bin_path=$path"/bin"
-            dbc_path=${pkgs.can_pkg}
-            export BIN_PATH=$bin_path
-            export DBC_PATH=$dbc_path
+            export DBC_PATH=${pkgs.can_pkg}
           '';
         };
       });
