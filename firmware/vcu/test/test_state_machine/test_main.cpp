@@ -477,16 +477,128 @@ TEST_CASE("commands torque at 200 Hz when ready to drive") {
   CHECK(cmds <= 205);
 }
 
-TEST_CASE("reports its state at 1 Hz on every bus") {
+TEST_CASE("reports its state at 10 Hz on every bus") {
   Car car;
   car.run_for(10);
   car.make_ts_healthy();
   car.run_for(2000);
 
   CHECK(car.last_reported_state() == TRACTIVE_SYSTEM_ENERGIZED);
-  CHECK(count_sent(car.daq(), CAN_ID_VCU_STATUS) >= 2);
-  CHECK(count_sent(car.inv(), CAN_ID_VCU_STATUS) >= 2);
-  CHECK(count_sent(car.acc(), CAN_ID_VCU_STATUS) >= 2);
+  CHECK(count_sent(car.daq(), CAN_ID_VCU_STATUS) >= 18);
+  CHECK(count_sent(car.daq(), CAN_ID_VCU_STATUS) <= 22);
+  CHECK(count_sent(car.inv(), CAN_ID_VCU_STATUS) >= 18);
+  CHECK(count_sent(car.acc(), CAN_ID_VCU_STATUS) >= 18);
+}
+
+TEST_CASE("brake pressure message uses kPa from calibrated hydraulic travel") {
+  Car car;
+  auto last_brake_kpa = [&]() -> std::pair<uint16_t, uint16_t> {
+    const can_message *m =
+        car.daq().last_sent(CAN_ID_AN1_FRONT_BRAKEPRESSURE);
+    REQUIRE(m != nullptr);
+    can_obj_car_h_t rx{};
+    unpack_message(&rx, m->id, m->buf.val, m->length, 0);
+    uint16_t kpa = 0, raw = 0;
+    decode_can_0x384_pressure_kPa(&rx, &kpa);
+    decode_can_0x384_an1_uint12(&rx, &raw);
+    return {kpa, raw};
+  };
+
+  car.set_brake(0.0);
+  car.run_for(100);
+  auto [kpa0, raw0] = last_brake_kpa();
+  CHECK(kpa0 == 0);
+  CHECK(raw0 == START_BRAKE_PEDAL);
+
+  car.set_brake(0.5);
+  car.run_for(100);
+  auto [kpa50, raw50] = last_brake_kpa();
+  CHECK(kpa50 == doctest::Approx(5171).epsilon(0.02));
+  CHECK(raw50 == car.brake_raw);
+
+  car.set_brake(1.0);
+  car.run_for(100);
+  CHECK(last_brake_kpa().first == 10342);
+
+  car.brake_raw = MAX_BRAKE_PEDAL + 100; // shorted sensor -> 0 kPa
+  car.run_for(100);
+  CHECK(last_brake_kpa().first == 0);
+}
+
+TEST_CASE("update_bspd maps relay, brake, and current senses without swapping") {
+  Car car;
+  auto read_bspd = [&]() {
+    car.run_for(150);
+    const can_message *m = car.daq().last_sent(CAN_ID_VCU_STATUS);
+    REQUIRE(m != nullptr);
+    can_obj_car_h_t rx{};
+    unpack_message(&rx, m->id, m->buf.val, m->length, 0);
+    uint8_t ok = 0, brake = 0, current = 0;
+    decode_can_0x0c3_vcu_bspd_ok_high(&rx, &ok);
+    decode_can_0x0c3_vcu_bspd_brake_high(&rx, &brake);
+    decode_can_0x0c3_vcu_bspd_current_high(&rx, &current);
+    return std::tuple<bool, bool, bool>(ok, brake, current);
+  };
+
+  car.bspd_relay_raw = 0;
+  car.bspd_brake_raw = 900;
+  car.bspd_current_raw = 0;
+  auto [ok1, brk1, cur1] = read_bspd();
+  CHECK(ok1);
+  CHECK_FALSE(brk1);
+  CHECK(cur1);
+
+  car.bspd_brake_raw = 0;
+  car.bspd_current_raw = 900;
+  auto [ok2, brk2, cur2] = read_bspd();
+  CHECK(ok2);
+  CHECK(brk2);
+  CHECK_FALSE(cur2);
+
+  car.bspd_relay_raw = 900;
+  car.bspd_current_raw = 0;
+  auto [ok3, brk3, cur3] = read_bspd();
+  CHECK_FALSE(ok3);
+  CHECK(brk3);
+  CHECK(cur3);
+}
+
+TEST_CASE("failed set_state with a live fault enters FAULT, keeps pumps, and records error_code") {
+  Car car;
+  car.run_for(10);
+  car.make_ts_healthy();
+  car.run_for(10);
+  REQUIRE(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+
+  SUBCASE("from ENERGIZED on IMD fault") {
+    car.acu_status(false, true);
+    car.vcu.update_acc_can();
+    CHECK_FALSE(car.vcu.set_state(TRACTIVE_SYSTEM_ENABLED));
+    CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_FAULT);
+    CHECK(sim::pin(LOWSIDE1));
+    CHECK(sim::pin(LOWSIDE2));
+    CHECK((car.vcu.get_error_code() & FAULT_IMD) != 0);
+  }
+
+  SUBCASE("from ENABLED on BMS fault") {
+    car.set_brake(0.8);
+    car.dash_rtd_button(true);
+    REQUIRE(car.run_until(TRACTIVE_SYSTEM_ENABLED, 100));
+    car.acu_status(true, false);
+    car.vcu.update_acc_can();
+    CHECK_FALSE(car.vcu.set_state(READY_TO_DRIVE));
+    CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_FAULT);
+    CHECK_FALSE(car.inverter.get_inverter_enable());
+    CHECK(sim::pin(LOWSIDE1));
+    CHECK(sim::pin(LOWSIDE2));
+    CHECK((car.vcu.get_error_code() & FAULT_BMS) != 0);
+  }
+}
+
+TEST_CASE("main loop does not spam raw ADC readings to Serial") {
+  Car car;
+  car.run_for(250);
+  CHECK(sim::log_output().find("raw_apps1") == std::string::npos);
 }
 
 TEST_CASE("mirrors ACU and inverter traffic to DAQ and forwards between buses") {

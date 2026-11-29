@@ -74,6 +74,7 @@ class Inputs(ctypes.Structure):
         ("motor_torque_new", _u8), ("motor_torque_fb", _f),
         ("vn_new", _u8), ("vn_vel_x", _f), ("vn_accel_x", _f),
         ("driver_torque_nm", _f),
+        ("ws_rpm_new", _u8 * 4), ("ws_rpm", _f * 4),
     ]
 
 

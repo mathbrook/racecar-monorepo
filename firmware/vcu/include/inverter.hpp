@@ -30,6 +30,10 @@ public:
   // A frame from the inverter's bus: decode it if it's this inverter's
   virtual uint8_t on_frame(const can_message &msg) = 0;
 
+  // Called once after CAN buses are up (from VCU::begin), never in static
+  // constructors. Sends initial configuration / disabled ping.
+  virtual void begin() { ping(); }
+
   // Keep it alive but making no torque (while not ready to drive)
   virtual void ping() = 0;
   virtual void send_clear_faults() = 0;
@@ -46,7 +50,11 @@ public:
   // none without one
   void command_torque(double torque_request);
 
-  inline uint8_t get_torque_limit() { return uint8_t(torque_limit_nm); }
+  inline uint8_t get_torque_limit() {
+    if (!(torque_limit_nm > 0))
+      return 0;
+    return torque_limit_nm >= 255.0 ? 255 : uint8_t(torque_limit_nm);
+  }
   inline double get_torque_limit_nm() { return torque_limit_nm; }
   inline bool get_inverter_enable() { return inverter_enable; }
   inline double get_bus_voltage() { return bus_voltage; }

@@ -38,6 +38,14 @@ enum fault : uint8_t {
   FAULT_BMS = 1 << 3,
 };
 
+// Extra bits in error_code() (above FAULT_*) explaining why a state transition
+// was refused or dropped out
+enum transition_error : uint16_t {
+  ERR_PRECHARGE = 1 << 4,
+  ERR_LOW_VOLTAGE = 1 << 5,
+  ERR_BAD_TRANSITION = 1 << 6,
+};
+
 // TODO: Make this neatly documented somewhere in the readme or something, and
 // add some guys to adjust the pedal settings and maybe use a negative value for
 // persistant save or not? Anyways add more shit to this
@@ -62,9 +70,8 @@ private:
   Freshness precharge_heard;
   uint8_t torque_mode = 0; // Legacy
 
-  // TODO: Make the codes real and document some common failures
-  uint16_t bool_code = 0;  // Encode all the possible gateing factors into a val
-  uint16_t error_code = 0; // This gives us error codes when transitions fail
+  uint16_t error_code = 0; // Bitmask (FAULT_* | ERR_*) of the last failed transition/dropout
+  uint16_t ts_error_bits();
   bool buzzer_active = false;
   bool RTD_button_pressed = false;
   bool bspd_ok_hs = false;
@@ -85,12 +92,13 @@ private:
   Freshness charge_limit_heard;
   double regen_share = 0;
 
-  Periodic timer_1s = Periodic(1000);    // Used for VCU status message
-  Periodic timer_10hz = Periodic(100);   // Used for inverter ping
-  Periodic timer_10hz_2 = Periodic(100); // Used for inverter current limit
-  Periodic timer_20hz = Periodic(50);    // Used for pedal/DAQ messages
-  Periodic timer_200hz = Periodic(5);    // Used for inverter command message
-  Periodic timer_100hz = Periodic(10);   // Used for the Pi's status frame
+  Periodic timer_1s = Periodic(1000);      // Used for VCU firmware status message
+  Periodic timer_status = Periodic(100);   // Used for VCU status message (10 Hz)
+  Periodic timer_10hz = Periodic(100);     // Used for inverter ping
+  Periodic timer_10hz_2 = Periodic(100);   // Used for inverter current limit
+  Periodic timer_20hz = Periodic(50);      // Used for pedal/DAQ messages
+  Periodic timer_200hz = Periodic(5);      // Used for inverter command message
+  Periodic timer_100hz = Periodic(10);     // Used for the Pi's status frame
 
   state state_last_tick = STARTUP; // To spot transitions in tick()
   uint32_t state_entered_ms = 0;
@@ -121,7 +129,6 @@ public:
   void tick(uint32_t now);
 
   inline state get_current_state() { return this->current_state; }
-  inline uint16_t get_bool_code() { return this->bool_code; }
   inline uint16_t get_error_code() { return this->error_code; }
   inline bool get_buzzer_state() { return this->buzzer_active; }
   inline bool get_bspd_ok_hs() { return this->bspd_ok_hs; }
@@ -167,8 +174,8 @@ public:
   bool set_power_limit(uint32_t kw);
   double power_limit_kw() { return drivetrain->power_limit_kw(); }
   void update_dash_buttons(uint64_t msg, uint8_t length);
-  void update_bspd(uint16_t raw_relay, uint16_t raw_current,
-                   uint16_t raw_brake);
+  void update_bspd(uint16_t raw_relay, uint16_t raw_brake,
+                   uint16_t raw_current);
 
   void send_status_message();
   void send_pedal_raw_message(uint16_t raw_apps1, uint16_t raw_apps2,

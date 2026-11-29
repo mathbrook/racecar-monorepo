@@ -18,6 +18,8 @@ struct Bench {
   Car car; // for the buses
   DtiHv500 dti{NODE, motors::DTI_FMOT, 13.0, &car.inv_can, &car.daq_can};
 
+  Bench() { dti.begin(); }
+
   const can_message *last(DtiHv500::packet p) {
     return sim::bus(TEENSY_CAN2).last_sent(dti.id(p));
   }

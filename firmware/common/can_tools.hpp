@@ -73,13 +73,21 @@ constexpr size_t CAN_RX_QUEUE_SIZE = 256;
 // TODO: Make this a template function type beat
 class canMan {
 private:
-  bool (*controller_has_new_msg)(can_message *);
-  void (*send_controller_new_msg)(can_message *);
+  can_controller controller;
+  int baud;
+  bool initialized = false;
+  bool (*controller_has_new_msg)(can_message *) = nullptr;
+  void (*send_controller_new_msg)(can_message *) = nullptr;
 
   can_message controller_message;
 
 public:
-  canMan(can_controller target_controller, int target_baud);
+  // `auto_init = false` defers hardware peripheral setup until begin() is
+  // called from setup(), avoiding FlexCAN init during C++ static construction.
+  canMan(can_controller target_controller, int target_baud,
+         bool auto_init = true);
+
+  void begin();
 
   inline bool check_controller_message() {
     return this->controller_has_new_msg(&controller_message);

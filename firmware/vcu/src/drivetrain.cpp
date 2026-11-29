@@ -201,6 +201,11 @@ void Drivetrain::set_current_limit_amps(uint16_t charge_limit,
         charge_limit, uint16_t(discharge_limit * share(i)));
 }
 
+void Drivetrain::begin() {
+  for (size_t i = 0; i < n; i++)
+    inverters[i]->begin();
+}
+
 void Drivetrain::ping() {
   for (size_t i = 0; i < n; i++)
     inverters[i]->ping();

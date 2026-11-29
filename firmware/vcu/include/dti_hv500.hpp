@@ -19,6 +19,7 @@ public:
            canMan *can, canMan *daq);
 
   uint8_t on_frame(const can_message &msg) override;
+  void begin() override;
   // Drive disabled, no current: also what keeps it from timing out
   void ping() override;
   // DTI's map has no clear-faults command: a fault clears when its cause has

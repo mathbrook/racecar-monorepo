@@ -47,7 +47,7 @@ class FakeCar:
         self.acc = can.Bus(interface="socketcan", channel=acc_channel)
         self.inv = can.Bus(interface="socketcan", channel=inv_channel)
         self.commands: list[TorqueCommand] = []
-        self.status: dict = {}  # the VCU's latest vcu_status (1 Hz), decoded
+        self.status: dict = {}  # the VCU's latest vcu_status (10 Hz), decoded
         self.status_at = 0.0    # when it arrived (host monotonic)
         self.ts_healthy = False
         self.rtd_button = False

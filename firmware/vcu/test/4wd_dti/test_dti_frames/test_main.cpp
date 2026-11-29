@@ -63,6 +63,7 @@ TEST_CASE("every node's frames match the DBC (x4 nodes)") {
     sim::reset();
     Bench b;
     DtiHv500 dti{node, motors::DTI_FMOT, vehicle::HUB_RATIO, &b.inv, &b.daq};
+    dti.begin();
     CHECK(dti.id(DtiHv500::SET_AC_CURRENT) == f.set_ac_current);
     CHECK(dti.id(DtiHv500::SET_DRIVE_ENABLE) == f.set_drive_enable);
     CHECK(dti.id(DtiHv500::SET_MAX_AC_CURRENT) == f.set_max_ac_current);

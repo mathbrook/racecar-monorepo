@@ -73,6 +73,7 @@ jobs:
               - *ci
               - '.github/workflows/_analysis.yml'
               - 'analysis/**'
+              - 'firmware/vcu/lib/vcu_control/**'
               - 'protocols/can/**'
               - 'software/daq/**'
 

@@ -3,7 +3,7 @@
 
 // We want to catch when there isn't a ADC_CS pin defined globally
 #ifndef ADC_CS
-uint8_t ADC_CS = 10; // Typical default SPI CS pin
+inline uint8_t ADC_CS = 10; // Typical default SPI CS pin
 #endif
 
 #ifndef DEFAULT_SPI_SPEED
@@ -15,9 +15,9 @@ uint8_t ADC_CS = 10; // Typical default SPI CS pin
 #include <SPI.h>
 
 // Helper functions for the pointer
-uint16_t avr_helper(uint8_t pin) { return (uint16_t)analogRead(pin); }
+inline uint16_t avr_helper(uint8_t pin) { return (uint16_t)analogRead(pin); }
 
-uint16_t mcp_helper(uint8_t pin) {
+inline uint16_t mcp_helper(uint8_t pin) {
   // Gain control of the SPI port
   // and configure settings
   SPI.beginTransaction(SPISettings(DEFAULT_SPI_SPEED, MSBFIRST, SPI_MODE0));
@@ -45,14 +45,14 @@ uint16_t mcp_helper(uint8_t pin) {
   return (result1 << 4) | (result2 >> 4);
 }
 
-void init_mcp() {
+inline void init_mcp() {
   pinMode(ADC_CS, OUTPUT);
   digitalWrite(ADC_CS, HIGH);
 
   SPI.begin();
 }
 
-void init_mcp(uint8_t cs_pin) {
+inline void init_mcp(uint8_t cs_pin) {
   pinMode(cs_pin, OUTPUT);
   digitalWrite(cs_pin, HIGH);
 
@@ -68,9 +68,9 @@ enum adc_method {
 class adc {
 private:
   uint8_t pin;
-  uint16_t (*reader)(uint8_t);
-  uint16_t rawval;
-  double alpha;
+  uint16_t (*reader)(uint8_t) = nullptr;
+  uint16_t rawval = 0;
+  double alpha = 0.0;
   bool is_filtered = false;
 
   void set_helpers(adc_method guy) {
@@ -125,6 +125,8 @@ public:
   }
 
   void update() {
+    if (!reader)
+      return;
     // Vars to hold some data
     if (is_filtered) {
       rawval = reader(pin);

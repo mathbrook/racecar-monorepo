@@ -1,26 +1,41 @@
 #include "can_tools.hpp"
 
-canMan::canMan(can_controller target_can_controller, int target_baud) {
+canMan::canMan(can_controller target_can_controller, int target_baud,
+               bool auto_init)
+    : controller(target_can_controller), baud(target_baud) {
   switch (target_can_controller) {
   case TEENSY_CAN1:
-    init_flexcan_1(target_baud);
-
     this->controller_has_new_msg = flexcan_1_has_new_msg;
     this->send_controller_new_msg = flexcan_1_send_msg;
     break;
 
   case TEENSY_CAN2:
-    init_flexcan_2(target_baud);
-
     this->controller_has_new_msg = flexcan_2_has_new_msg;
     this->send_controller_new_msg = flexcan_2_send_msg;
     break;
 
   case TEENSY_CAN3:
-    init_flexcan_3(target_baud);
-
     this->controller_has_new_msg = flexcan_3_has_new_msg;
     this->send_controller_new_msg = flexcan_3_send_msg;
+    break;
+  }
+  if (auto_init)
+    begin();
+}
+
+void canMan::begin() {
+  if (initialized)
+    return;
+  initialized = true;
+  switch (controller) {
+  case TEENSY_CAN1:
+    init_flexcan_1(baud);
+    break;
+  case TEENSY_CAN2:
+    init_flexcan_2(baud);
+    break;
+  case TEENSY_CAN3:
+    init_flexcan_3(baud);
     break;
   }
 }

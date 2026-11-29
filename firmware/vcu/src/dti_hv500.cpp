@@ -14,7 +14,9 @@ int32_t be32(const uint8_t *d) {
 DtiHv500::DtiHv500(uint8_t node, const MotorSpec &motor, double gear_ratio,
                    canMan *can, canMan *daq)
     : Inverter(true, gear_ratio), node_id(node), motor(motor), can(can),
-      daq(daq) {
+      daq(daq) {}
+
+void DtiHv500::begin() {
   // The most AC current it may ever use: the motor's peak, in A peak
   send_i16(SET_MAX_AC_CURRENT, std::sqrt(2.0) * motor.peak_torque_nm /
                                    motor.kt_nm_per_arms,

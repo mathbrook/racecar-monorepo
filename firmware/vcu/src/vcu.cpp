@@ -61,7 +61,17 @@ bool VCU::hv_maybe_present() {
          drivetrain->max_bus_voltage() >= HIGH_VOLTAGE_PRESENT;
 }
 
+uint16_t VCU::ts_error_bits() {
+  uint16_t bits = fault_code();
+  if (accumulator->get_precharge_state() != PRECHARGE_OK_STATE)
+    bits |= ERR_PRECHARGE;
+  if (!(drivetrain->min_bus_voltage() > TRACTIVE_SYSTEM_MINIMUM_VOLTAGE))
+    bits |= ERR_LOW_VOLTAGE;
+  return bits;
+}
+
 void VCU::drop_out() {
+  error_code = ts_error_bits();
   drivetrain->set_enable(false);
   drivetrain->set_torque_limits(false);
   buzzer_active = false;
@@ -96,7 +106,7 @@ bool VCU::set_state(state target_state) {
 
       return true;
     } else {
-      error_code = bool_code;
+      error_code = ERR_BAD_TRANSITION;
       current_state = STARTUP;
       return false;
     }
@@ -111,7 +121,10 @@ bool VCU::set_state(state target_state) {
 
       return true;
     } else {
-      error_code = bool_code;
+      error_code = ts_error_bits() |
+                   (target_state != TRACTIVE_SYSTEM_ENERGIZED
+                        ? ERR_BAD_TRANSITION
+                        : 0);
       current_state = TRACTIVE_SYSTEM_DISABLED;
 
       hal::digital_write(LOWSIDE1, false);
@@ -136,12 +149,11 @@ bool VCU::set_state(state target_state) {
 
       return true;
     } else {
-      error_code = bool_code;
-      current_state = TRACTIVE_SYSTEM_DISABLED;
-
-      hal::digital_write(LOWSIDE1, false);
-      hal::digital_write(LOWSIDE2, false);
-
+      // Leave through drop_out() so a fault while HV may be present enters
+      // TRACTIVE_SYSTEM_FAULT and keeps cooling pumps running.
+      drop_out();
+      if (target_state != TRACTIVE_SYSTEM_ENABLED)
+        error_code |= ERR_BAD_TRANSITION;
       return false;
     }
     break;
@@ -161,18 +173,11 @@ bool VCU::set_state(state target_state) {
 
       return true;
     } else {
-      buzzer_active = false;
-
-      // Entering ENABLED turned the inverter on, undo that on the way out
-      drivetrain->set_enable(false);
-      drivetrain->set_torque_limits(false);
-
-      error_code = bool_code;
-      current_state = TRACTIVE_SYSTEM_DISABLED;
-
-      hal::digital_write(LOWSIDE1, false);
-      hal::digital_write(LOWSIDE2, false);
-
+      // Entering ENABLED turned the inverter on; drop_out() disables it and
+      // enters TRACTIVE_SYSTEM_FAULT (keeping pumps on) if HV may be present.
+      drop_out();
+      if (target_state != READY_TO_DRIVE)
+        error_code |= ERR_BAD_TRANSITION;
       return false;
     }
     break;
@@ -482,15 +487,14 @@ void VCU::send_steering_raw_message(uint16_t raw_steering) {
 }
 
 void VCU::send_brake_pressure_message(uint16_t raw_brake) {
-  uint16_t kpa = 0;
-  if (raw_brake < 102) {
-    kpa = 0;
-  } else if (raw_brake > 922) {
-    kpa = 10342;
-  } else {
-    kpa =
-        uint16_t(double(raw_brake - 102) * double((double)1500 / (double)820));
-  }
+  // Full-scale pressure (1500 PSI) in kPa, scaled from calibrated hydraulic
+  // travel so units are consistently kPa and follow the ADS1018 calibration
+  // (0 when faulted or inside regen-only travel).
+  constexpr double MAX_BRAKE_PRESSURE_KPA = 10342.0;
+  const double travel = pedals->hydraulic_travel();
+  const double scaled =
+      travel > 0 ? (travel < 1 ? travel : 1.0) * MAX_BRAKE_PRESSURE_KPA : 0.0;
+  const uint16_t kpa = uint16_t(std::lround(scaled));
 
   encode_can_0x384_pressure_delta(dbc, 0.0);
   encode_can_0x384_pressure_kPa(dbc, kpa);
@@ -509,7 +513,7 @@ void VCU::send_status_message() {
   encode_can_0x0c3_vcu_accel_implausible(dbc, pedals->get_apps_fault_ok_low());
   encode_can_0x0c3_vcu_brake_implausible(dbc, pedals->get_bse_fault_ok_low());
   encode_can_0x0c3_vcu_brake_active(
-      dbc, bool(pedals->get_brake_travel() > MINIMUM_BRAKE_FOR_RTD));
+      dbc, bool(pedals->hydraulic_travel() > MINIMUM_BRAKE_FOR_RTD));
   encode_can_0x0c3_vcu_bspd_brake_high(dbc, bspd_brake_high);
   encode_can_0x0c3_vcu_bspd_current_high(dbc, bspd_current_high);
   encode_can_0x0c3_vcu_bspd_ok_high(dbc, bspd_ok_hs);

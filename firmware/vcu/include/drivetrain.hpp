@@ -76,6 +76,7 @@ public:
   // A fixed pack discharge limit, amps, shared the same way
   void set_current_limit_amps(uint16_t charge_limit, uint16_t discharge_limit);
 
+  void begin();
   void ping();
   void send_clear_faults();
   void regulate_power(uint32_t now_ms);

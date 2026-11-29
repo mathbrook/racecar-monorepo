@@ -8,9 +8,7 @@ CascadiaPM100::CascadiaPM100(bool spin_direction, canMan *can, canMan *daq,
                              float over_power_decay_factor)
     : Inverter(spin_direction, GEAR_RATIO),
       over_power_decay_factor(over_power_decay_factor), can(can), daq(daq),
-      dbc(dbc) {
-  ping();
-}
+      dbc(dbc) {}
 
 uint8_t CascadiaPM100::on_frame(const can_message &msg) {
   switch (msg.id) {

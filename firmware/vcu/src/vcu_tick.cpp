@@ -25,6 +25,7 @@ void VCU::begin() {
   drivetrain->set_split(TORQUE_SPLIT_BY_LOAD ? torque_split::Mode::LOAD
                                              : torque_split::Mode::FIXED,
                         TORQUE_SPLIT_FRONT_BIAS);
+  drivetrain->begin();
 
   // Pump fellas
   hal::pin_mode(LOWSIDE1, hal::PIN_OUTPUT);
@@ -98,9 +99,12 @@ void VCU::tick(uint32_t now) {
       send_motor_torque_message();
   }
 
+  if (timer_status.check(now)) {
+    send_status_message();
+  }
+
   if (timer_1s.check(now)) {
     send_firmware_status_message();
-    send_status_message();
   }
 
   if (timer_20hz.check(now)) {
@@ -111,16 +115,6 @@ void VCU::tick(uint32_t now) {
 
     send_power_tracking_message();
     send_traction_control_message();
-
-    hal::log("\n\rraw_apps1: ");
-    hal::log(pedals->get_apps1_raw());
-    hal::log("\n\rraw_apps2: ");
-    hal::log(pedals->get_apps2_raw());
-    hal::log("\n\rraw_brake: ");
-    hal::log(pedals->get_brake_raw());
-    hal::log("\n\rraw_steering angle: ");
-    hal::log(long(pedals->get_steering_raw()));
-
     send_brake_pressure_message(pedals->get_brake_raw());
   }
 
@@ -187,10 +181,10 @@ void VCU::tick(uint32_t now) {
 
     // Catch for if we unlatch
     if (!ts_safe()) {
+      drop_out();
       hal::log("Something isn't safe, leaving ENERGIZED, ERROR: ");
       hal::log(long(get_error_code()));
       hal::logln("");
-      drop_out();
     }
     break;
 
@@ -212,10 +206,10 @@ void VCU::tick(uint32_t now) {
     // and the inverter being pinged, so a fault during it went unnoticed
     // until after we'd already gone RTD. Keep checking while it plays.
     if (!ts_safe()) {
+      drop_out();
       hal::log("Something isn't safe, leaving ENABLED, ERROR: ");
       hal::log(long(get_error_code()));
       hal::logln("");
-      drop_out();
       break;
     }
 
@@ -254,10 +248,10 @@ void VCU::tick(uint32_t now) {
                                        accumulator->get_pack_voltage());
       }
     } else {
+      drop_out();
       hal::log("Something isn't safe, leaving RTD, ERROR: ");
       hal::log(long(get_error_code()));
       hal::logln("");
-      drop_out();
     }
     break;
 
