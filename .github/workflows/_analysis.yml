@@ -83,6 +83,8 @@ jobs:
       - name: Pull cardata from LFS
         working-directory: .
         run: git lfs pull --include='analysis/cardata/**'
+      # The MCAP tests build the logger's DBC and schema with Nix (mcap_log.vehicle_dir)
+      - uses: cachix/install-nix-action@v31
       - uses: astral-sh/setup-uv@v6
 
       - name: Sync and test

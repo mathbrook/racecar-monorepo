@@ -9,7 +9,7 @@ name: CI
 # Project jobs were lifted from the old repos' CI: ksu-ms-dbc release_lib.yml
 # (minus releases), kms-vcu ci.yml (minus the devcontainer publish) and
 # python-data-analysis ci.yml (minus the base-branch report diff). Checkouts
-# skip LFS: no job reads analysis/cardata or hardware/.
+# skip LFS; analysis pulls just its cardata/, nothing needs hardware/.
 on:
   push:
     branches: [main]
@@ -36,7 +36,8 @@ jobs:
       - uses: actions/checkout@v4
       # A project's filter lists everything it builds from, so a change runs
       # the projects downstream of it too: vcu takes the DBC (its can_lib) and
-      # firmware/common, daq the DBC and the SIL VCU, os the DBC and daq.
+      # firmware/common, daq the DBC and the SIL VCU, os the DBC and daq,
+      # analysis the DBC and daq (the logger's schema for its simulated logs).
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -72,6 +73,8 @@ jobs:
               - *ci
               - '.github/workflows/_analysis.yml'
               - 'analysis/**'
+              - 'protocols/can/**'
+              - 'software/daq/**'
 
   can:
     needs: changes

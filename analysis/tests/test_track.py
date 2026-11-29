@@ -141,7 +141,7 @@ def test_simulated_log_maps_every_sensor_to_the_latest_dbc(tmp_path):
     expected = {m.lower() + "_data" for m in mcap_log.SENSORS} | {"m170_internal_states_data", "m192_command_message_data", "vcu_status_data"}
     assert expected <= set(counts)
     assert {"/sim/tf", "/sim/car", "/sim/track", "/sim/state", "/sim/location"} <= set(counts)
-    descriptor = (mcap_log.DIR / "hytech.bin").read_bytes()
+    descriptor = (mcap_log.vehicle_dir() / "ksu_can.bin").read_bytes()
     last = {}
     with open(tmp_path / "sim.mcap", "rb") as fh:
         r = make_reader(fh, decoder_factories=[DecoderFactory()])
@@ -182,7 +182,7 @@ def test_mcap_hub_motor_cars_log_their_inverters(tmp_path, name):
     expected = {m.lower() + "_data" for m in mcap_log.sensors(car)}
     assert expected <= set(counts)
     assert ("m192_command_message_data" in counts) == car.central_drive
-    descriptor = (mcap_log.vehicle_dir(car) / "hytech.bin").read_bytes()
+    descriptor = (mcap_log.vehicle_dir(car) / "ksu_can.bin").read_bytes()
     cmd_topic = "inv_fl_setaccurrent_data" if car.hub_motor == "dti" else "inv_fl_setpoints_1_data"
     speed_topic = "inv_fl_erpm_duty_voltage_data" if car.hub_motor == "dti" else "inv_fl_actual_values_1_data"
     last, drove = {}, False

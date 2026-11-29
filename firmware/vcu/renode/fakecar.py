@@ -2,11 +2,12 @@
 the ACU and inverter saying the tractive system is up, the dash's RTD
 button, and a record of every torque command the VCU sends.
 
-Frames are encoded with the DBC in tools/can/ksu_can.dbc (a copy of
-protocols/can's, which the firmware's can_lib is generated from).
+Frames are encoded with the DBC the firmware was built with: its can_lib's
+car.dbc (scripts/can_lib.py), generated from protocols/can.
 """
 from __future__ import annotations
 
+import functools
 import threading
 import time
 from dataclasses import dataclass
@@ -15,7 +16,19 @@ from pathlib import Path
 import can
 import cantools
 
-DBC = cantools.database.load_file(Path(__file__).resolve().parents[1] / "tools/can/ksu_can.dbc")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@functools.cache
+def dbc() -> cantools.database.Database:
+    """The default car's DBC, from the first of these builds that has made its
+    can_lib: the Renode firmware's, then the SIL's. Not at import: the host
+    tool tests import this before anything is built."""
+    for env in ("teensy41", "sil", "native"):
+        path = ROOT / ".pio/can_lib" / env / "can_lib/car.dbc"
+        if path.exists():
+            return cantools.database.load_file(path)
+    raise FileNotFoundError("no can_lib yet: pio run -e teensy41 (or -e sil) generates it")
 
 PRECHARGE_OK_STATE = 2
 READY_TO_DRIVE = 4  # VCU state enum (include/vcu.hpp)
@@ -56,7 +69,7 @@ class FakeCar:
         self.inv.shutdown()
 
     def _send(self, bus, name, **signals):
-        msg = DBC.get_message_by_name(name)
+        msg = dbc().get_message_by_name(name)
         data = msg.encode({s.name: signals.get(s.name, 0) for s in msg.signals})
         bus.send(can.Message(arbitration_id=msg.frame_id, data=data, is_extended_id=False))
 
@@ -73,8 +86,8 @@ class FakeCar:
             self._send(self.inv, "dash_buttons", dash_button5status=int(self.rtd_button))
 
     def _listen(self):
-        command = DBC.get_message_by_name("M192_Command_Message")
-        status_id = DBC.get_message_by_name("vcu_status").frame_id
+        command = dbc().get_message_by_name("M192_Command_Message")
+        status_id = dbc().get_message_by_name("vcu_status").frame_id
         while not self._stop.is_set():
             m = self.inv.recv(timeout=0.2)
             if m is None:
@@ -86,7 +99,7 @@ class FakeCar:
                         time.monotonic(), d["VCU_INV_Torque_Command"],
                         bool(d["VCU_INV_Inverter_Enable"])))
             elif m.arbitration_id == status_id:
-                self.status = DBC.get_message_by_frame_id(status_id).decode(
+                self.status = dbc().get_message_by_frame_id(status_id).decode(
                     m.data, decode_choices=False)
                 self.status_at = time.monotonic()
 

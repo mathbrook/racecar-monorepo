@@ -15,10 +15,15 @@ import time
 
 import can
 
-from fakecar import DBC
+from fakecar import dbc
 
-COMMAND = DBC.get_message_by_name("pi_torque_command")
-STATUS = DBC.get_message_by_name("vcu_pi_status")
+
+def command_message():
+    return dbc().get_message_by_name("pi_torque_command")
+
+
+def status_message():
+    return dbc().get_message_by_name("vcu_pi_status")
 LOCAL, PI = 0, 1  # vcu_pi_mode
 
 
@@ -33,9 +38,9 @@ def crc8(frame_id: int, data: bytes) -> int:
 
 
 def command(ceiling_nm: float, engage: bool, counter: int) -> bytes:
-    data = bytearray(COMMAND.encode({"pi_torque_ceiling": ceiling_nm, "pi_engage": int(engage),
+    data = bytearray(command_message().encode({"pi_torque_ceiling": ceiling_nm, "pi_engage": int(engage),
                                      "pi_counter": counter & 0x0F, "pi_checksum": 0}))
-    data[7] = crc8(COMMAND.frame_id, bytes(data[:7]))
+    data[7] = crc8(command_message().frame_id, bytes(data[:7]))
     return bytes(data)
 
 
@@ -66,14 +71,14 @@ class FakePi:
         if self.corrupt_next:
             self.corrupt_next = False
             data[7] ^= 0xFF
-        self.bus.send(can.Message(arbitration_id=COMMAND.frame_id, data=bytes(data),
+        self.bus.send(can.Message(arbitration_id=command_message().frame_id, data=bytes(data),
                                   is_extended_id=False))
 
     def _listen(self):
         while not self._stop.is_set():
             m = self.bus.recv(timeout=0.2)
-            if m is not None and m.arbitration_id == STATUS.frame_id:
-                self.status = STATUS.decode(m.data, decode_choices=False)
+            if m is not None and m.arbitration_id == status_message().frame_id:
+                self.status = status_message().decode(m.data, decode_choices=False)
                 self.status_at = time.monotonic()
                 if self.talking:
                     self._send()

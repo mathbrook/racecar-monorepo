@@ -5,10 +5,10 @@ plus ground-truth topics (/sim/...) for Foxglove's 3D, map and plot panels.
 
     kmslap mcap ac18 --laps 2 --out sim.mcap
 
-The car is the current one: its DBC is KSU-MS/ksu-ms-dbc `main` (cardata/mcap/car.dbc,
-@ ffa1f7d, Nov 2026), and the protobuf schema is what ksu_daq's generator makes of it
-(dbc_to_proto + protoc: cardata/mcap/hytech.proto / .bin). The chain mirrors the
-logger (KSU-MS/ksu_daq, a fork of HyTech's data_acq):
+The car's DBC and the protobuf schema are the ones the logger is built with, for that
+car: software/daq's ksu-can-<vehicle> (car.dbc, ksu_can.bin), from protocols/can in
+this checkout (vehicle_dir). The chain mirrors the logger (software/daq, a fork of
+HyTech's data_acq):
   sim state -> each message's signals in engineering units (SENSORS below)
   -> the frame's raw fields: value / scale, rounded and masked to the field's width
      (so saturation and wrap-around come out as on the wire)
@@ -34,9 +34,12 @@ the BMS; the dash and module boards only pack readings, the stand-ins do as well
 Rates: what the June 2025 logs measured for the same message (cardata/mcap/
 log_profile.json, under their old names), else an estimate (the DBC has no cycle times).
 """
+import functools
 import json
 import math
+import subprocess
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -44,7 +47,8 @@ import pandas as pd
 from kmslap import dirs
 from kmslap.car.params import G, Car
 
-DIR = dirs.REPO / "cardata" / "mcap"
+DIR = dirs.REPO / "cardata" / "mcap"   # log_profile.json
+DAQ = dirs.REPO.parent / "software" / "daq"
 POLE_PAIRS = 10                  # EMRAX 228 (the logs: 717 Hz electrical at 4305 rpm)
 IQ_PER_NM = 2.55                 # A of Iq per N m (the logs: 578 A at 225.5 N m)
 OUTPUT_V_PER_RPM = 0.0371        # inverter output voltage vs speed (the logs)
@@ -105,7 +109,7 @@ NOT_SIMULATED = ["acu_shutdown_status", "acu_board_voltage_readings", "vcu_board
 
 
 # hub motor inverters (car.hub_front / hub_rear), per wheel: inv_<wheel>_<message> in the
-# vehicle's DBC (ksu-ms-dbc gen_tool/vehicles.json; cardata/mcap/vehicles/<drivetrain>/)
+# vehicle's DBC (protocols/can gen_tool/vehicles.json)
 HUB_SENSORS = {
     "dti": {
         "erpm_duty_voltage": (100, "estimate", "electrical rpm (4 pole pairs), duty from speed (ESTIMATE), DC input voltage"),
@@ -143,12 +147,27 @@ def sensors(car: Car) -> dict:
     return out
 
 
-def vehicle_dir(car: Car):
-    """The car's DBC and logger schema: the current car's (main), or its drivetrain
-    variant's (cardata/mcap/vehicles/, built from ksu-ms-dbc's vehicle DBCs)."""
+def vehicle_dir(car: Car | None = None) -> Path:
+    """The car's DBC and the logger's schema for it (car.dbc, ksu_can.bin): what the
+    logger is built with, software/daq's ksu-can-<drivetrain>, built from this checkout's
+    protocols/can. Needs Nix."""
     from kmslap.car.drivetrain import name_of
-    name = name_of(car)
-    return DIR if name == "rwd_emrax" else DIR / "vehicles" / name
+    return _ksu_can(name_of(car or Car()))
+
+
+@functools.cache
+def _ksu_can(name: str) -> Path:
+    out = subprocess.run(["nix", "build", "--no-link", "--print-out-paths", f"{DAQ}#ksu-can-{name}"],
+                         check=True, capture_output=True, text=True).stdout.strip()
+    return Path(out) / "share"
+
+
+def _revision() -> str:
+    """This checkout's commit, which the DBC is from (-dirty: protocols/can has changes)"""
+    git = ["git", "-C", str(dirs.REPO)]
+    rev = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    dirty = subprocess.run([*git, "diff", "--quiet", "HEAD", "--", "../protocols/can"]).returncode != 0
+    return (rev or "unknown") + ("-dirty" if dirty else "")
 
 
 def _hub_signals(d: pd.DataFrame, car: Car) -> dict:
@@ -213,7 +232,7 @@ def _protos(folder=None):
     """{message name: class} from the logs' descriptor set (the current car's, or a
     vehicle folder's)."""
     from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
-    fds = descriptor_pb2.FileDescriptorSet.FromString(((folder or DIR) / "hytech.bin").read_bytes())
+    fds = descriptor_pb2.FileDescriptorSet.FromString(((folder or vehicle_dir()) / "ksu_can.bin").read_bytes())
     pool = descriptor_pool.DescriptorPool()
     for f in fds.file:
         pool.Add(f)
@@ -642,6 +661,7 @@ def write(d: pd.DataFrame, track, out, car: Car = None, plan_line=None,
     import cantools
     from foxglove_schemas_protobuf.LocationFix_pb2 import LocationFix
     from mcap_protobuf.writer import Writer
+    from kmslap.car.drivetrain import name_of
 
     car = car or Car()
     folder = vehicle_dir(car)
@@ -716,8 +736,7 @@ def write(d: pd.DataFrame, track, out, car: Car = None, plan_line=None,
         for ns, topic, pb in events:
             w.write_message(topic=topic, message=pb, log_time=ns, publish_time=ns)
             counts[topic] = counts.get(topic, 0) + 1
-        source = ("KSU-MS/ksu-ms-dbc main @ ffa1f7d" if folder == DIR
-                  else (DIR / "vehicles" / "SOURCE").read_text().splitlines()[0] + f", vehicle {folder.name}")
+        source = f"protocols/can @ {_revision()}, vehicle {name_of(car)}"
         w.add_metadata("kmslap_sim", {"track": track.name, "dbc": source,
                                       "sensors": json.dumps({k: v[2] for k, v in rates.items()}),
                                       "not_simulated": json.dumps(NOT_SIMULATED)})
