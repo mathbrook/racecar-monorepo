@@ -1,6 +1,7 @@
 import cantools
 from cantools.database import conversion
 import json
+import os
 import sys
 from utils import get_dbc_files
 
@@ -70,4 +71,5 @@ if __name__ == "__main__":
     for arg in db_args:
         db = cantools.db.load_file(arg,'dbc')
         outfilename = input(f"enter outfile name for {arg}: ")
-        cantools_dbc_to_json(db,"json-output\\"+outfilename)
+        os.makedirs("json-output", exist_ok=True)
+        cantools_dbc_to_json(db, os.path.join("json-output", outfilename))

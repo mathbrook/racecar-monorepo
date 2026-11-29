@@ -4,7 +4,7 @@ this repository contains all of the the files which define the CAN bus traffic o
 
 contact @mathbrook with any issues
 
-```dbc-files``` contains the EV motor controller DBC file, the IC ECU DBC file, and the EV BMS DBC file, if you add to this update the default.nix file to reflect it.
+```dbc-files``` contains the vendors' DBC files (the Cascadia inverter, the Orion BMS, DTI's HV500). A car takes the ones `gen_tool/vehicles.json` names (`common_dbcs`, and its inverters'), so a new one goes in there too.
 
 ```can_descriptor.json``` currently defines all of the custom messages on the EV platform. "custom" messages are any that we own the definition of.
 
@@ -32,24 +32,17 @@ once you've made your changes, it's time to run the dbc generator
 
 ## Running the DBC generator
 
-if you have not already, install python
-
-then, in the root of this repo, run
-
-```python
-python -m pip install virtualenv
-virtualenv venv
-.\venv\Scripts\activate
-pip install -r "requirements.txt"
+```sh
+nix build ./protocols/can                # from the repo root: every car's DBC in ./result
+nix develop ./protocols/can              # or a shell with Python and cantools, then:
+python3 gen_tool/vehicles.py --out dbc-output
 ```
 
-if that went smoothly, you can now run the generator!
-
-the generator takes in multiple arguments: here is an example command and likely what you want to run:
-
-```python .\json_to_dbc.py .\can_descriptor.json .\dbc-files\ksu-ev Orion RMS_PM```
-
-the first argument, ```.\can_descriptor.json``` is the input json file which gets translated to a cantools Database object in the script. the second argument ```.\dbc-files\ksu-ev``` is the output path for the generated dbc file. the last two args (and more can be added) are keywords for additional DBC files to include in the final output dbc
+Nothing else in the repo needs you to run it: everything that uses the DBC builds it from
+here. The VCU's PlatformIO build generates its C library (`nix build .#can_lib`, through
+`firmware/vcu/scripts/can_lib.py`), and software/daq builds its logger's schema
+(`ksu-can-<vehicle>`) and analysis its simulated logs the same way. Change
+`can_descriptor.json` and the next build of each picks it up; no DBC is committed anywhere.
 
 ## Vehicles: one DBC per car configuration
 
@@ -58,7 +51,7 @@ the first argument, ```.\can_descriptor.json``` is the input json file which get
 - `buses`: the physical CAN buses (name, bitrate);
 - `networks`: which bus each logical network a message names (`bus_name`: `daq`,
   `inverter`, `accumulator`) is on. `daq` is on `DAQ`, the VCU's CAN3 at 1 Mbps
-  (`DAQ_CAN_BAUD_RATE`): the car computer (ksu_nixos sets its CAN bitrate from this), OTA
+  (`DAQ_CAN_BAUD_RATE`): the car computer (software/os sets its CAN bitrate from this), OTA
   updates and the Pi's commands; the VCU mirrors the inverter and accumulator traffic it
   uses onto it. `inverter` and `accumulator` are on `KSX` at 500 kbps (the VCU's CAN2 and
   CAN1). A DBC doesn't record which bus a message is on, so this changes no DBC;
@@ -68,7 +61,7 @@ the first argument, ```.\can_descriptor.json``` is the input json file which get
   (`gen_tool/inverters/amk_kw26.json`, from AMK's manual PDK_205481, base address +
   node);
 - `vehicles`: each car's inverters by position (`rear`, `fl`, `fr`, `rl`, `rr`), kind and
-  node. Names match the drivetrain variants simulated in python-data-analysis
+  node. Names match the drivetrain variants simulated in analysis
   (`kmslap/car/drivetrain.py`): `rwd_emrax` (the car as it is, the default),
   `awd_emrax_dti`, `awd_emrax_amk`, `4wd_dti`, `4wd_amk`.
 
@@ -77,9 +70,9 @@ default vehicle's (what the firmware pins), and `vehicles/car_<name>.dbc` for ea
 Inverter messages are named after their position, `inv_<position>_<message>`
 (`inv_fl_setpoints_1`, `inv_rr_erpm_duty_voltage`), sent by `inv_<position>`.
 
-Each release also carries `can_lib_<name>.tar.gz` and `ksu_can_<name>.dbc` for every
-vehicle. The library is named `can_lib` with the same `car.h` API as the default one,
-so firmware chooses a vehicle by which tarball it depends on.
+`nix build .#can_lib` generates the C library (dbcc) for every vehicle, in
+`<vehicle>/`: the same `car.h` API whichever car, so firmware chooses one by directory
+(the VCU's `custom_vehicle` in `platformio.ini`). There are no releases any more.
 
 ## Tests
 

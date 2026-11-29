@@ -28,7 +28,8 @@
 #define WHEEL_CIRCUMFRANCE_M 1.435608
 // Motor revs per wheel rev. Traction control's slip depends on it, and its
 // gear ratio check (motor rpm against the rear wheel speed nodes) turns TC
-// off if the car doesn't match. kmslap's car model says 3.0: check which
+// off if the car doesn't match. kmslap's car model takes it from here. Not
+// measured on the car yet
 #define GEAR_RATIO 4.18
 
 //

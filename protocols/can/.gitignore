@@ -6,3 +6,4 @@ dbc-output/*.sym
 dbc-output/*.log
 dbc-output/*.dbf
 result
+gen_tool/json-output/

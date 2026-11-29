@@ -1,8 +1,13 @@
 # Dev container
 
-The same environment as `nix develop`, for people without Nix. The image is
-built from `flake.nix` (`packages.devcontainer`), so there's one definition
-of the toolchain, and CI publishes it to `ghcr.io/ksu-ms/vcu-dev` from `main`.
+The same toolchain as `nix develop`, as an image built from `flake.nix`
+(`packages.devcontainer`), so there's one definition of it.
+
+**Out of date since the monorepo:** nothing publishes the image any more (it was
+`ghcr.io/ksu-ms/vcu-dev`, from the old repo's CI), so build it yourself (below). And the
+build now generates `can_lib` from `protocols/can` with Nix, which the image doesn't have:
+set `VCU_CAN_LIB` to one built outside it (the output of
+`nix build ../../protocols/can#can_lib`, as it is: the build picks the car's directory).
 
 **VS Code:** install the Dev Containers extension, then "Reopen in Container".
 

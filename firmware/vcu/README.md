@@ -5,7 +5,7 @@ The control logic for our electric car's vehicle control unit, the thing that co
 Everything below runs on a laptop. None of it has run on a real Teensy yet.
 
 ```sh
-nix develop                  # or the dev container in .devcontainer/
+nix develop                  # the toolchain; the build needs Nix (it generates can_lib from protocols/can)
 pio test -e native           # the VCU logic against a simulated car (ASan/UBSan)
 pio run -e teensy41 -t upload  # over USB, as before: now bootloader + firmware (slot A)
 uv run pytest                # host tool tests (e2e ones skip without vcan)
@@ -20,101 +20,58 @@ tools/run_e2e.sh renode      # the real ARM firmware on an emulated Teensy, upda
 - **Renode** (emulated Teensy 4.1, flash with the W25Q64's datasheet timing): [renode/README.md](renode/README.md).
 - **CI** runs on every PR: the tests, the firmware build, and both OTA end-to-end tests (SIL and Renode).
 - **Schematic vs firmware** (pump pins, brake sensor input): [docs/hardware.md](docs/hardware.md).
-- **Raspberry Pi as the controller, VCU as the safety authority**: the VCU side is done (the Pi's torque ceiling, checked, with fallback and handover); nothing on the Pi yet. [docs/pi-supervisor.md](docs/pi-supervisor.md).
-
-## Main Branch
-This should be stable code that you can push to the car at any point, if it doesn't work go yell at @Chance
+- **Raspberry Pi as the controller, VCU as the safety authority**: the VCU side is done (the Pi's torque ceiling, checked, with fallback and handover); the Pi side is software/daq's `ksu_daq_control`, driven in the big sim (`sim/`). [docs/pi-supervisor.md](docs/pi-supervisor.md).
 
 ## States
-### ``STARTUP = 0`` <- Transient
-  - This is when the VCU is trying to initialize everything, if something fails here its either the code on this guy or this specific board most likely
+The state machine is `VCU::tick()` in `src/vcu_tick.cpp`; the gates are `ts_safe()` and
+`try_ts_enabled()` in `src/vcu.cpp`. "Safe" (`ts_safe()`) means: no fault (the ACU's
+shutdown status and precharge heard within `SAFETY_DATA_TIMEOUT_MS`, 500 ms; every
+inverter's DC bus voltage heard as recently; the IMD and BMS relays closed), precharge
+done (`PRECHARGE_OK_STATE`), and every inverter's DC bus over
+`TRACTIVE_SYSTEM_MINIMUM_VOLTAGE` (400 V).
 
-  `Next state -> TRACTIVE_SYSTEM_DISABLED`
-  #### List of gates
-  - The setup function
+### ``STARTUP = 0`` <- Transient
+  - Powering up. `Next state -> TRACTIVE_SYSTEM_DISABLED` after `setup()`.
 
 ### ``TRACTIVE_SYSTEM_DISABLED = 1`` <- Gate
-  - GLV is on, but not TSV, we are waiting for the reset button and the SDC to be closed, which we get over CAN from the TCU
-
-  `Next state -> TRACTIVE_SYSTEM_PRECHARGING`
-  #### List of gates
-  - Reset button hit
-  - CAN message from the TCU saying its good
-  - CAN message from the 8CU saying its good
-  - DC bus voltage > 360
+  - GLV is on, the tractive system isn't. `Next state -> TRACTIVE_SYSTEM_ENERGIZED` once
+    it's safe.
 
 ### ``TRACTIVE_SYSTEM_ENERGIZED = 2`` <- Gate
-  - TSV is up, but RTD button isn't pressed, waiting for the message from the dash to start sending torque requests
-
-  Next state -> TRACTIVE_SYSTEM_ENABLED
-  #### List of gates
-  - CAN message from the TCU saying its good
-  - CAN message from the 8CU saying its good
-  - DC bus voltage > 360
-  - Dash sends RTD button is high
-  - Brake pedal is depressed more than 30%
+  - The tractive system is live; waiting for the driver. `Next state ->
+    TRACTIVE_SYSTEM_ENABLED` when the dash's RTD button (button 5) is pressed with the
+    brake past `MINIMUM_BRAKE_FOR_RTD` (30% of the hydraulic travel, EV.10.6.2). Leaves
+    through `drop_out()` if it stops being safe.
 
 ### ``TRACTIVE_SYSTEM_ENABLED = 3`` <- Transient
-  - We've enabled everything required to go fast, and got the green light from the driver, now we play the buzzer and setup anything else to go
-
-  Next state -> READY_TO_DRIVE
-  #### List of gates
-  - CAN message from the TCU saying its good
-  - CAN message from the 8CU saying its good
-  - DC bus voltage > 360
+  - The inverter is enabled and the buzzer plays for `RTD_BUZZER_DURATION_MS` (2.15 s).
+    `Next state -> READY_TO_DRIVE` after it, if still safe; `drop_out()` otherwise.
 
 ### ``READY_TO_DRIVE = 4`` <- Gate
-  - Hot 2 Go
-
-  #### List of gates
-  - CAN message from the TCU saying its bad
-  - CAN message from the 8CU saying its bad 
-  - DC bus voltage < 360
+  - Torque follows the pedal (through traction control and the Pi's ceiling, if on).
+    Leaves through `drop_out()` when it stops being safe.
 
 ### ``TRACTIVE_SYSTEM_FAULT = 7`` <- Gate
   - Something's wrong while there may still be high voltage: the IMD or BMS tripped, or the ACU or inverter stopped talking for `SAFETY_DATA_TIMEOUT_MS`. Not TRACTIVE_SYSTEM_DISABLED, which would say the car isn't live.
-  - Inverter disabled, no torque, no way to READY_TO_DRIVE. Pumps stay on. `fault_code()` says why (`FAULT_*` in vcu.hpp).
+  - Inverter disabled, no torque, no way to READY_TO_DRIVE. Pumps stay on. `fault_code()` says why (`FAULT_*` in vcu.hpp), and `error_code` adds why a transition was refused (`ERR_*`).
   - An ordinary shutdown (precharge undone, voltage falling, no fault) still goes straight to TRACTIVE_SYSTEM_DISABLED.
 
   `Next state -> TRACTIVE_SYSTEM_DISABLED` once the fault clears, or the inverter reads under 60 V (`HIGH_VOLTAGE_PRESENT`) so it's not live any more. READY_TO_DRIVE then needs the driver all over again.
 
+## Where things are
+- `src/main.cpp`: the Teensy's `setup()`/`loop()`, the objects (CAN buses, ADC, pedals,
+  inverters, VCU), the ADC and BSPD readings each loop, then `vcu.tick()`.
+- `src/vcu.cpp`, `src/vcu_tick.cpp`: the state machine, CAN in and out.
+- `src/cascadia_pm100.cpp`, `src/dti_hv500.cpp`, `src/drivetrain.cpp`: the inverters
+  behind one `Inverter` interface, and the drivetrain that splits torque between them.
+- `src/pi_supervisor.cpp`: the Pi's torque ceiling, checked ([docs/pi-supervisor.md](docs/pi-supervisor.md)).
+- `include/pedal_handeler.hpp`: the pedals and their FSAE plausibility rules;
+  `include/parameters.hpp`: pins, calibration and limits; `include/vehicle.hpp`: which car.
+- `lib/vcu_control`: the traction controller, shared with analysis/; `lib/vcu_sim`: the
+  simulated car the tests and the SIL run on.
 
-## Some structure things
-### src
-- ``main.cpp``
-  - This guy is all of the top level logic, where all the overall systems are tying together to make the thing function.
-    - The ADC stage updates all the readings the board needs
-    - The CAN stage handles all the incoming messages, updating paramenters and forwarding etc.
-    - The State machine stage is executing all the logic specific to our current state, and tries to change states
-
-- ``vcu.cpp``
-  - He is what actually checks to make sure you can go to the next state. If he says you can't then you won't. He also has the logic of what to do with messages and sending all of the board specific messages.
-
-- ``inverter.cpp``
-  - Has the logic to make the motor spin, including sending messages and ensuring the power limit.
-
-- ``accumulator.cpp``
-  - The more or less just packing/unpacking messages for the acc.
-
-### include
-- ``main.hpp``
-  - This has all of the class inits and imports needed for everything to function.
-
-- ``vcu.hpp``
-  - He defines what all the states are, and functions that let you change around states.
-
-- ``inverter.hpp``
-  - Defines the class that manages all the things to make the inverter spin.
-
-- ``accumulator.hpp``
-  - A class to hold all the important info from the accumulator that gets used.
-
-- ``pedal_handeler.hpp``
-  - Defines and implements all the logic needed for the pedals as required by FSAE rules.
-
-- ``parameters.hpp``
-  - Contains all of the defines for what pins are connected to what for all the micro/pcb specific stuff.
-
+The CAN messages are `protocols/can`'s; `src/vcu.cpp`'s `update_*` and `send_*` are which
+ones the VCU reads and sends.
 
 ## Things to do
 - [ ] Overhall the dash->vcu message system to seperate the two more
@@ -126,26 +83,3 @@ This should be stable code that you can push to the car at any point, if it does
 - [ ] Add support for digitalWrite to ADC.hpp or find some way to wrap it that isn't aids, same thing with the one delay
 - [ ] Make pretty flow charts for everything
 - [ ] Finish settings lib
-
-## CAN DOC
-We currently handel these messages
-##### Unpack
-  - ACU_SHUTDOWN_STATUS
-  - PRECHARGE_STATUS
-  - DASH_BUTTONS
-##### Pack
-  - VCU_PEDALS_TRAVEL
-  - VCU_PEDAL_READINGS
-  - VCU_STATUS
-  - VCU_FIRMWARE_VERSION
-  - BMS_CURRENT_LIMIT
-  - M192_COMMAND_MESSAGE
-
-I need to add
-##### Unpack
-  - VectorNav things
-  - Torque mode setting stuff
-##### Pack
-  - VCU_BOARD_READINGS_ONE
-  - VCU_BOARD_READINGS_TWO
-  - Launch control stuff

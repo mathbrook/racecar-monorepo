@@ -55,8 +55,8 @@ Everything (Python, the locked packages, compilers, the Rerun viewer) comes from
    `experimental-features = nix-command flakes` to `~/.config/nix/nix.conf`.
 2. Clone and enter the dev shell:
    ```sh
-   git clone https://github.com/mathbrook/python-data-analysis
-   cd python-data-analysis
+   git clone https://github.com/mathbrook/racecar-monorepo
+   cd racecar-monorepo/analysis
    nix develop            # first run downloads ~1-2 GB, then it's instant
    ```
    With [direnv](https://direnv.net), run `direnv allow` once and the shell loads
@@ -87,8 +87,8 @@ must match; bump them together.
      shared library with make/g++, which native Windows doesn't have.
 2. Clone and sync (creates `.venv` from `uv.lock`, a few seconds):
    ```sh
-   git clone https://github.com/mathbrook/python-data-analysis
-   cd python-data-analysis
+   git clone https://github.com/mathbrook/racecar-monorepo
+   cd racecar-monorepo/analysis
    uv sync
    ```
 3. Set up the notebook output filter (commits are refused without it, see below):
@@ -160,7 +160,7 @@ From Python:
 from kmslap import Car, MotorMap, SlipTC, simulate, quasi_static
 from kmslap.vcu.firmware import FirmwareController
 
-car = Car(final_drive=3.0)                 # defaults: 228HV, COSMX 144s1p, LC0 tire
+car = Car()                                # defaults: 228HV, COSMX 144s1p, LC0 tire, FD 4.18
 ideal = quasi_static(car)                  # perfect-traction bound
 run = simulate(car, controller=FirmwareController(mode="mu_adaptive"))
 print(run.accel_time, ideal.accel_time)    # timed 75 m run, seconds
@@ -172,8 +172,8 @@ run.controller_log                         # what the controller saw and command
 
 `kmslap/events/accel.py` is the acceleration event sim; `accel_sim.ipynb` is the plotting
 front-end (`legacy/accel_weight_transfer.ipynb` is the old version, kept for reference).
-Defaults are the current car: EMRAX 228HV, COSMX 144s1p pack, final drive 3.0, TTC
-LC0 Pacejka tire.
+Defaults are the current car: EMRAX 228HV, COSMX 144s1p pack, final drive 4.18 (the
+VCU's `GEAR_RATIO`, not measured; kmslap used 3.0 before June 2025), TTC LC0 Pacejka tire.
 
 - `car/params.py`: car parameters (mass, CG, aero, inertias, ...). Values marked ESTIMATE need measuring.
 - `car/powertrain.py`: tabulated EMRAX torque(rpm, bus V) from `car/motor.py`, accumulator as Voc + R.

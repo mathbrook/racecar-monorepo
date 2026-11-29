@@ -115,7 +115,7 @@ Dir = Annotated[str, typer.Option("--dir", help="the remote clone, relative to i
 # --- sims ---------------------------------------------------------------------------
 
 @app.command()
-def accel(fd: Annotated[Optional[list[float]], typer.Argument(help="final drive(s)", show_default="3.0")] = None,
+def accel(fd: Annotated[Optional[list[float]], typer.Argument(help="final drive(s)", show_default="Car's, 4.18")] = None,
         motor: Motor = Motor.m228HV, pack: PackName = PackName.cosmx600v, tire: Tire = Tire.lc0,
         mu: Annotated[float, typer.Option(help="peak mu for --tire curve")] = 1.4,
         mass: Annotated[Optional[float], typer.Option(help="kg (default: Car's)")] = None,

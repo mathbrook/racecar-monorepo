@@ -45,7 +45,7 @@ class Car:
                              "static fraction of weight on the front axle; " + NOTEBOOK)
     tire_radius: float = _p(0.229, "m", "estimate", "loaded radius; " + NOTEBOOK)
     final_drive: float = _p(4.18, "1", "estimate",
-                            "motor rev / wheel rev: the VCU's GEAR_RATIO (kms-vcu "
+                            "motor rev / wheel rev: the VCU's GEAR_RATIO (firmware/vcu/"
                             "include/parameters.hpp); not measured")
     # (since June 2025, kmslap assumed 3.0 before; the report sweeps both)
     driveline_eff: float = _p(0.95, "1", "estimate", "chain + bearings")
