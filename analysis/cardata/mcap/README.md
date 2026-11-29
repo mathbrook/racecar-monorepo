@@ -5,7 +5,7 @@ team's tools read like real ones:
 
 | What | From |
 |---|---|
-| the car's CAN database (`car.dbc`) and the logger's protobuf schema for it (`ksu_can.bin`, a descriptor set) | not here: built from this checkout's `protocols/can`, as the logger is, by `nix build ../software/daq#ksu-can-<vehicle>` (`share/`), one per drivetrain (`protocols/can/gen_tool/vehicles.json`). `mcap_log.vehicle_dir` builds it; the log's metadata records the revision |
+| the car's CAN database (`car.dbc`) and the logger's protobuf schema for it (`ksu_can.bin`, a descriptor set) | not here: built from this checkout's `protocols/can`, as the logger is, by `nix build ../software/daq#ksu-can-<vehicle>` (`share/`), one per drivetrain (`protocols/can/spec/cars.toml`). `mcap_log.vehicle_dir` builds it; the log's metadata records the revision |
 | `log_profile.json`: message rates, VectorNav noise, pedal raw ranges | measured from twelve real logs from 2025-06-13 (the car stationary, wheels off the ground), under that day's message names |
 
 The logger (`software/daq`, a fork of HyTech's `data_acq`): CAN frame → cantools

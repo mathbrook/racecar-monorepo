@@ -109,7 +109,7 @@ NOT_SIMULATED = ["acu_shutdown_status", "acu_board_voltage_readings", "vcu_board
 
 
 # hub motor inverters (car.hub_front / hub_rear), per wheel: inv_<wheel>_<message> in the
-# vehicle's DBC (protocols/can gen_tool/vehicles.json)
+# vehicle's DBC (protocols/can spec/cars.toml)
 HUB_SENSORS = {
     "dti": {
         "erpm_duty_voltage": (100, "estimate", "electrical rpm (4 pole pairs), duty from speed (ESTIMATE), DC input voltage"),

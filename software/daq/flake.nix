@@ -12,7 +12,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
-    # The DBC per vehicle (vehicles.json), from this repo's protocols/can.
+    # The DBC per vehicle (spec/cars.toml), from this repo's protocols/can.
     can_pkg_flake = {
       url = "path:../../protocols/can";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -28,9 +28,9 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
       # The cars protocols/can builds a DBC for (car_<vehicle>.dbc); one C++ logger build each.
-      vehiclesJson = (builtins.fromJSON (builtins.readFile "${can_pkg_flake}/gen_tool/vehicles.json")).vehicles;
-      vehicles = builtins.attrNames vehiclesJson;
-      defaultVehicle = nixpkgs.lib.findFirst (v: vehiclesJson.${v}.default or false) (builtins.head vehicles) vehicles;
+      cars = (builtins.fromTOML (builtins.readFile "${can_pkg_flake}/spec/cars.toml")).cars;
+      vehicles = builtins.attrNames cars;
+      defaultVehicle = nixpkgs.lib.findFirst (v: cars.${v}.default or false) (builtins.head vehicles) vehicles;
       perVehicle = f: nixpkgs.lib.genAttrs vehicles f;
 
       my_overlays = [

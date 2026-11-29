@@ -1,0 +1,7 @@
+# Cascadia Motion PM100DX inverter, with the EMRAX 228 HV. One per bus: its IDs are fixed.
+vendor: Cascadia Motion
+source: Cascadia's Gen5 CAN database, 2024-06-25 (https://app.box.com/s/gu8b4utzjsrx17in8vipgfqxpt8fuf1u/file/1704599286135)
+bus: {kind: classic}           # CAN 2.0 only
+instancing: single
+firmware:
+  gen5-20240625: {dbc: gen5-20240625.dbc}

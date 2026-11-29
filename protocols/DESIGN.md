@@ -62,9 +62,13 @@ their ideas are borrowed below, and named where they are.
 
 ## The spec
 
-YAML, one file per subsystem (`protocols/spec/vcu.yaml`, `pi.yaml`, `bms.yaml`, ...),
-plus `buses.yaml`, `nodes.yaml` and `types.yaml` for shared enums. A JSON Schema gives
-editors completion and catches typos. The generator's validator catches what a schema
+YAML, in `protocols/can/spec/` (inside the CAN flake, which every consumer already takes).
+For now our messages are one file, `messages.yaml`, in today's DBC order so the DBCs stay
+byte-identical; one file per subsystem (`vcu.yaml`, `pi.yaml`, `bms.yaml`, ...) comes with
+the breaking-change check, which makes reordering safe. The buses and cars are
+`cars.toml`: TOML, because Nix reads it (software/daq and software/os take the cars and
+bitrates from it at evaluation) and Nix has no YAML parser. Shared enums will go in
+`types.yaml`. A JSON Schema gives editors completion and catches typos. The generator's validator catches what a schema
 can't: frames that don't fit, ranges that don't fit their resolution, and unknown nodes
 or enums.
 
@@ -181,7 +185,7 @@ device's frames can change between firmware versions, so each supported firmware
 its own DBC:
 
 ```
-protocols/spec/devices/cascadia_cm/
+protocols/can/spec/devices/cascadia_cm/
   device.yaml
   stock-6533.dbc         # Cascadia's stock CM DB (frames from 0x0A0)
   rocketlab-7383.dbc     # the Rocket Lab firmware's custom DB: feedback frames moved
@@ -380,6 +384,8 @@ and VM test, analysis), and the current car's DBCs byte-identical.
    today's IDs and bits as explicit placement. Each vendor DBC moves into its device
    folder, with a `device.yaml` holding what `vehicles.json` says about it now. The new
    generator's DBCs must match today's exactly.
+   **Done 2026-11-29:** `spec/messages.yaml`, `cars.toml`, `devices/`; all six cars' DBCs
+   byte-identical, and `gen_tool/tests/dbc.sha256` keeps them so.
 2. **One C++ codec, and vectors.** Generate the codec for the VCU and daq, and replay the
    vectors against both. dbcc and cantools' C output are dropped.
 3. **The runtime.** Add rates, staleness and protection. Convert the Pi link first: it

@@ -1,31 +1,27 @@
-"""The generated DBCs: every vehicle in vehicles.json builds, its messages are
-well-formed and don't collide on a bus, the default vehicle is the car.dbc the firmware
-pins, and the inverter messages match their sources (AMK's manual, DTI's DBC)."""
+"""The generated DBCs: every car in spec/cars.toml builds, its messages are well-formed and
+don't collide on a bus, the DBCs are byte for byte what they're recorded as, and the
+inverter messages match their sources (AMK's manual, DTI's DBC)."""
+import hashlib
 import json
 import os
 
 import cantools
+import jsonschema
 import pytest
+import yaml
 
-import vehicles
-from json_to_dbc import build_database
-from utils import get_dbc_files
+import spec
 
-HERE = vehicles.HERE
-CONFIG = vehicles.load_config()
-VEHICLES = list(CONFIG["vehicles"])
-DESCRIPTOR = os.path.join(HERE, "can_descriptor.json")
+HERE = os.path.dirname(os.path.abspath(__file__))
+CARS = spec.load_cars()
+MESSAGES = spec.load_messages()
+VEHICLES = list(CARS["cars"])
+DBC_HASHES = os.path.join(HERE, "dbc.sha256")
 
 
 @pytest.fixture(scope="module")
 def dbs():
-    return {name: vehicles.build(name, CONFIG) for name in VEHICLES}
-
-
-@pytest.fixture(scope="module")
-def descriptor():
-    with open(DESCRIPTOR) as f:
-        return json.load(f)
+    return {name: spec.build(name, CARS, MESSAGES) for name in VEHICLES}
 
 
 def _layout(m):
@@ -50,21 +46,29 @@ KNOWN_RANGE_ISSUES = {"acu_sdc_current", "acu_glv_current", "CAN_map_version", "
 
 
 def test_one_default_vehicle():
-    assert vehicles.default_vehicle(CONFIG) == "rwd_emrax"
+    assert spec.default_car(CARS) == "rwd_emrax"
 
 
-def test_default_vehicle_is_the_single_dbc_build(dbs):
-    """car.dbc as the generator always built it (json_to_dbc with the vendor DBCs)."""
-    legacy = build_database(DESCRIPTOR, [get_dbc_files(k) for k in
-                                         ("Orion", "20240625-Gen5-CAN-DB", "elcon")])
-    new = dbs[vehicles.default_vehicle(CONFIG)]
-    assert [m.name for m in new.messages] == [m.name for m in legacy.messages]
-    assert [_layout(m) for m in new.messages] == [_layout(m) for m in legacy.messages]
+def _hash(db, tmp_path, name):
+    path = tmp_path / f"{name}.dbc"
+    cantools.db.dump_file(db, str(path))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def test_missing_dbc_keyword_raises():
+@pytest.mark.parametrize("name", VEHICLES)
+def test_dbcs_are_byte_for_byte_as_recorded(dbs, name, tmp_path):
+    """Every car's DBC text is what tests/dbc.sha256 records: when the spec was translated
+    from can_descriptor.json (2026-11-29) these were that JSON's DBCs exactly. A spec change
+    that should change a DBC updates the hash in the same commit, so it's never by accident
+    (the firmware, the logger and old logs all read these)."""
+    with open(DBC_HASHES) as f:
+        recorded = dict(line.split()[::-1] for line in f if line.strip())
+    assert _hash(dbs[name], tmp_path, name) == recorded[f"car_{name}.dbc"], name
+
+
+def test_unknown_device_raises():
     with pytest.raises(FileNotFoundError):
-        get_dbc_files("definitely_not_a_real_dbc")
+        spec.load_device("definitely_not_a_device")
 
 
 @pytest.mark.parametrize("name", VEHICLES)
@@ -84,7 +88,7 @@ def test_names_unique(dbs, name):
 
 @pytest.mark.parametrize("name", VEHICLES)
 def test_messages_on_known_buses(dbs, name):
-    buses = set(CONFIG["buses"])
+    buses = set(CARS["buses"])
     for m in dbs[name].messages:
         assert m.bus_name is None or m.bus_name in buses, (m.name, m.bus_name)
 
@@ -134,31 +138,41 @@ def test_declared_ranges_fit_the_field(dbs, name):
     assert not bad, bad
 
 
-def test_descriptor_signals_exist_and_fit(descriptor):
-    signals = {s["name"]: s for s in descriptor["signals"]}
-    assert len(signals) == len(descriptor["signals"]), "signal names repeat"
-    for name, m in descriptor["messages"].items():
-        for s in m["signals"]:
-            assert s in signals, f"{name}: no signal {s}"
-            sig = signals[s]
-            if sig.get("byte_order", "little_endian") == "little_endian":
-                assert sig["start"] + sig["length"] <= 8 * m["length"], f"{name}.{s} past the frame"
+def test_messages_match_the_schema():
+    with open(os.path.join(spec.SPEC, "schema", "messages.schema.json")) as f:
+        schema = json.load(f)
+    with open(os.path.join(spec.SPEC, "messages.yaml")) as f:
+        jsonschema.validate(yaml.safe_load(f), schema)
 
 
-def test_every_network_is_on_a_bus(descriptor):
-    used = {m.get("bus_name") for m in descriptor["messages"].values()} - {None}
-    assert used <= set(CONFIG["networks"]), used - set(CONFIG["networks"])
-    assert set(CONFIG["networks"].values()) <= set(CONFIG["buses"])
+def test_signals_fit_their_frame():
+    for name, m in MESSAGES.items():
+        for s, sig in m["signals"].items():
+            start, length = spec.bits(sig["bits"])
+            if sig.get("byte_order") != "big":
+                assert start + length <= 8 * m["length"], f"{name}.{s} past the frame"
+            lo, hi = sig["range"]
+            assert lo <= hi, f"{name}.{s}: range {sig['range']}"
 
 
-def test_vehicle_inverters_are_known_kinds_and_nodes_unique():
-    for name, v in CONFIG["vehicles"].items():
-        positions = [inv["name"] for inv in v["inverters"]]
+def test_every_network_is_on_a_bus():
+    used = {m.get("bus") for m in MESSAGES.values()} - {None}
+    assert used <= set(CARS["networks"]), used - set(CARS["networks"])
+    assert set(CARS["networks"].values()) <= set(CARS["buses"])
+
+
+def test_car_devices_exist_and_instances_are_unique():
+    for name, car in CARS["cars"].items():
+        positions = [d["name"] for d in car["devices"]]
         assert len(positions) == len(set(positions)), name
-        for kind in {inv["kind"] for inv in v["inverters"]}:
-            assert kind in CONFIG["inverter_kinds"], (name, kind)
-            nodes = [inv["node"] for inv in v["inverters"] if inv["kind"] == kind and "node" in inv]
-            assert len(nodes) == len(set(nodes)), (name, kind, nodes)
+        for device in {d["device"] for d in car["devices"]}:
+            spec.load_device(device)                       # exists
+            nodes = [d["node"] for d in car["devices"] if d["device"] == device and "node" in d]
+            assert len(nodes) == len(set(nodes)), (name, device, nodes)
+
+
+def _instances(car, device):
+    return [d for d in CARS["cars"][car]["devices"] if d["device"] == device]
 
 
 # --- the inverters against their sources ------------------------------------------
@@ -180,7 +194,7 @@ AMK_BASE = {"actual_values_1": 0x282, "actual_values_2": 0x284, "setpoints_1": 0
 
 def test_amk_messages_match_the_manual(dbs):
     db = dbs["4wd_amk"]
-    for inv in CONFIG["vehicles"]["4wd_amk"]["inverters"]:
+    for inv in _instances("4wd_amk", "amk_kw26"):
         for msg, fields in AMK_MANUAL.items():
             m = db.get_message_by_name(f"inv_{inv['name']}_{msg}")
             assert m.frame_id == AMK_BASE[msg] + inv["node"] and not m.is_extended_frame
@@ -203,10 +217,10 @@ def test_amk_torque_limit_in_tenths_of_a_percent(dbs):
 
 
 def test_dti_instances_are_dtis_dbc_at_their_nodes(dbs):
-    dti = cantools.database.load_file(os.path.join(HERE, CONFIG["inverter_kinds"]["dti_hv500"]["template_dbc"]),
+    dti = cantools.database.load_file(os.path.join(spec.SPEC, "devices", "dti_hv500", "can2-map-v2.5-eid.dbc"),
                                       strict=False)
     db = dbs["4wd_dti"]
-    for inv in CONFIG["vehicles"]["4wd_dti"]["inverters"]:
+    for inv in _instances("4wd_dti", "dti_hv500"):
         for src in dti.messages:
             if src.name.startswith("VECTOR__"):
                 continue

@@ -21,7 +21,7 @@ if not libs:
         check=True, capture_output=True, text=True).stdout.strip()
 src = Path(libs) / vehicle
 if not (src / "car.h").exists():
-    raise SystemExit(f"{src}: no car.h, is {vehicle} in protocols/can's vehicles.json?")
+    raise SystemExit(f"{src}: no car.h, is {vehicle} in protocols/can's spec/cars.toml?")
 print(f"CAN library: {src}")
 
 # A storage of its own per env, holding just this car's can_lib

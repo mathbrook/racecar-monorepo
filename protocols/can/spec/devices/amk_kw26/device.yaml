@@ -1,0 +1,62 @@
+# AMK KW26-S5-FSE-4Q racing kit inverter. No vendor DBC: the telegrams are typed in from
+# AMK's manual (source below). An instance's IDs are base_id + its node; `sender:
+# inverter` is the instance itself (inv_<name>).
+vendor: AMK
+source: 'AMK KW26-S5-FSE-4Q manual, PDK_205481 (version 2017/02), section 8.1.3 ''Data telegrams'' (pp.
+  60-62) and 8.2.4 ''Units'' (p. 65). Each telegram is 8 bytes, Intel byte order. The inverter sends every
+  ID34028 ''BUS output rate'' (default 5 ms) and reads setpoints every 1 ms; with no setpoint telegram
+  for more than 50 ms it faults and coasts (setpoint 0 %MN). IDs are base address + node address (ID34023
+  ''BUS address participant''), which must be chosen so no two COB-IDs on a bus are the same: AV1 at node
+  n is 0x282+n and AV2 is 0x284+n, so nodes 1, 2, 5, 6 (not 3, 4). Cross-checked against HyTech''s HT_CAN
+  (INV1..4, the same fields re-packed under their own IDs).'
+bus: {kind: classic}
+instancing: base_plus_node
+messages:
+  actual_values_1:
+    base_id: 0x282
+    length: 8
+    sender: inverter
+    doc: 'AMK Actual Values 1 (base 0x282): status word and actual values'
+    signals:
+      system_ready: {bits: 8+1, unit: bool, doc: 'AMK_bSystemReady: system ready (SBM)'}
+      error: {bits: 9+1, unit: bool, doc: AMK_bError}
+      warning: {bits: 10+1, unit: bool, doc: AMK_bWarn}
+      quit_dc_on: {bits: 11+1, unit: bool, doc: 'AMK_bQuitDcOn: HV activation acknowledgment'}
+      dc_on: {bits: 12+1, unit: bool, doc: 'AMK_bDcOn: HV activation level'}
+      quit_inverter_on: {bits: 13+1, unit: bool, doc: 'AMK_bQuitInverterOn: controller enable acknowledgment'}
+      inverter_on: {bits: 14+1, unit: bool, doc: 'AMK_bInverterOn: controller enable level'}
+      derating: {bits: 15+1, unit: bool, doc: 'AMK_bDerating: torque limitation active'}
+      actual_velocity: {bits: 16+16, signed: true, unit: rpm, doc: 'AMK_ActualVelocity: actual speed'}
+      torque_current: {bits: 32+16, signed: true, doc: 'AMK_TorqueCurrent: raw torque current Iq, relative
+          to ID110 ''Converter peak current'' (manual 8.2.4; its formula is a figure)'}
+      magnetizing_current: {bits: 48+16, signed: true, doc: 'AMK_MagnetizingCurrent: raw magnetizing current
+          Id, relative to ID110 ''Converter peak current'' (manual 8.2.4)'}
+  actual_values_2:
+    base_id: 0x284
+    length: 8
+    sender: inverter
+    doc: 'AMK Actual Values 2 (base 0x284): temperatures and diagnostic number'
+    signals:
+      temp_motor: {bits: 0+16, signed: true, scale: 0.1, unit: C, doc: 'AMK_TempMotor: motor temperature'}
+      temp_inverter: {bits: 16+16, signed: true, scale: 0.1, unit: C, doc: 'AMK_TempInverter: cold plate
+          temperature'}
+      error_info: {bits: 32+16, doc: 'AMK_ErrorInfo: diagnostic number'}
+      temp_igbt: {bits: 48+16, signed: true, scale: 0.1, unit: C, doc: 'AMK_TempIGBT: IGBT temperature'}
+  setpoints_1:
+    base_id: 0x183
+    length: 8
+    sender: vcu
+    doc: 'AMK Setpoints 1 (base 0x183): control word and setpoints. Torque control is speed control with
+      torque limits (ID32800 = 0x480003): a setpoint far above the motor''s speed with the positive limit
+      at the torque wanted, or 0 rpm with the negative limit for regen'
+    signals:
+      inverter_on: {bits: 8+1, unit: bool, doc: 'AMK_bInverterOn: controller enable'}
+      dc_on: {bits: 9+1, unit: bool, doc: 'AMK_bDcOn: HV activation'}
+      enable: {bits: 10+1, unit: bool, doc: 'AMK_bEnable: driver enable'}
+      error_reset: {bits: 11+1, unit: bool, doc: 'AMK_bErrorReset: remove error (only with every setpoint
+          0)'}
+      target_velocity: {bits: 16+16, signed: true, unit: rpm, doc: 'AMK_TargetVelocity: speed setpoint'}
+      torque_limit_positive: {bits: 32+16, signed: true, scale: 0.1, unit: '%MN', doc: 'AMK_TorqueLimitPositiv:
+          positive torque limit, of the motor''s nominal torque MN (ID32771)'}
+      torque_limit_negative: {bits: 48+16, signed: true, scale: 0.1, unit: '%MN', doc: 'AMK_TorqueLimitNegativ:
+          negative torque limit, of the motor''s nominal torque MN (ID32771)'}

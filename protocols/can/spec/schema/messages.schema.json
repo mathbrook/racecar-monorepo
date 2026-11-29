@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mathbrook/racecar-monorepo/protocols/can/spec/schema/messages.schema.json",
+  "title": "Our CAN messages (protocols/can/spec/messages.yaml)",
+  "description": "Editors with a YAML language server pick this up from the modeline at the top of messages.yaml. gen_tool/tests check the file against it.",
+  "type": "object",
+  "required": ["messages"],
+  "additionalProperties": false,
+  "properties": {
+    "messages": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+      "additionalProperties": { "$ref": "#/$defs/message" }
+    }
+  },
+  "$defs": {
+    "message": {
+      "type": "object",
+      "required": ["id", "length", "signals"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "integer", "minimum": 0, "maximum": 536870911, "description": "Frame ID; over 0x7FF is extended" },
+        "extended": { "type": "boolean", "description": "An extended frame though the ID would fit 11 bits" },
+        "length": { "type": "integer", "minimum": 0, "maximum": 8, "description": "Bytes" },
+        "bus": { "type": "string", "description": "The logical network (cars.toml's networks)" },
+        "senders": { "type": "array", "items": { "type": "string" } },
+        "doc": { "type": "string" },
+        "signals": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "additionalProperties": { "$ref": "#/$defs/signal" }
+        }
+      }
+    },
+    "signal": {
+      "type": "object",
+      "required": ["bits", "range"],
+      "additionalProperties": false,
+      "properties": {
+        "bits": { "type": "string", "pattern": "^[0-9]+\\+[0-9]+$", "description": "start+length, DBC numbering" },
+        "byte_order": { "enum": ["big"], "description": "Leave out for little-endian" },
+        "signed": { "type": "boolean" },
+        "scale": { "type": "number" },
+        "offset": { "type": "number" },
+        "range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[min, max] in physical units" },
+        "initial": { "type": "number", "description": "Default: the range's min" },
+        "unit": { "type": "string" },
+        "choices": { "type": "object", "additionalProperties": { "type": "string" }, "description": "raw value: name" },
+        "multiplexer": { "const": true },
+        "mux": {
+          "type": "object",
+          "required": ["by", "ids"],
+          "additionalProperties": false,
+          "properties": {
+            "by": { "type": "string", "description": "The multiplexer signal" },
+            "ids": { "type": "array", "items": { "type": "integer" } }
+          }
+        },
+        "doc": { "type": "string" }
+      }
+    }
+  }
+}

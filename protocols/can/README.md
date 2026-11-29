@@ -1,34 +1,44 @@
-# Kennesaw Motorsports DBC generator repo
+# The car's CAN protocol
 
-this repository contains all of the the files which define the CAN bus traffic on both the IC and EV platform.
+Every CAN message on the car, ours and the vendors', and the DBCs and code generated from
+them. The plan for where this is going is [../DESIGN.md](../DESIGN.md).
 
-contact @mathbrook with any issues
+```
+spec/
+  messages.yaml        our messages: what we define the bits of
+  cars.toml            the buses, the networks on them, and each car's devices
+  devices/<name>/      a vendor's device: device.yaml, and its DBC as the vendor gives it
+    cascadia_pm100/  orion_bms/  elcon_charger/  dti_hv500/  amk_kw26/
+  schema/              JSON Schema for messages.yaml (editors pick it up)
+gen_tool/              the generator (spec.py, vehicles.py) and its tests
+```
 
-```dbc-files``` contains the vendors' DBC files (the Cascadia inverter, the Orion BMS, DTI's HV500). A car takes the ones `gen_tool/vehicles.json` names (`common_dbcs`, and its inverters'), so a new one goes in there too.
+### Adding a message
 
-```can_descriptor.json``` currently defines all of the custom messages on the EV platform. "custom" messages are any that we own the definition of.
+Add it to the end of `spec/messages.yaml`, next to ones like it:
 
-### Adding messages
+```yaml
+  vcu_status:
+    id: 0xC3
+    length: 7
+    bus: inverter            # the logical network: cars.toml says which bus it's on
+    senders: [vcu]
+    doc: Vehicle Control Unit Status message
+    signals:
+      vcu_statemachine_state: {bits: 0+3, range: [0, 7]}
+      vcu_power_limit_kw: {bits: 32+8, range: [0, 255], unit: kW}
+```
 
-If you want to add a CAN message, open ```can_descriptor.json``` with your text editor of choice. VSCode has nice support for .json files with highlighting and error catching.
+Today every message says its own ID and bits (`bits: start+length`, little-endian unless
+`byte_order: big`); deriving them from the message's meaning is the design's next steps.
+Then `nix develop -c pytest -q gen_tool`: the tests catch overlapping signals, signals
+past the frame, ID collisions on a bus and anything the schema doesn't know. A change
+that alters a car's DBC also fails `test_dbcs_are_byte_for_byte_as_recorded` until its
+hash in `gen_tool/tests/dbc.sha256` is updated in the same commit, so a DBC never changes
+by accident.
 
-```can_descriptor.json``` consists of two sections, the "messages" section and the "signals" section.
-
-![Alt text](.readmepics/json_example.png)
-
-to add your message, you can start by adding its defintion to "messages".
-
-your message should be formmated like so:
-
-![Alt text](.readmepics/message_example.png)
-
-then add each signal defintion following the others as an example
-
-![Alt text](.readmepics/image.png)
-
-once you've made your changes, it's time to run the dbc generator
-
-*I would not recommend trying to add messages if you do not have a good understand of CAN messages and their structure. If you do want to try adding messages, make sure you are making changes on a branch and make a pull request before merging your changes into main*
+A vendor's device goes in `spec/devices/<name>/` with its DBC untouched, and in the cars
+in `cars.toml` that have it.
 
 ## Running the DBC generator
 
@@ -42,31 +52,29 @@ Nothing else in the repo needs you to run it: everything that uses the DBC build
 here. The VCU's PlatformIO build generates its C library (`nix build .#can_lib`, through
 `firmware/vcu/scripts/can_lib.py`), and software/daq builds its logger's schema
 (`ksu-can-<vehicle>`) and analysis its simulated logs the same way. Change
-`can_descriptor.json` and the next build of each picks it up; no DBC is committed anywhere.
+the spec and the next build of each picks it up; no DBC is committed anywhere.
 
-## Vehicles: one DBC per car configuration
+## Cars: one DBC per car configuration
 
-`gen_tool/vehicles.json` describes the cars the DBCs are built for:
+`spec/cars.toml` describes the cars the DBCs are built for. It's TOML so Nix can read it:
+software/daq and software/os take the cars, the default car and the bitrates from it.
 
 - `buses`: the physical CAN buses (name, bitrate);
-- `networks`: which bus each logical network a message names (`bus_name`: `daq`,
-  `inverter`, `accumulator`) is on. `daq` is on `DAQ`, the VCU's CAN3 at 1 Mbps
+- `networks`: which bus each logical network a message names (`bus`: `daq`, `inverter`,
+  `accumulator`) is on. `daq` is on `DAQ`, the VCU's CAN3 at 1 Mbps
   (`DAQ_CAN_BAUD_RATE`): the car computer (software/os sets its CAN bitrate from this), OTA
   updates and the Pi's commands; the VCU mirrors the inverter and accumulator traffic it
   uses onto it. `inverter` and `accumulator` are on `KSX` at 500 kbps (the VCU's CAN2 and
   CAN1). A DBC doesn't record which bus a message is on, so this changes no DBC;
-- `inverter_kinds`: how a kind's messages come in: a vendor DBC as is (Cascadia
-  PM100DX with the EMRAX), DTI's HV500 DBC instantiated per node (extended IDs,
-  `packet << 8 | node`), or the AMK KW26 racing kit's telegrams
-  (`gen_tool/inverters/amk_kw26.json`, from AMK's manual PDK_205481, base address +
-  node);
-- `vehicles`: each car's inverters by position (`rear`, `fl`, `fr`, `rl`, `rr`), kind and
-  node. Names match the drivetrain variants simulated in analysis
-  (`kmslap/car/drivetrain.py`): `rwd_emrax` (the car as it is, the default),
+- `cars`: each car's devices, in the DBC's order. A device is a vendor DBC as it is
+  (Cascadia PM100DX with the EMRAX, Orion, Elcon), or instanced per node: DTI's HV500 DBC
+  (extended IDs, `packet << 8 | node`) or the AMK KW26 racing kit's telegrams (from AMK's
+  manual PDK_205481, base address + node). Names match the drivetrain variants simulated
+  in analysis (`kmslap/car/drivetrain.py`): `rwd_emrax` (the car as it is, the default),
   `awd_emrax_dti`, `awd_emrax_amk`, `4wd_dti`, `4wd_amk`.
 
 `python3 gen_tool/vehicles.py --out dbc-output` (or `nix build`) writes `car.dbc`, the
-default vehicle's (what the firmware pins), and `vehicles/car_<name>.dbc` for each.
+default car's (what the firmware takes), and `vehicles/car_<name>.dbc` for each.
 Inverter messages are named after their position, `inv_<position>_<message>`
 (`inv_fl_setpoints_1`, `inv_rr_erpm_duty_voltage`), sent by `inv_<position>`.
 

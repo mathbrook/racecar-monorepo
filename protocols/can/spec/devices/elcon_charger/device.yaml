@@ -1,0 +1,7 @@
+# Elcon (TC Charger) on-board charger.
+vendor: Elcon
+source: https://github.com/karlding/elcon-charger-dbc
+bus: {kind: classic}
+instancing: single
+firmware:
+  default: {dbc: elcon.dbc}

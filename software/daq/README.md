@@ -8,7 +8,7 @@
 # The C++ logger (`ksu_daq`)
 
 The car's logger (the Python one it replaced is gone). One build per vehicle in
-`protocols/can`'s `vehicles.json`, with that vehicle's DBC and schema compiled in:
+`protocols/can`'s `spec/cars.toml`, with that vehicle's DBC and schema compiled in:
 
     nix build .#ksu_daq-4wd_dti        # .#ksu_daq is the default vehicle
     ./result/bin/ksu_daq -c can0 -r ./recordings

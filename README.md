@@ -7,7 +7,7 @@ commit.
 
 | Directory | What | Start with |
 |---|---|---|
-| `protocols/can/` | The CAN database: our messages (`can_descriptor.json`), the vendors' DBCs, one DBC per car | [README](protocols/can/README.md) |
+| `protocols/can/` | The CAN database: our messages and the vendors' devices as a YAML spec (`spec/`), one DBC per car | [README](protocols/can/README.md) |
 | `firmware/vcu/` | The VCU (Teensy 4.1): state machine, pedals, traction control, the Pi supervisor, OTA updates over CAN; tested natively, as a Linux program (SIL) and in Renode | [README](firmware/vcu/README.md) |
 | `firmware/common/` | Code the car's boards share (CAN, ADC) | |
 | `software/daq/` | The car computer: the logger (MCAP + Foxglove), the controller, the plant and BMS sim | [README](software/daq/README.md) |

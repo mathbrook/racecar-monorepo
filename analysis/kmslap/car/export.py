@@ -4,7 +4,7 @@ models from here and checks itself against them:
     kmslap export-params                       # every drivetrain variant
     kmslap export-params rwd_emrax --out DIR
 
-writes, per variant (the names are ksu-ms-dbc's vehicles.json's):
+writes, per variant (the names are protocols/can's spec/cars.toml's):
 
   vehicle_params/<vehicle>.toml   every Car field ([car.*]) and the pack's ([pack.*], as
                                   models/twotrack.py runs it): value (SI), unit, source, note

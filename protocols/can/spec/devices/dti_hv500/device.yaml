@@ -1,0 +1,12 @@
+# DTI HV500 / F-SiC inverter, for hub motors. DTI's CAN map v2.5 with extended IDs:
+# packet ID << 8 | node ID. (Standard IDs, packet << 5 | node, would collide with the
+# module temperatures on one bus.) An instance's messages are inv_<name>_<message, lower
+# case, without strip_prefix>; senders: who the DBC's senders are (inverter: the instance).
+vendor: DTI (Drive Train Innovations)
+source: DTI's HV500 CAN map v2.5 DBC, extended-ID version
+bus: {kind: classic}
+instancing: dti_extended
+firmware:
+  v2.5: {dbc: can2-map-v2.5-eid.dbc}
+strip_prefix: HV500_
+senders: {HV500_controller: inverter, HV500_commands: vcu}

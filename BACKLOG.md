@@ -78,7 +78,7 @@ Nothing has run on a real Teensy or the car since the rewrite. Check, in this or
 - Five or more nixpkgs pins across the projects' flakes: one root flake and one nixpkgs.
 - Python spread across `analysis/` and `firmware/vcu` (`pyproject.toml`, `uv.lock` each) and
   `protocols/can/requirements.txt`.
-- The car is described in several places (`vehicles.json`, kmslap's variants, the VCU's
+- The car is described in several places (`protocols/can/spec/cars.toml`, kmslap's variants, the VCU's
   `vehicle.hpp`/`motors.hpp`, daq's `vehicle_params/`); the CRC-8 and the Cascadia and Orion
   emulations are each written more than once. Sim step 3 starts on the emulations.
 - CI only evaluates the aarch64 boards (they build on the laptop's remote builder).

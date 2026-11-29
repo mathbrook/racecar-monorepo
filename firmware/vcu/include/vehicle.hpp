@@ -1,9 +1,9 @@
 #pragma once
 // Which car the firmware is for (docs/vehicles.md). The five drivetrains
 // kmslap simulates, named the same, with the same inverters as
-// ksu-ms-dbc's gen_tool/vehicles.json. platformio.ini picks one with
+// protocols/can's spec/cars.toml. platformio.ini picks one with
 // -D VEHICLE_<NAME>, along with that car's CAN library (custom_vehicle).
-// The node IDs are vehicles.json's: AMK uses 1, 2, 5, 6, since node n's
+// The node IDs are cars.toml's: AMK uses 1, 2, 5, 6, since node n's
 // Actual Values 2 sits at n + 2 and would collide.
 //
 // rwd_emrax builds; 4wd_dti builds natively (tests) while its VCU side is

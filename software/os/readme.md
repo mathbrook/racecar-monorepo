@@ -12,7 +12,7 @@ add board support.
 What it sets up:
 
 - **Vehicle:** `ksu.carComputer.vehicle` (default: ksu-ms-dbc's default vehicle) picks the
-  DBC and the CAN bitrate from ksu-ms-dbc's `vehicles.json`, the source of truth. Don't
+  DBC and the CAN bitrate from protocols/can's `spec/cars.toml`, the source of truth. Don't
   set a bitrate here.
 - **CAN:** any `can*` interface comes up at that bitrate when it appears (systemd-networkd),
   so a USB adapter can be plugged in after boot. The Kvaser USB driver is in every

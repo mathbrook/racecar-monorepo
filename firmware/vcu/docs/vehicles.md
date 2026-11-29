@@ -1,8 +1,8 @@
 # Vehicles: one firmware, five drivetrains
 
 kmslap (python-data-analysis) simulates five drivetrains. The firmware is
-built for one of them, named the same way everywhere: kmslap, ksu-ms-dbc's
-`gen_tool/vehicles.json`, and `include/vehicle.hpp` here.
+built for one of them, named the same way everywhere: kmslap, protocols/can's
+`spec/cars.toml`, and `include/vehicle.hpp` here.
 
 | Vehicle | Motors | Inverters | Builds |
 |---|---|---|---|

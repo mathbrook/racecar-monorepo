@@ -1,0 +1,75 @@
+# The cars the DBCs are built for: the physical CAN buses, which bus each logical network
+# (a message's `bus` in messages.yaml) is on, and each car's devices. TOML so Nix can read
+# it too (software/daq and software/os take the cars, the default and the bitrates from it).
+#
+# Car names match kmslap's drivetrain variants (analysis/kmslap/car/drivetrain.py), so a
+# simulated car and its DBC line up by name. The default car builds car.dbc, the one the
+# firmware takes; every car also builds vehicles/car_<name>.dbc.
+#
+# A car's devices, in the DBC's order: `device` is a folder in devices/. An instanced
+# device (DTI, AMK) needs `node`; its messages are named inv_<name>_<message> and come
+# right after ours. A device that's a whole vendor DBC (Cascadia, Orion, Elcon) is added as
+# it is, in the order listed.
+
+[buses.KSX]
+bitrate = 500000
+comment = "can bus of KSU motorsports vehicles"
+
+[buses.DAQ]
+bitrate = 1000000
+
+[networks]
+daq = "DAQ"
+inverter = "KSX"
+accumulator = "KSX"
+
+[cars.rwd_emrax]
+default = true
+comment = "the car as it is: EMRAX 228 HV through the chain and LSD, Cascadia PM100DX"
+devices = [
+  { name = "bms", device = "orion_bms" },
+  { name = "rear", device = "cascadia_pm100", network = "inverter" },
+  { name = "charger", device = "elcon_charger" },
+]
+
+[cars.awd_emrax_dti]
+comment = "the EMRAX at the rear, DTI hub motors at the front"
+devices = [
+  { name = "bms", device = "orion_bms" },
+  { name = "rear", device = "cascadia_pm100", network = "inverter" },
+  { name = "charger", device = "elcon_charger" },
+  { name = "fl", device = "dti_hv500", node = 1, network = "inverter" },
+  { name = "fr", device = "dti_hv500", node = 2, network = "inverter" },
+]
+
+[cars.awd_emrax_amk]
+comment = "the EMRAX at the rear, AMK hub motors at the front"
+devices = [
+  { name = "bms", device = "orion_bms" },
+  { name = "rear", device = "cascadia_pm100", network = "inverter" },
+  { name = "charger", device = "elcon_charger" },
+  { name = "fl", device = "amk_kw26", node = 1, network = "inverter" },
+  { name = "fr", device = "amk_kw26", node = 2, network = "inverter" },
+]
+
+[cars.4wd_dti]
+comment = "DTI hub motors at all four wheels (no EMRAX, chain or diff)"
+devices = [
+  { name = "bms", device = "orion_bms" },
+  { name = "charger", device = "elcon_charger" },
+  { name = "fl", device = "dti_hv500", node = 1, network = "inverter" },
+  { name = "fr", device = "dti_hv500", node = 2, network = "inverter" },
+  { name = "rl", device = "dti_hv500", node = 3, network = "inverter" },
+  { name = "rr", device = "dti_hv500", node = 4, network = "inverter" },
+]
+
+[cars.4wd_amk]
+comment = "AMK hub motors at all four wheels (the four-in-one KW26 box)"
+devices = [
+  { name = "bms", device = "orion_bms" },
+  { name = "charger", device = "elcon_charger" },
+  { name = "fl", device = "amk_kw26", node = 1, network = "inverter" },
+  { name = "fr", device = "amk_kw26", node = 2, network = "inverter" },
+  { name = "rl", device = "amk_kw26", node = 5, network = "inverter" },
+  { name = "rr", device = "amk_kw26", node = 6, network = "inverter" },
+]

@@ -1,6 +1,6 @@
 // The cars the firmware can be built for (vehicle.hpp): the same five
 // drivetrains, inverters and node IDs as kmslap and ksu-ms-dbc's
-// gen_tool/vehicles.json, and the build picking one.
+// spec/cars.toml, and the build picking one.
 #include <sim_test_main.hpp>
 
 #include <cstring>
@@ -57,7 +57,7 @@ TEST_CASE("every vehicle drives each wheel once, with motors it can use") {
   }
 }
 
-TEST_CASE("hub inverters' node IDs are vehicles.json's") {
+TEST_CASE("hub inverters' node IDs are cars.toml's") {
   // DTI 1-4 by position; AMK 1, 2, 5, 6 (node n's Actual Values 2 is at
   // n + 2, so 3 and 4 would collide with 1 and 2)
   const uint8_t dti[] = {1, 2, 3, 4}, amk[] = {1, 2, 5, 6};

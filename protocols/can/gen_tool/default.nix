@@ -3,20 +3,21 @@
 pkgs.stdenv.mkDerivation {
   name = "can_pkg";
 
-  src = ./.;
+  # The generator and the spec it reads (../spec)
+  src = pkgs.lib.fileset.toSource {
+    root = ../.;
+    fileset = pkgs.lib.fileset.unions [ ./. ../spec ];
+  };
 
-  # Some deps needed to generate the output DBC
   buildInputs = [
-    pkgs.python313Packages.cantools
+    (pkgs.python313.withPackages (ps: [ ps.cantools ps.pyyaml ]))
   ];
 
-  # Specify the output of the build process
-  # In this case, it will be the generated file
-  # car.dbc: the default vehicle (vehicles.json), what the firmware pins; every vehicle's
-  # own in vehicles/ (kept out of the top level, which CI's code generators glob)
+  # car.dbc: the default car (spec/cars.toml), what the firmware takes; every car's own in
+  # vehicles/ (kept out of the top level, which CI's code generators glob)
   installPhase = ''
     mkdir -p $out/vehicles
-    python3 ./vehicles.py --out ./dbc-output
+    python3 gen_tool/vehicles.py --out ./dbc-output
     mv ./dbc-output/car.dbc $out/car.dbc
     mv ./dbc-output/vehicles/*.dbc $out/vehicles/
   '';

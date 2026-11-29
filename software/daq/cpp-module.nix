@@ -17,7 +17,7 @@ in
       type = lib.types.enum (builtins.attrNames pkgs.ksu_daq);
       default = pkgs.ksu_can_default_vehicle;
       defaultText = lib.literalMD "ksu-ms-dbc's default vehicle";
-      description = "Vehicle from ksu-ms-dbc's vehicles.json: picks the build, and so the DBC and schema.";
+      description = "Vehicle from protocols/can's spec/cars.toml: picks the build, and so the DBC and schema.";
     };
 
     package = lib.mkOption {

@@ -1,3 +1,1 @@
-# generator_test.py is an old round-trip script (it predates the tests/ suite and
-# doesn't run as a test): not collected
-collect_ignore = ["generator_test.py"]
+# pytest is run from protocols/can (CI: nix develop -c pytest -q gen_tool)

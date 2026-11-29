@@ -137,7 +137,7 @@ The VCU end won't need to change for it.
 ## Open questions
 
 - Decided 2026-11-28: the Pi is on the DAQ bus, at the VCU's 1 Mbps.
-  ksu-ms-dbc's `vehicles.json` (which ksu_nixos sets the car computer's
+  protocols/can's `spec/cars.toml` (which software/os sets the car computer's
   CAN from) had it on the 500 kbps bus; the ksu_daq session is fixing that
   and building the Pi side, on ksu_daq's `cpp-logger` branch.
 - CAN IDs: `pi_torque_command` (0x010) and `vcu_pi_status` (0x0CD) are on

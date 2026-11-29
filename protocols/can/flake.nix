@@ -53,7 +53,7 @@
         in
         {
           default = pkgs.mkShell {
-            packages = [ (pkgs.python313.withPackages (ps: [ ps.cantools ps.pytest ])) ];
+            packages = [ (pkgs.python313.withPackages (ps: [ ps.cantools ps.pyyaml ps.jsonschema ps.pytest ])) ];
           };
         }
       );

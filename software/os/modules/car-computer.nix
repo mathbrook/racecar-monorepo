@@ -5,17 +5,16 @@
 let
   cfg = config.ksu.carComputer;
 
-  # ksu-ms-dbc is the source of truth for the vehicles and the bus bitrate.
-  vehiclesJson = builtins.fromJSON
-    (builtins.readFile "${inputs.ksu-ms-dbc}/gen_tool/vehicles.json");
-  vehicleNames = builtins.attrNames vehiclesJson.vehicles;
+  # protocols/can is the source of truth for the vehicles and the bus bitrate.
+  spec = builtins.fromTOML (builtins.readFile "${inputs.ksu-ms-dbc}/spec/cars.toml");
+  vehicleNames = builtins.attrNames spec.cars;
   defaultVehicle = lib.findFirst
-    (name: vehiclesJson.vehicles.${name}.default or false)
+    (name: spec.cars.${name}.default or false)
     (builtins.head vehicleNames)
     vehicleNames;
-  vehicle = vehiclesJson.vehicles.${cfg.vehicle};
-  networks = vehiclesJson.networks // (vehicle.networks or { });
-  buses = vehiclesJson.buses // (vehicle.buses or { });
+  vehicle = spec.cars.${cfg.vehicle};
+  networks = spec.networks // (vehicle.networks or { });
+  buses = spec.buses // (vehicle.buses or { });
 in
 {
   imports = [
@@ -28,13 +27,13 @@ in
     vehicle = lib.mkOption {
       type = lib.types.enum vehicleNames;
       default = defaultVehicle;
-      description = "Car configuration from ksu-ms-dbc's vehicles.json; picks the DBC and the CAN bitrate.";
+      description = "Car configuration from protocols/can's spec/cars.toml; picks the DBC and the CAN bitrate.";
     };
 
     canBitrate = lib.mkOption {
       type = lib.types.int;
       default = buses.${networks.daq}.bitrate;
-      defaultText = lib.literalMD "the bitrate of the bus carrying the `daq` network in vehicles.json";
+      defaultText = lib.literalMD "the bitrate of the bus carrying the `daq` network in spec/cars.toml";
     };
 
     address = lib.mkOption {
