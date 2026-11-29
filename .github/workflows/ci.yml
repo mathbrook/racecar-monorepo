@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # A project's filter lists everything it builds from, so a change runs
-      # the projects downstream of it too: vcu takes the DBC (its can_lib) and
+      # the projects downstream of it too: vcu takes the CAN codec and
       # firmware/common, daq the DBC and the SIL VCU, os the DBC and daq,
       # analysis the DBC and daq (the logger's schema for its simulated logs), sim
       # the SIL VCU and daq together.

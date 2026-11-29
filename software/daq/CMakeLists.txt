@@ -20,7 +20,7 @@ add_compile_options(-Wall -Wextra)
 
 # An OBJECT library, so the generated descriptors are linked in even where no code names
 # a message type: the logger finds them by name in the generated pool.
-add_library(ksu_can OBJECT ${KSU_CAN_DIR}/src/ksu_can.pb.cc ${KSU_CAN_DIR}/src/can_frames.c
+add_library(ksu_can OBJECT ${KSU_CAN_DIR}/src/ksu_can.pb.cc
   ${KSU_CAN_DIR}/src/ksu_can_decode.cpp)
 target_include_directories(ksu_can SYSTEM PUBLIC ${KSU_CAN_DIR}/include)
 target_link_libraries(ksu_can PUBLIC protobuf::libprotobuf)
@@ -95,6 +95,11 @@ if(BUILD_TESTING)
   add_executable(decode_test tests/decode_test.cpp)
   target_link_libraries(decode_test PRIVATE ksu_can GTest::gtest)
   add_test(NAME decode_test COMMAND decode_test ${KSU_CAN_DIR}/share/decode_vectors.txt)
+
+  # The CAN codec (protocols/can) as built here, against the car's vectors: cantools' bytes
+  add_executable(codec_test ${KSU_CAN_DIR}/src/test_codec.cpp)
+  target_include_directories(codec_test PRIVATE ${KSU_CAN_DIR}/include)
+  add_test(NAME codec_test COMMAND codec_test ${KSU_CAN_DIR}/share/codec_vectors.txt)
 
   add_executable(pi_command_test tests/pi_command_test.cpp)
   target_link_libraries(pi_command_test PRIVATE ksu_daq_control GTest::gtest_main)

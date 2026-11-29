@@ -24,29 +24,19 @@ struct TcStatus {
 };
 
 bool last_tc_status(TcStatus *out) {
-  const can_message *m =
-      sim::bus(TEENSY_CAN3).last_sent(CAN_ID_VCU_TRACTION_CONTROL);
-  if (!m)
+  ksu::can::vcu_traction_control m;
+  if (!sim::last_sent(sim::bus(TEENSY_CAN3), &m))
     return false;
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-  uint8_t selected, active, no_vn, no_motor, gear, lift;
-  decode_can_0x0cc_vcu_tc_selected(&rx, &selected);
-  decode_can_0x0cc_vcu_tc_active(&rx, &active);
-  decode_can_0x0cc_vcu_tc_no_vectornav(&rx, &no_vn);
-  decode_can_0x0cc_vcu_tc_no_motor_speed(&rx, &no_motor);
-  decode_can_0x0cc_vcu_tc_gear_ratio_fault(&rx, &gear);
-  decode_can_0x0cc_vcu_tc_waiting_for_lift(&rx, &lift);
-  decode_can_0x0cc_vcu_tc_slip(&rx, &out->slip);
-  decode_can_0x0cc_vcu_tc_speed(&rx, &out->speed);
-  decode_can_0x0cc_vcu_tc_scale(&rx, &out->scale);
-  decode_can_0x0cc_vcu_tc_grip(&rx, &out->grip);
-  out->selected = selected;
-  out->active = active;
-  out->reasons = (no_vn ? TractionControl::TC_NO_VECTORNAV : 0) |
-                 (no_motor ? TractionControl::TC_NO_MOTOR_SPEED : 0) |
-                 (gear ? TractionControl::TC_GEAR_RATIO : 0) |
-                 (lift ? TractionControl::TC_WAITING_FOR_LIFT : 0);
+  out->slip = m.vcu_tc_slip;
+  out->speed = m.vcu_tc_speed;
+  out->scale = m.vcu_tc_scale;
+  out->grip = m.vcu_tc_grip;
+  out->selected = m.vcu_tc_selected;
+  out->active = m.vcu_tc_active;
+  out->reasons = (m.vcu_tc_no_vectornav ? TractionControl::TC_NO_VECTORNAV : 0) |
+                 (m.vcu_tc_no_motor_speed ? TractionControl::TC_NO_MOTOR_SPEED : 0) |
+                 (m.vcu_tc_gear_ratio_fault ? TractionControl::TC_GEAR_RATIO : 0) |
+                 (m.vcu_tc_waiting_for_lift ? TractionControl::TC_WAITING_FOR_LIFT : 0);
   return true;
 }
 
@@ -341,10 +331,10 @@ TEST_CASE("the status frame goes out on the DAQ bus at 20 Hz") {
   car.set_parameter(TRACTION_MODE, TractionControl::SLIP);
   ready(car, launch);
   const size_t before =
-      sim::bus(TEENSY_CAN3).sent(CAN_ID_VCU_TRACTION_CONTROL).size();
+      sim::bus(TEENSY_CAN3).sent(ksu::can::vcu_traction_control::kId).size();
   launch.run(car, 1000);
   const size_t sent =
-      sim::bus(TEENSY_CAN3).sent(CAN_ID_VCU_TRACTION_CONTROL).size() - before;
+      sim::bus(TEENSY_CAN3).sent(ksu::can::vcu_traction_control::kId).size() - before;
   CHECK(sent >= 19);
   CHECK(sent <= 21);
   // Its numbers are the car's

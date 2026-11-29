@@ -2,10 +2,11 @@
 // DTI HV500 (F-SiC) driving a hub motor, in current mode, over DTI's CAN
 // map v2.5: extended IDs, packet << 8 | node, big endian.
 //
-// Packed here rather than with the DBC's generated code: dbcc names its
-// functions after each node's ID (encode_can_0x101_..., 0x102_, ...), so a
-// class that works for any node can't use them. test/4wd_dti checks these
-// frames against the generated decoders for every node.
+// Packed here rather than with the codec (protocols/can): its messages are
+// per position (inv_fl_setaccurrent, node 1's), so a class that works for
+// any node can't use them yet (a per-device type with the node as a
+// parameter is protocols/DESIGN.md's device step). test/4wd_dti checks these
+// frames against the codec for every node.
 //
 // Torque is sent as AC current, in A peak ("peak, not RMS": DTI's CAN
 // manual v2.5, Set AC current 0x01), so I_pk = sqrt(2) x torque / kt, with

@@ -391,7 +391,14 @@ and VM test, analysis), and the current car's DBCs byte-identical.
    **Codec and vectors done 2026-11-29:** `codec/ksu_can_core.hpp` (the behaviour, hand-written)
    and `gen_tool/codec.py` (each car's `ksu_can.hpp`: tables and a typed struct per message);
    `gen_tool/vectors.py` writes cantools' bytes for given values, and every car's codec
-   replays them (`nix build .#codec-test`, in CI). Moving the VCU and daq onto it is next.
+   replays them (`nix build .#codec-test`, in CI).
+   **Done 2026-11-29:** the VCU, its simulated car and tests, and software/daq (the logger's
+   decoders, the plant, the BMS sim, the controller) use only the codec; both replay the
+   vectors in their own builds. dbcc and cantools' C output are gone. Left for later: the
+   DTI's frames are still packed by hand, since the codec's instanced messages are per
+   position (`inv_fl_...`); a per-device type with the node as a parameter belongs with
+   step 5. And the codec rounds to nearest where dbcc truncated: the VCU now rounds its
+   torque commands toward zero itself, so a limit it computed can't round up past it.
 3. **The runtime.** Add rates, staleness and protection. Convert the Pi link first: it
    uses everything and is hand-written three times. Then the rest of the VCU's send sites
    and its receive `switch`, a file at a time.

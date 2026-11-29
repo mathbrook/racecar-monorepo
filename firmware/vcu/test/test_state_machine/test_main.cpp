@@ -185,9 +185,9 @@ TEST_CASE("keeps the loop running during the buzzer") {
   car.dash_rtd_button(true);
   REQUIRE(car.run_until(TRACTIVE_SYSTEM_ENABLED, 100));
 
-  size_t before = count_sent(car.inv(), CAN_ID_M192_COMMAND_MESSAGE);
+  size_t before = count_sent(car.inv(), ksu::can::M192_Command_Message::kId);
   REQUIRE(car.run_until(READY_TO_DRIVE, 5000));
-  size_t pings = count_sent(car.inv(), CAN_ID_M192_COMMAND_MESSAGE) - before;
+  size_t pings = count_sent(car.inv(), ksu::can::M192_Command_Message::kId) - before;
   CHECK(pings >= 15); // ~21 at 10 Hz over 2.15 s
 }
 
@@ -306,15 +306,11 @@ TEST_CASE("[EV.10.6.1] throttle does nothing before ready to drive") {
   car.run_for(500);
   REQUIRE(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
 
-  for (const auto &m : car.inv().sent(CAN_ID_M192_COMMAND_MESSAGE)) {
-    can_obj_car_h_t rx{};
-    unpack_message(&rx, m.id, m.buf.val, m.length, 0);
-    double torque;
-    uint8_t enable;
-    decode_can_0x0c0_VCU_INV_Torque_Command(&rx, &torque);
-    decode_can_0x0c0_VCU_INV_Inverter_Enable(&rx, &enable);
-    CHECK(torque == 0);
-    CHECK(enable == 0);
+  for (const auto &frame : car.inv().sent(ksu::can::M192_Command_Message::kId)) {
+    ksu::can::M192_Command_Message m;
+    REQUIRE(from_frame(frame, m));
+    CHECK(m.VCU_INV_Torque_Command == 0);
+    CHECK(m.VCU_INV_Inverter_Enable == 0);
   }
 }
 
@@ -460,9 +456,9 @@ TEST_CASE("the voltage gone ends the fault state, even if the fault hasn't") {
 TEST_CASE("pings the inverter at 10 Hz while waiting") {
   Car car;
   car.run_for(10);
-  size_t before = count_sent(car.inv(), CAN_ID_M192_COMMAND_MESSAGE);
+  size_t before = count_sent(car.inv(), ksu::can::M192_Command_Message::kId);
   car.run_for(1000);
-  size_t pings = count_sent(car.inv(), CAN_ID_M192_COMMAND_MESSAGE) - before;
+  size_t pings = count_sent(car.inv(), ksu::can::M192_Command_Message::kId) - before;
   CHECK(pings >= 9);
   CHECK(pings <= 11);
 }
@@ -470,9 +466,9 @@ TEST_CASE("pings the inverter at 10 Hz while waiting") {
 TEST_CASE("commands torque at 200 Hz when ready to drive") {
   Car car;
   car.drive_to_rtd();
-  size_t before = count_sent(car.inv(), CAN_ID_M192_COMMAND_MESSAGE);
+  size_t before = count_sent(car.inv(), ksu::can::M192_Command_Message::kId);
   car.run_for(1000);
-  size_t cmds = count_sent(car.inv(), CAN_ID_M192_COMMAND_MESSAGE) - before;
+  size_t cmds = count_sent(car.inv(), ksu::can::M192_Command_Message::kId) - before;
   CHECK(cmds >= 195);
   CHECK(cmds <= 205);
 }
@@ -484,25 +480,20 @@ TEST_CASE("reports its state at 10 Hz on every bus") {
   car.run_for(2000);
 
   CHECK(car.last_reported_state() == TRACTIVE_SYSTEM_ENERGIZED);
-  CHECK(count_sent(car.daq(), CAN_ID_VCU_STATUS) >= 18);
-  CHECK(count_sent(car.daq(), CAN_ID_VCU_STATUS) <= 22);
-  CHECK(count_sent(car.inv(), CAN_ID_VCU_STATUS) >= 18);
-  CHECK(count_sent(car.acc(), CAN_ID_VCU_STATUS) >= 18);
+  CHECK(count_sent(car.daq(), ksu::can::vcu_status::kId) >= 18);
+  CHECK(count_sent(car.daq(), ksu::can::vcu_status::kId) <= 22);
+  CHECK(count_sent(car.inv(), ksu::can::vcu_status::kId) >= 18);
+  CHECK(count_sent(car.acc(), ksu::can::vcu_status::kId) >= 18);
 }
 
 TEST_CASE("update_bspd maps relay, brake, and current senses without swapping") {
   Car car;
   auto read_bspd = [&]() {
     car.run_for(150);
-    const can_message *m = car.daq().last_sent(CAN_ID_VCU_STATUS);
-    REQUIRE(m != nullptr);
-    can_obj_car_h_t rx{};
-    unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-    uint8_t ok = 0, brake = 0, current = 0;
-    decode_can_0x0c3_vcu_bspd_ok_high(&rx, &ok);
-    decode_can_0x0c3_vcu_bspd_brake_high(&rx, &brake);
-    decode_can_0x0c3_vcu_bspd_current_high(&rx, &current);
-    return std::tuple<bool, bool, bool>(ok, brake, current);
+    ksu::can::vcu_status m;
+    REQUIRE(sim::last_sent(car.daq(), &m));
+    return std::tuple<bool, bool, bool>(m.vcu_bspd_ok_high, m.vcu_bspd_brake_high,
+                                        m.vcu_bspd_current_high);
   };
 
   car.bspd_relay_raw = 0;
@@ -573,18 +564,18 @@ TEST_CASE("mirrors ACU and inverter traffic to DAQ and forwards between buses") 
   car.inverter_bus_voltage(450);
 
   can_message dash_info;
-  dash_info.id = CAN_ID_MSGID_0X6B3;
+  dash_info.id = ksu::can::MSGID_0X6B3::kId;
   car.acc().inject(dash_info);
 
   car.run_for(10);
 
   // Everything heard on ACC/INV shows up on DAQ for logging
-  CHECK(count_sent(car.daq(), CAN_ID_ACU_SHUTDOWN_STATUS) == 1);
-  CHECK(count_sent(car.daq(), CAN_ID_M167_VOLTAGE_INFO) == 1);
+  CHECK(count_sent(car.daq(), ksu::can::acu_shutdown_status::kId) == 1);
+  CHECK(count_sent(car.daq(), ksu::can::M167_Voltage_Info::kId) == 1);
   // 0x6B3 goes to the inverter bus for the dash
-  CHECK(count_sent(car.inv(), CAN_ID_MSGID_0X6B3) == 1);
+  CHECK(count_sent(car.inv(), ksu::can::MSGID_0X6B3::kId) == 1);
   // Inverter bus voltage goes to the ACU for precharge
-  CHECK(count_sent(car.acc(), CAN_ID_M167_VOLTAGE_INFO) == 1);
+  CHECK(count_sent(car.acc(), ksu::can::M167_Voltage_Info::kId) == 1);
 }
 
 TEST_CASE("every frame that arrived since the last loop is handled") {
@@ -608,7 +599,7 @@ TEST_CASE("a burst of frames between loops isn't lost") {
   car.run_for(1);
   CHECK(car.acc().rx_dropped() == 0);
   // all 200 forwarded to the DAQ bus
-  CHECK(count_sent(car.daq(), CAN_ID_MSGID_0X6B1) >= 200);
+  CHECK(count_sent(car.daq(), ksu::can::MSGID_0X6B1::kId) >= 200);
 }
 
 TEST_CASE("a flooded bus drops new frames, not the loop") {

@@ -11,7 +11,7 @@ stdenv.mkDerivation {
   buildPhase = ''
     for dir in ${codec}/*/; do
       car=$(basename "$dir")
-      [ "$car" = include ] && continue
+      case "$car" in include | test) continue ;; esac
       $CXX -std=c++17 -O1 -Wall -Wextra -Werror -I ${codec}/include -I "$dir" \
         codec/test/test_codec.cpp -o "test_$car"
       ./"test_$car" "$dir/vectors.txt"

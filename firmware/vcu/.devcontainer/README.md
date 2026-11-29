@@ -5,9 +5,9 @@ The same toolchain as `nix develop`, as an image built from `flake.nix`
 
 **Out of date since the monorepo:** nothing publishes the image any more (it was
 `ghcr.io/ksu-ms/vcu-dev`, from the old repo's CI), so build it yourself (below). And the
-build now generates `can_lib` from `protocols/can` with Nix, which the image doesn't have:
-set `VCU_CAN_LIB` to one built outside it (the output of
-`nix build ../../protocols/can#can_lib`, as it is: the build picks the car's directory).
+build now generates the CAN codec from `protocols/can` with Nix, which the image doesn't have:
+set `VCU_CAN_CODEC` to one built outside it (the output of
+`nix build ../../protocols/can#codec`, as it is: the build picks the car's directory).
 
 **VS Code:** install the Dev Containers extension, then "Reopen in Container".
 

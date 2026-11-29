@@ -16,14 +16,14 @@
 
 // The Pi sends one of two commands, little endian:
 //
-// A torque ceiling (CAN_ID_PI_TORQUE_COMMAND, 0x010), any car:
+// A torque ceiling (ksu::can::pi_torque_command::kId, 0x010), any car:
 //   0-1  torque ceiling, 0.1 Nm
 //   2    bit 0: the Pi wants control
 //   3-5  reserved, 0
 //   6    rolling counter, low 4 bits (high bits 0)
 //   7    CRC-8 SAE J1850 over the frame ID (2 bytes, LE) and bytes 0-6
 //
-// Each hub motor's torque (CAN_ID_PI_MOTOR_TORQUE_COMMAND, 0x011), the hub
+// Each hub motor's torque (ksu::can::pi_motor_torque_command::kId, 0x011), the hub
 // motor cars:
 //   bits 0-47   FL, FR, RL, RR: 12 bits each, signed, 0.02 Nm at the
 //               motor's shaft. 0 for a motor the car doesn't have

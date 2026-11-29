@@ -20,7 +20,7 @@
 #include "ksu_daq/sim/plant_model.hpp"
 #include "ksu_daq/sim/track.hpp"
 
-#include "can_frames.h"
+#include "ksu_can.hpp"  // the CAN codec (protocols/can)
 
 #include <foxglove/channel.hpp>
 #include <foxglove/mcap.hpp>
@@ -246,10 +246,12 @@ std::array<uint8_t, 8> sim_driver_inputs(double throttle, double brake) {
   return out;
 }
 
-// Encoders without clamping wrap; keep each value in its signal's range first
-template <typename Raw>
-Raw encode(Raw (*f)(double), double value, double lo, double hi) {
-  return f(std::clamp(value, lo, hi));
+// A message of the CAN codec (ksu_can.hpp). The codec rounds and saturates to each field
+template <class M>
+void send(SocketCanSender& out, const M& m) {
+  uint8_t data[8];
+  const uint8_t len = m.encode(data);
+  out.send(M::kId, M::kExtended, data, len);
 }
 
 // The plant's state and outputs by name, looked up once
@@ -299,36 +301,38 @@ class CanOut {
   void send(const PlantModel& m, const Signals& s, const Track& track) {
     const auto& x = m.state();
     const auto& y = m.outputs();
-    uint8_t data[8];
 
-#ifdef CAN_FRAMES_M165_MOTOR_POSITION_INFO_FRAME_ID
-    can_frames_m165_motor_position_info_t m165{};
-    m165.inv_motor_speed =
-      encode(can_frames_m165_motor_position_info_inv_motor_speed_encode, y[s.motor_rpm], -32768, 32767);
-    inv_.send(CAN_FRAMES_M165_MOTOR_POSITION_INFO_FRAME_ID, false, data,
-              uint8_t(can_frames_m165_motor_position_info_pack(data, &m165, 8)));
-    can_frames_m166_current_info_t m166{};
-    m166.inv_dc_bus_current = encode(can_frames_m166_current_info_inv_dc_bus_current_encode, y[s.bus_i], -3276.8, 3276.7);
-    inv_.send(CAN_FRAMES_M166_CURRENT_INFO_FRAME_ID, false, data, uint8_t(can_frames_m166_current_info_pack(data, &m166, 8)));
-    can_frames_m167_voltage_info_t m167{};
-    m167.inv_dc_bus_voltage = encode(can_frames_m167_voltage_info_inv_dc_bus_voltage_encode, x[s.bus_v], -3276.8, 3276.7);
-    inv_.send(CAN_FRAMES_M167_VOLTAGE_INFO_FRAME_ID, false, data, uint8_t(can_frames_m167_voltage_info_pack(data, &m167, 8)));
-    can_frames_m172_torque_and_timer_info_t m172{};
-    m172.inv_torque_feedback =
-      encode(can_frames_m172_torque_and_timer_info_inv_torque_feedback_encode, y[s.motor_torque], -3276.8, 3276.7);
-    inv_.send(CAN_FRAMES_M172_TORQUE_AND_TIMER_INFO_FRAME_ID, false, data,
-              uint8_t(can_frames_m172_torque_and_timer_info_pack(data, &m172, 8)));
+#ifdef KSU_CAN_HAS_M165_Motor_Position_Info
+    ksu::can::M165_Motor_Position_Info m165;
+    m165.INV_Motor_Speed = static_cast<int16_t>(std::clamp(std::round(y[s.motor_rpm]), -32768.0, 32767.0));
+    ::send(inv_, m165);
+    ksu::can::M166_Current_Info m166;
+    m166.INV_DC_Bus_Current = y[s.bus_i];
+    ::send(inv_, m166);
+    ksu::can::M167_Voltage_Info m167;
+    m167.INV_DC_Bus_Voltage = x[s.bus_v];
+    ::send(inv_, m167);
+    ksu::can::M172_Torque_And_Timer_Info m172;
+    m172.INV_Torque_Feedback = y[s.motor_torque];
+    ::send(inv_, m172);
 #endif
 
-    // Wheel speeds, rpm
-    const uint32_t wheel_ids[] = {CAN_FRAMES_AN1_FL_WHEELSPEED_FRAME_ID, CAN_FRAMES_AN1_FR_WHEELSPEED_FRAME_ID,
-                                  CAN_FRAMES_AN1_RL_WHEELSPEED_FRAME_ID, CAN_FRAMES_AN1_RR_WHEELSPEED_FRAME_ID};
-    for (int w = 0; w < 4; ++w) {
-      can_frames_an1_fl_wheelspeed_t ws{};
-      ws.wheel_rpm = encode(can_frames_an1_fl_wheelspeed_wheel_rpm_encode, std::abs(x[s.omega[w]]) * 60 / (2 * kPi), 0,
-                            65535);
-      daq_.send(wheel_ids[w], false, data, uint8_t(can_frames_an1_fl_wheelspeed_pack(data, &ws, 4)));
-    }
+    // Wheel speeds, rpm: the four frames share a layout
+    const auto rpm = [&](int w) {
+      return static_cast<uint16_t>(std::clamp(std::abs(x[s.omega[w]]) * 60 / (2 * kPi), 0.0, 65535.0));
+    };
+    ksu::can::an1_fl_wheelspeed fl;
+    fl.wheel_rpm = rpm(0);
+    ::send(daq_, fl);
+    ksu::can::an1_fr_wheelspeed fr;
+    fr.wheel_rpm = rpm(1);
+    ::send(daq_, fr);
+    ksu::can::an1_rl_wheelspeed rl;
+    rl.wheel_rpm = rpm(2);
+    ::send(daq_, rl);
+    ksu::can::an1_rr_wheelspeed rr;
+    rr.wheel_rpm = rpm(3);
+    ::send(daq_, rr);
 
     // The VectorNav: NED velocity, body accelerations and rates (x forward, y right, z down),
     // heading clockwise from north. The plant's frame is x east, y north, psi counter-clockwise
@@ -336,28 +340,24 @@ class CanOut {
     const double psi = x[s.psi];
     const double east = x[s.vx] * std::cos(psi) - x[s.vy] * std::sin(psi);
     const double north = x[s.vx] * std::sin(psi) + x[s.vy] * std::cos(psi);
-    can_frames_vectornav_velocity_t vel{};
-    vel.vn_v_n = encode(can_frames_vectornav_velocity_vn_v_n_encode, north, -327.68, 327.67);
-    vel.vn_v_e = encode(can_frames_vectornav_velocity_vn_v_e_encode, east, -327.68, 327.67);
-    daq_.send(CAN_FRAMES_VECTORNAV_VELOCITY_FRAME_ID, false, data, uint8_t(can_frames_vectornav_velocity_pack(data, &vel, 6)));
-    can_frames_vectornav_acceleration_t acc{};
-    acc.vn_accel_x = encode(can_frames_vectornav_acceleration_vn_accel_x_encode, y[s.ax], -327.68, 327.67);
-    acc.vn_accel_y = encode(can_frames_vectornav_acceleration_vn_accel_y_encode, -y[s.ay], -327.68, 327.67);
-    acc.vn_accel_z = encode(can_frames_vectornav_acceleration_vn_accel_z_encode, -9.81, -327.68, 327.67);
-    daq_.send(CAN_FRAMES_VECTORNAV_ACCELERATION_FRAME_ID, false, data,
-              uint8_t(can_frames_vectornav_acceleration_pack(data, &acc, 6)));
-    can_frames_vectornav_gyro_t gyro{};
-    gyro.vn_w_z = encode(can_frames_vectornav_gyro_vn_w_z_encode, -x[s.r], -327.68, 327.67);
-    daq_.send(CAN_FRAMES_VECTORNAV_GYRO_FRAME_ID, false, data, uint8_t(can_frames_vectornav_gyro_pack(data, &gyro, 6)));
-    can_frames_vectornav_attitude_t att{};
-    att.vn_yaw = encode(can_frames_vectornav_attitude_vn_yaw_encode, std::remainder(90 - psi * 180 / kPi, 360), -180, 180);
-    daq_.send(CAN_FRAMES_VECTORNAV_ATTITUDE_FRAME_ID, false, data, uint8_t(can_frames_vectornav_attitude_pack(data, &att, 6)));
-    double lat = 0, lon = 0;
-    track.to_lat_lon(x[s.X], x[s.Y], lat, lon);
-    can_frames_vectornav_position_t pos{};
-    pos.vn_latitude = encode(can_frames_vectornav_position_vn_latitude_encode, lat, -90, 90);
-    pos.vn_longitude = encode(can_frames_vectornav_position_vn_longitude_encode, lon, -180, 180);
-    daq_.send(CAN_FRAMES_VECTORNAV_POSITION_FRAME_ID, false, data, uint8_t(can_frames_vectornav_position_pack(data, &pos, 8)));
+    ksu::can::vectornav_velocity vel;
+    vel.vn_v_n = north;
+    vel.vn_v_e = east;
+    ::send(daq_, vel);
+    ksu::can::vectornav_acceleration acc;
+    acc.vn_accel_x = y[s.ax];
+    acc.vn_accel_y = -y[s.ay];
+    acc.vn_accel_z = -9.81;
+    ::send(daq_, acc);
+    ksu::can::vectornav_gyro gyro;
+    gyro.vn_W_z = -x[s.r];
+    ::send(daq_, gyro);
+    ksu::can::vectornav_attitude att;
+    att.vn_yaw = std::remainder(90 - psi * 180 / kPi, 360);
+    ::send(daq_, att);
+    ksu::can::vectornav_position pos;
+    track.to_lat_lon(x[s.X], x[s.Y], pos.vn_latitude, pos.vn_longitude);
+    ::send(daq_, pos);
   }
 
   uint64_t failed() const { return inv_.failed() + daq_.failed(); }
@@ -579,28 +579,20 @@ int main(int argc, char** argv) {
   // Its state machine from vcu_status (sent on every bus), -1 until heard
   std::atomic<int> vcu_state{-1};
   SocketCanReader reader(o.inv, [&](const CanFrame& f) {
-    if (!f.extended && f.id == CAN_FRAMES_VCU_STATUS_FRAME_ID && f.len >= CAN_FRAMES_VCU_STATUS_LENGTH) {
-      can_frames_vcu_status_t m{};
-      if (can_frames_vcu_status_unpack(&m, f.data.data(), f.len) == 0) {
-        vcu_state.store(m.vcu_statemachine_state);
-      }
+    if (ksu::can::vcu_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      vcu_state.store(m.vcu_statemachine_state);
     }
-#ifdef CAN_FRAMES_M192_COMMAND_MESSAGE_FRAME_ID
-    if (!f.extended && f.id == CAN_FRAMES_M192_COMMAND_MESSAGE_FRAME_ID && f.len == 8) {
-      can_frames_m192_command_message_t m{};
-      if (can_frames_m192_command_message_unpack(&m, f.data.data(), f.len) == 0) {
-        vcu_torque.store(m.vcu_inv_inverter_enable != 0
-                           ? can_frames_m192_command_message_vcu_inv_torque_command_decode(m.vcu_inv_torque_command)
-                           : 0.0);
-        vcu_frames.fetch_add(1);
-      }
+#ifdef KSU_CAN_HAS_M192_Command_Message
+    if (ksu::can::M192_Command_Message m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      vcu_torque.store(m.VCU_INV_Inverter_Enable ? m.VCU_INV_Torque_Command : 0.0);
+      vcu_frames.fetch_add(1);
     }
 #else
     (void)f;
 #endif
   });
   reader.start();
-#ifndef CAN_FRAMES_M192_COMMAND_MESSAGE_FRAME_ID
+#ifndef KSU_CAN_HAS_M192_Command_Message
   if (!o.torque_from_gamepad && !driver) {
     spdlog::warn("ksu_daq_plant: {} has no Cascadia M192 command frame; hub-motor CAN feedback/commands aren't wired yet",
                  KSU_VEHICLE);
@@ -751,11 +743,9 @@ int main(int argc, char** argv) {
         vcu_inputs->send(kSimDriverInputs, false, sim_driver_inputs(throttle, brake).data(), 8);
       }
       if (tick % 100 == 0) {
-        can_frames_dash_buttons_t d{};
-        d.dash_button5status = ready ? 0 : 1;
-        uint8_t data[8];
-        dash->send(CAN_FRAMES_DASH_BUTTONS_FRAME_ID, false, data,
-                   uint8_t(can_frames_dash_buttons_pack(data, &d, sizeof(data))));
+        ksu::can::dash_buttons d;
+        d.dash_button5status = !ready;
+        send(*dash, d);
       }
     }
 

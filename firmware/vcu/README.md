@@ -5,7 +5,7 @@ The control logic for our electric car's vehicle control unit, the thing that co
 Everything below runs on a laptop. None of it has run on a real Teensy yet.
 
 ```sh
-nix develop                  # the toolchain; the build needs Nix (it generates can_lib from protocols/can)
+nix develop                  # the toolchain; the build needs Nix (it generates the CAN codec from protocols/can)
 pio test -e native           # the VCU logic against a simulated car (ASan/UBSan)
 pio run -e teensy41 -t upload  # over USB, as before: now bootloader + firmware (slot A)
 uv run pytest                # host tool tests (e2e ones skip without vcan)

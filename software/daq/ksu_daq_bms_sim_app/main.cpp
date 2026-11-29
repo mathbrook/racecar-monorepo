@@ -19,7 +19,7 @@
 #include "ksu_daq/models/pack.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
 
-#include "can_frames.h"
+#include "ksu_can.hpp"  // the CAN codec (protocols/can)
 
 #include <spdlog/fmt/ranges.h>
 #include <spdlog/spdlog.h>
@@ -277,9 +277,13 @@ class Bus {
       senders_.push_back(std::make_unique<SocketCanSender>(i));
     }
   }
-  void send(uint32_t id, const uint8_t* data, uint8_t len) {
+  // A message of the CAN codec (ksu_can.hpp), on every interface
+  template <class M>
+  void send(const M& m) {
+    uint8_t data[8];
+    const uint8_t len = m.encode(data);
     for (auto& s : senders_) {
-      s->send(id, id > 0x7FF, data, len);
+      s->send(M::kId, M::kExtended, data, len);
     }
   }
   uint64_t failed() const {
@@ -294,11 +298,11 @@ class Bus {
   std::vector<std::unique_ptr<SocketCanSender>> senders_;
 };
 
-// Encoders without clamping wrap; keep each value in its signal's range first
-template <typename Raw>
-Raw encode(Raw (*f)(double), double value, double lo, double hi) {
-  return f(std::clamp(value, lo, hi));
-}
+// The codec saturates to each field's bits; these keep values in the signals' own ranges, and
+// clear of the top raw value where that means "none" (the cell frames)
+double clamp(double value, double lo, double hi) { return std::clamp(value, lo, hi); }
+// Encodes as a field's top raw value (0xFFFF, 0xFF): the cell frames' "no cell", "no sensor"
+constexpr double kNone = HUGE_VAL;
 
 void send_summary(Bus& bus, const Pack& pack, bool with_soc) {
   const auto& cells = pack.cells();
@@ -314,79 +318,65 @@ void send_summary(Bus& bus, const Pack& pack, bool with_soc) {
   }
   const double n = static_cast<double>(cells.size());
 
-  uint8_t data[8];
-  can_frames_msgid_0_x6_b1_t b1{};
-  b1.pack_current = encode(can_frames_msgid_0_x6_b1_pack_current_encode, pack.current(), -3276.8, 3276.7);
-  b1.pack_inst_voltage = encode(can_frames_msgid_0_x6_b1_pack_inst_voltage_encode, inst, 0, 6553.5);
-  b1.pack_open_voltage = encode(can_frames_msgid_0_x6_b1_pack_open_voltage_encode, open, 0, 6553.5);
-  b1.pack_summed_voltage = encode(can_frames_msgid_0_x6_b1_pack_summed_voltage_encode, inst, 0, 655.35);
-  bus.send(CAN_FRAMES_MSGID_0_X6_B1_FRAME_ID, data,
-           static_cast<uint8_t>(can_frames_msgid_0_x6_b1_pack(data, &b1, sizeof(data))));
+  ksu::can::MSGID_0X6B1 b1;
+  b1.Pack_Current = pack.current();
+  b1.Pack_Inst_Voltage = inst;
+  b1.Pack_Open_Voltage = open;
+  b1.Pack_Summed_Voltage = inst;
+  bus.send(b1);
 
   // The Orion's temperatures are whole degrees from 0
-  can_frames_msgid_0_x6_b2_t b2{};
-  b2.high_temperature = encode(can_frames_msgid_0_x6_b2_high_temperature_encode, std::round(high_t), 0, 255);
-  b2.low_temperature = encode(can_frames_msgid_0_x6_b2_low_temperature_encode, std::round(low_t), 0, 255);
-  b2.average_temperature = encode(can_frames_msgid_0_x6_b2_average_temperature_encode, std::round(sum_t / n), 0, 255);
-  b2.low_cell_voltage = encode(can_frames_msgid_0_x6_b2_low_cell_voltage_encode, low_v, 0, 6.5535);
-  b2.avg_cell_voltage = encode(can_frames_msgid_0_x6_b2_avg_cell_voltage_encode, inst / n, 0, 6.5535);
-  bus.send(CAN_FRAMES_MSGID_0_X6_B2_FRAME_ID, data,
-           static_cast<uint8_t>(can_frames_msgid_0_x6_b2_pack(data, &b2, sizeof(data))));
+  const auto degrees = [](double c) { return static_cast<uint8_t>(clamp(std::round(c), 0, 255)); };
+  ksu::can::MSGID_0X6B2 b2;
+  b2.High_Temperature = degrees(high_t);
+  b2.Low_Temperature = degrees(low_t);
+  b2.Average_Temperature = degrees(sum_t / n);
+  b2.Low_Cell_Voltage = low_v;
+  b2.Avg_Cell_Voltage = inst / n;
+  bus.send(b2);
 
   if (with_soc) {
-    can_frames_msgid_0_x6_b3_t b3{};
-    b3.pack_soc = encode(can_frames_msgid_0_x6_b3_pack_soc_encode, 100 * pack.soc(), 0, 100);
-    bus.send(CAN_FRAMES_MSGID_0_X6_B3_FRAME_ID, data,
-             static_cast<uint8_t>(can_frames_msgid_0_x6_b3_pack(data, &b3, sizeof(data))));
+    ksu::can::MSGID_0X6B3 b3;
+    b3.Pack_SOC = clamp(100 * pack.soc(), 0, 100);
+    bus.send(b3);
   }
 }
 
 // The ACU with nothing wrong: both shutdown relays closed, the IMD at its normal 10 Hz and
 // ~5%, precharge done
 void send_acu(Bus& bus) {
-  uint8_t data[8];
-  can_frames_acu_shutdown_status_t s{};
-  s.acu_imd_relay_state = 1;
-  s.acu_bms_relay_state = 1;
-  s.acu_imd_gpio_state = 1;
-  s.acu_bms_gpio_state = 1;
+  ksu::can::acu_shutdown_status s;
+  s.acu_imd_relay_state = true;
+  s.acu_bms_relay_state = true;
+  s.acu_imd_gpio_state = true;
+  s.acu_bms_gpio_state = true;
   s.acu_imd_pwm_frequency = 10;
   s.acu_imd_pwm_duty = 5;
-  bus.send(CAN_FRAMES_ACU_SHUTDOWN_STATUS_FRAME_ID, data,
-           static_cast<uint8_t>(can_frames_acu_shutdown_status_pack(data, &s, sizeof(data))));
-  can_frames_precharge_status_t p{};
+  bus.send(s);
+  ksu::can::precharge_status p;
   p.precharge_state = 2;  // online
-  bus.send(CAN_FRAMES_PRECHARGE_STATUS_FRAME_ID, data,
-           static_cast<uint8_t>(can_frames_precharge_status_pack(data, &p, sizeof(data))));
+  bus.send(p);
 }
 
 void send_charge_limit(Bus& bus, const Pack& pack) {
-  uint8_t data[8];
-  can_frames_msgid_0_x1806_e5_f4_t m{};
-  m.pack_ccl = encode(can_frames_msgid_0_x1806_e5_f4_pack_ccl_encode, pack.charge_limit(), 0, 6553.5);
-  m.maximum_pack_voltage = encode(can_frames_msgid_0_x1806_e5_f4_maximum_pack_voltage_encode,
-                                  pack.params().series * pack.params().v_cell_max, 0, 6553.5);
-  bus.send(CAN_FRAMES_MSGID_0_X1806_E5_F4_FRAME_ID, data,
-           static_cast<uint8_t>(can_frames_msgid_0_x1806_e5_f4_pack(data, &m, sizeof(data))));
+  ksu::can::MSGID_0X1806E5F4 m;
+  m.Pack_CCL = pack.charge_limit();
+  m.Maximum_Pack_Voltage = pack.params().series * pack.params().v_cell_max;
+  bus.send(m);
 }
 
 void send_cell_voltages(Bus& bus, const Pack& pack, int group) {
   const auto& cells = pack.cells();
   const auto volts = [&](int slot) {
     const size_t i = static_cast<size_t>(group * kVoltagesPerFrame + slot);
-    // 0xFFFF raw: no cell
-    return i < cells.size() ? encode(can_frames_bms_cell_voltages_bms_cell_voltage_a_encode, pack.voltage(cells[i]), 0,
-                                     6.5534)
-                            : uint16_t{0xFFFF};
+    return i < cells.size() ? clamp(pack.voltage(cells[i]), 0, 6.5534) : kNone;
   };
-  can_frames_bms_cell_voltages_t m{};
+  ksu::can::bms_cell_voltages m;
   m.bms_cell_voltages_group = static_cast<uint8_t>(group);
   m.bms_cell_voltage_a = volts(0);
   m.bms_cell_voltage_b = volts(1);
   m.bms_cell_voltage_c = volts(2);
-  uint8_t data[8];
-  bus.send(CAN_FRAMES_BMS_CELL_VOLTAGES_FRAME_ID, data,
-           static_cast<uint8_t>(can_frames_bms_cell_voltages_pack(data, &m, sizeof(data))));
+  bus.send(m);
 }
 
 void send_cell_temps(Bus& bus, const Pack& pack, unsigned sensors, int group) {
@@ -394,13 +384,13 @@ void send_cell_temps(Bus& bus, const Pack& pack, unsigned sensors, int group) {
   const auto temp = [&](int slot) {
     const unsigned s = static_cast<unsigned>(group * kTempsPerFrame + slot);
     if (s >= sensors) {
-      return uint8_t{0xFF};  // no sensor
+      return kNone;
     }
     // Sensors spread evenly over the string
     const auto& c = cells[s * cells.size() / sensors];
-    return encode(can_frames_bms_cell_temps_bms_cell_temp_a_encode, c.temp_c, -40, 87.0);
+    return clamp(c.temp_c, -40, 87.0);
   };
-  can_frames_bms_cell_temps_t m{};
+  ksu::can::bms_cell_temps m;
   m.bms_cell_temps_group = static_cast<uint8_t>(group);
   m.bms_cell_temp_a = temp(0);
   m.bms_cell_temp_b = temp(1);
@@ -409,9 +399,7 @@ void send_cell_temps(Bus& bus, const Pack& pack, unsigned sensors, int group) {
   m.bms_cell_temp_e = temp(4);
   m.bms_cell_temp_f = temp(5);
   m.bms_cell_temp_g = temp(6);
-  uint8_t data[8];
-  bus.send(CAN_FRAMES_BMS_CELL_TEMPS_FRAME_ID, data,
-           static_cast<uint8_t>(can_frames_bms_cell_temps_pack(data, &m, sizeof(data))));
+  bus.send(m);
 }
 
 int64_t monotonic_ns() {
@@ -448,9 +436,12 @@ int main(int argc, char** argv) {
   const unsigned sensors = o.sensors > 0 ? o.sensors : static_cast<unsigned>(p.series);
   const int voltage_groups = static_cast<int>((pack.cells().size() + kVoltagesPerFrame - 1) / kVoltagesPerFrame);
   const int temp_groups = static_cast<int>((sensors + kTempsPerFrame - 1) / kTempsPerFrame);
-  if (voltage_groups > 256 || temp_groups > 256 ||
-      !can_frames_bms_cell_voltages_bms_cell_voltages_group_is_in_range(static_cast<uint8_t>(voltage_groups - 1)) ||
-      !can_frames_bms_cell_temps_bms_cell_temps_group_is_in_range(static_cast<uint8_t>(temp_groups - 1))) {
+  // The groups the spec's cell frames allow (their multiplexers' ranges)
+  const auto max_group = [](const ksu::can::SignalDef& group) { return static_cast<int>(group.maximum); };
+  if (voltage_groups - 1 > max_group(ksu::can::bms_cell_voltages::kSignals[ksu::can::signal_index<
+                                         ksu::can::bms_cell_voltages>("bms_cell_voltages_group")]) ||
+      temp_groups - 1 > max_group(ksu::can::bms_cell_temps::kSignals[ksu::can::signal_index<
+                                      ksu::can::bms_cell_temps>("bms_cell_temps_group")])) {
     spdlog::critical("{} cells and {} sensors don't fit the DBC's cell frames", pack.cells().size(), sensors);
     return 2;
   }
@@ -462,14 +453,12 @@ int main(int argc, char** argv) {
   std::atomic<bool> heard_inverter{false};
   std::unique_ptr<SocketCanReader> reader;
   if (!o.current_from.empty()) {
-#ifdef CAN_FRAMES_M166_CURRENT_INFO_FRAME_ID
+#ifdef KSU_CAN_HAS_M166_Current_Info
     reader = std::make_unique<SocketCanReader>(o.current_from, [&](const CanFrame& f) {
-      if (!f.extended && f.id == CAN_FRAMES_M166_CURRENT_INFO_FRAME_ID && f.len == 8) {
-        can_frames_m166_current_info_t m{};
-        if (can_frames_m166_current_info_unpack(&m, f.data.data(), f.len) == 0) {
-          inverter_current.store(can_frames_m166_current_info_inv_dc_bus_current_decode(m.inv_dc_bus_current));
-          heard_inverter.store(true);
-        }
+      ksu::can::M166_Current_Info m;
+      if (!f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
+        inverter_current.store(m.INV_DC_Bus_Current);
+        heard_inverter.store(true);
       }
     });
     reader->start();

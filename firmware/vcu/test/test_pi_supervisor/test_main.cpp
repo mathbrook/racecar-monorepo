@@ -43,21 +43,15 @@ struct PiStatus {
 };
 
 PiStatus pi_status() {
-  const can_message *m = sim::bus(TEENSY_CAN3).last_sent(CAN_ID_VCU_PI_STATUS);
-  REQUIRE(m != nullptr);
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-  uint8_t mode, reason, rejected;
+  ksu::can::vcu_pi_status m;
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN3), &m));
   PiStatus s{};
-  decode_can_0x0cd_vcu_pi_mode(&rx, &mode);
-  decode_can_0x0cd_vcu_pi_reason(&rx, &reason);
-  decode_can_0x0cd_vcu_pi_rejected_frames(&rx, &rejected);
-  decode_can_0x0cd_vcu_pi_driver_torque(&rx, &s.driver_nm);
-  decode_can_0x0cd_vcu_pi_torque_sent(&rx, &s.sent_nm);
-  decode_can_0x0cd_vcu_pi_ceiling(&rx, &s.ceiling_nm);
-  s.mode = mode;
-  s.reason = reason;
-  s.rejected = rejected;
+  s.mode = m.vcu_pi_mode;
+  s.reason = m.vcu_pi_reason;
+  s.rejected = m.vcu_pi_rejected_frames;
+  s.driver_nm = m.vcu_pi_driver_torque;
+  s.sent_nm = m.vcu_pi_torque_sent;
+  s.ceiling_nm = m.vcu_pi_ceiling;
   if (s.ceiling_nm > 6553)
     s.ceiling_nm = -1; // 0xFFFF: none
   return s;
@@ -86,24 +80,15 @@ TEST_CASE("the Pi's frame checksum is CRC-8 SAE J1850") {
   CHECK(pi_frame::crc8('1' | '2' << 8, rest, sizeof rest) == 0x4B);
 }
 
-TEST_CASE("pi_frame::encode makes the frame the DBC describes") {
+TEST_CASE("pi_frame::encode makes the frame the spec describes") {
   uint8_t d[8];
   pi_frame::encode(d, 123.4, true, 9);
-  uint64_t raw = 0;
-  for (int i = 7; i >= 0; i--)
-    raw = raw << 8 | d[i];
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, CAN_ID_PI_TORQUE_COMMAND, raw, 8, 0);
-  double ceiling;
-  uint8_t engage, counter, checksum;
-  decode_can_0x010_pi_torque_ceiling(&rx, &ceiling);
-  decode_can_0x010_pi_engage(&rx, &engage);
-  decode_can_0x010_pi_counter(&rx, &counter);
-  decode_can_0x010_pi_checksum(&rx, &checksum);
-  CHECK(ceiling == doctest::Approx(123.4));
-  CHECK(engage == 1);
-  CHECK(counter == 9);
-  CHECK(checksum == pi_frame::crc8(CAN_ID_PI_TORQUE_COMMAND, d, 7));
+  ksu::can::pi_torque_command m;
+  REQUIRE(m.decode(d, 8));
+  CHECK(m.pi_torque_ceiling == doctest::Approx(123.4));
+  CHECK(m.pi_engage == 1);
+  CHECK(m.pi_counter == 9);
+  CHECK(m.pi_checksum == pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7));
 }
 
 TEST_CASE("with no Pi the VCU drives exactly as before") {
@@ -201,19 +186,19 @@ TEST_CASE("a bad frame from the Pi hands control back at once") {
       {"same counter again",
        [](uint8_t *d, uint8_t *) {
          d[6] = uint8_t((d[6] - 1) & 0x0F);
-         d[7] = pi_frame::crc8(CAN_ID_PI_TORQUE_COMMAND, d, 7);
+         d[7] = pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7);
        },
        PiSupervisor::PI_BAD_COUNTER},
       {"counter jumped 5",
        [](uint8_t *d, uint8_t *) {
          d[6] = uint8_t((d[6] + 4) & 0x0F);
-         d[7] = pi_frame::crc8(CAN_ID_PI_TORQUE_COMMAND, d, 7);
+         d[7] = pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7);
        },
        PiSupervisor::PI_BAD_COUNTER},
       {"reserved bits set",
        [](uint8_t *d, uint8_t *) {
          d[4] = 0x80;
-         d[7] = pi_frame::crc8(CAN_ID_PI_TORQUE_COMMAND, d, 7);
+         d[7] = pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7);
        },
        PiSupervisor::PI_BAD_VALUE},
       {"ceiling over the torque limit",
@@ -221,7 +206,7 @@ TEST_CASE("a bad frame from the Pi hands control back at once") {
          const uint16_t raw = (MAX_TORQUE_LIMIT_NM + 1) * 10;
          d[0] = uint8_t(raw);
          d[1] = uint8_t(raw >> 8);
-         d[7] = pi_frame::crc8(CAN_ID_PI_TORQUE_COMMAND, d, 7);
+         d[7] = pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7);
        },
        PiSupervisor::PI_BAD_VALUE},
       {"short frame", [](uint8_t *, uint8_t *len) { *len = 6; },
@@ -376,10 +361,10 @@ TEST_CASE("the status frame goes out on the DAQ bus at 100 Hz") {
   Car car;
   FakePi pi;
   car.drive_to_rtd();
-  const size_t before = sim::bus(TEENSY_CAN3).sent(CAN_ID_VCU_PI_STATUS).size();
+  const size_t before = sim::bus(TEENSY_CAN3).sent(ksu::can::vcu_pi_status::kId).size();
   pi.run(car, 1000);
   const size_t sent =
-      sim::bus(TEENSY_CAN3).sent(CAN_ID_VCU_PI_STATUS).size() - before;
+      sim::bus(TEENSY_CAN3).sent(ksu::can::vcu_pi_status::kId).size() - before;
   CHECK(sent >= 99);
   CHECK(sent <= 101);
 }
@@ -391,7 +376,7 @@ TEST_CASE("frames with the Pi's ID on another bus are ignored") {
     uint8_t d[8];
     pi_frame::encode(d, 10, true, uint8_t(i));
     can_message msg;
-    msg.id = CAN_ID_PI_TORQUE_COMMAND;
+    msg.id = ksu::can::pi_torque_command::kId;
     std::memcpy(msg.buf.byte, d, 8);
     car.inv().inject(msg);
     car.run_for(10);

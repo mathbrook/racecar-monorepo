@@ -2,7 +2,7 @@
 // Cascadia Motion PM100DX, driving the EMRAX 228 on the car today: M192
 // torque commands, M165/M166/M167/M172 feedback, the BMS current limit
 // frame. On the inverter bus, mirrored to the DAQ bus.
-#include <car.h>
+#include <ksu_can.hpp>
 
 #include "inverter.hpp"
 #include "vehicle.hpp"
@@ -13,7 +13,7 @@
 class CascadiaPM100 : public Inverter {
 public:
   CascadiaPM100(bool spin_direction, canMan *can, canMan *daq,
-                can_obj_car_h_t *dbc, float over_power_decay_factor);
+                float over_power_decay_factor);
 
   uint8_t on_frame(const can_message &msg) override;
   void ping() override;
@@ -22,6 +22,11 @@ public:
                           uint16_t discharge_limit) override;
 
   void command_speed(int16_t speed_request);
+
+private:
+  // On the inverter bus, mirrored to the DAQ bus
+  void send(const can_message &out_msg);
+  ksu::can::M192_Command_Message command() const;
 
 protected:
   void send_torque(double torque_nm) override;
@@ -33,7 +38,6 @@ private:
 
   canMan *can;
   canMan *daq;
-  can_obj_car_h_t *dbc;
 };
 
 #endif // VEHICLE_HAS_CASCADIA

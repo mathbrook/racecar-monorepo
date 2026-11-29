@@ -7,8 +7,8 @@
 #   nix build .#sil-4wd_dti
 #
 # Its OTA key is the dev key (keys/ota-dev.pub), as `pio run -e sil` has it.
-# can_lib: protocols/can's `nix build .#can_lib`, every car's CAN library.
-{ lib, stdenv, can_lib, vehicle ? "rwd_emrax" }:
+# codec: protocols/can's `nix build .#codec`, every car's CAN codec (header-only).
+{ lib, stdenv, codec, vehicle ? "rwd_emrax" }:
 
 let
   # The vehicle's define (platformio.ini's [vehicle_<name>])
@@ -16,7 +16,7 @@ let
     rwd_emrax = "VEHICLE_RWD_EMRAX";
     "4wd_dti" = "VEHICLE_4WD_DTI";
   }.${vehicle};
-  car = "${can_lib}/${vehicle}";
+  car = "${codec}/${vehicle}";
 
   # The libraries in lib/, with what PlatformIO leaves out of the native
   # build: ksu-fw-common's Arduino-only sources (scripts/native_skip_arduino.py)
@@ -48,11 +48,11 @@ stdenv.mkDerivation {
       -fno-sanitize-recover=all -fno-omit-frame-pointer
       -DAUTO_VERSION=0 -DFW_PROJECT_IS_DIRTY=0 -DFW_PROJECT_IS_MAIN_OR_MASTER=0
       -D${define} -DVCU_OTA_PUBLIC_KEY=$key
-      -Iinclude -Isrc -I${car}
+      -Iinclude -Isrc -I${car} -I${codec}/include
       ${lib.concatMapStringsSep " " (l: "-Ilib/${l}") libs}
     )
 
-    sources=(src/*.cpp sil/sil_main.cpp ${car}/car.c)
+    sources=(src/*.cpp sil/sil_main.cpp)
     for l in ${lib.concatStringsSep " " libs}; do
       sources+=(lib/$l/*.c lib/$l/*.cpp)
     done

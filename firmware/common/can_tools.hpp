@@ -17,6 +17,22 @@ struct can_message {
   bool is_extended = false;
 };
 
+// A typed message of protocols/can's codec (ksu_can.hpp: ksu::can::<message>)
+// as a frame, and back: from_frame is false, leaving m as it was, unless the
+// frame is m's (its ID, standard or extended, and at least its length)
+template <class M> can_message to_frame(const M &m) {
+  can_message f;
+  f.id = M::kId;
+  f.is_extended = M::kExtended;
+  f.length = m.encode(f.buf.byte);
+  return f;
+}
+
+template <class M> bool from_frame(const can_message &f, M &m) {
+  return f.id == M::kId && f.is_extended == M::kExtended &&
+         m.decode(f.buf.byte, f.length);
+}
+
 // Frames received in the FlexCAN interrupt, waiting for the main loop.
 //
 // FlexCAN_T4 in polling mode only has 4 receive mailboxes for standard IDs,

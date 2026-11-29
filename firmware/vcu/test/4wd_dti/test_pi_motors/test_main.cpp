@@ -4,7 +4,7 @@
 // (EV.3.1.3), with the same checks, fallback and handover as its ceiling.
 #include <sim_test_main.hpp>
 
-#include <car.h>
+#include <ksu_can.hpp>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -62,31 +62,20 @@ void pi_in_control(Car &car, FakePi &pi, double throttle = 1.0) {
 
 } // namespace
 
-TEST_CASE("encode_motors makes the frame the DBC describes") {
+TEST_CASE("encode_motors makes the frame the spec describes") {
   const double nm[4] = {12.34, -5.5, 0, 40.94};
   uint8_t d[8];
   pi_frame::encode_motors(d, nm, true, 9);
-  can_obj_car_h_t rx{};
-  uint64_t raw = 0;
-  for (int i = 0; i < 8; i++)
-    raw |= uint64_t(d[i]) << (8 * i);
-  REQUIRE(unpack_message(&rx, CAN_ID_PI_MOTOR_TORQUE_COMMAND, raw, 8, 0) >= 0);
-  double fl, fr, rl, rr;
-  uint8_t engage, counter, checksum;
-  decode_can_0x011_pi_motor_torque_fl(&rx, &fl);
-  decode_can_0x011_pi_motor_torque_fr(&rx, &fr);
-  decode_can_0x011_pi_motor_torque_rl(&rx, &rl);
-  decode_can_0x011_pi_motor_torque_rr(&rx, &rr);
-  decode_can_0x011_pi_motor_engage(&rx, &engage);
-  decode_can_0x011_pi_motor_counter(&rx, &counter);
-  decode_can_0x011_pi_motor_checksum(&rx, &checksum);
-  CHECK(fl == doctest::Approx(12.34).epsilon(0.002));
-  CHECK(fr == doctest::Approx(-5.5));
-  CHECK(std::fabs(rl) < 1e-9);
-  CHECK(rr == doctest::Approx(40.94));
-  CHECK(engage == 1);
-  CHECK(counter == 9);
-  CHECK(checksum == pi_frame::crc8(CAN_ID_PI_MOTOR_TORQUE_COMMAND, d, 7));
+  ksu::can::pi_motor_torque_command m;
+  REQUIRE(m.decode(d, 8));
+  CHECK(m.pi_motor_torque_fl == doctest::Approx(12.34).epsilon(0.002));
+  CHECK(m.pi_motor_torque_fr == doctest::Approx(-5.5));
+  CHECK(std::fabs(m.pi_motor_torque_rl) < 1e-9);
+  CHECK(m.pi_motor_torque_rr == doctest::Approx(40.94));
+  CHECK(m.pi_motor_engage == 1);
+  CHECK(m.pi_motor_counter == 9);
+  CHECK(m.pi_motor_checksum ==
+        pi_frame::crc8(ksu::can::pi_motor_torque_command::kId, d, 7));
 }
 
 TEST_CASE("the Pi gets control with per-motor torques like with its ceiling: "
@@ -252,7 +241,7 @@ TEST_CASE("reserved bits set: a bad frame") {
   uint8_t d[8];
   pi_frame::encode_motors(d, pi.nm, true, pi.counter++);
   d[6] |= 0x02; // bit 49
-  d[7] = pi_frame::crc8(CAN_ID_PI_MOTOR_TORQUE_COMMAND, d, 7);
+  d[7] = pi_frame::crc8(ksu::can::pi_motor_torque_command::kId, d, 7);
   car.pi_motor_frame(d);
   car.run_for(1);
   CHECK(car.vcu.pi.get_reason() == PiSupervisor::PI_BAD_VALUE);
@@ -263,16 +252,10 @@ TEST_CASE("each motor's commanded torque goes out on the DAQ bus at 100 Hz") {
   Car car;
   FakePi pi;
   pi_in_control(car, pi);
-  const can_message *m =
-      sim::bus(TEENSY_CAN3).last_sent(CAN_ID_VCU_MOTOR_TORQUE_COMMANDS);
-  REQUIRE(m != nullptr);
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-  double fl, rr;
-  decode_can_0x0ce_vcu_motor_torque_fl(&rx, &fl);
-  decode_can_0x0ce_vcu_motor_torque_rr(&rx, &rr);
-  CHECK(fl == doctest::Approx(pi.nm[0]).epsilon(0.01));
-  CHECK(rr == doctest::Approx(pi.nm[3]).epsilon(0.01));
+  ksu::can::vcu_motor_torque_commands m;
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN3), &m));
+  CHECK(m.vcu_motor_torque_fl == doctest::Approx(pi.nm[0]).epsilon(0.01));
+  CHECK(m.vcu_motor_torque_rr == doctest::Approx(pi.nm[3]).epsilon(0.01));
 }
 
 TEST_CASE("the ceiling on the hub cars is all the wheels' torque: anything "

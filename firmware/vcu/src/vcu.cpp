@@ -1,20 +1,18 @@
 #include "vcu.hpp"
 #include "can_tools.hpp"
-#include "car.h"
 #include "hal.hpp"
 #include "parameters.hpp"
 #include <cmath>
 #include <cstdint>
+#include <ksu_can.hpp>
 #include <ota.hpp>
 
 VCU::VCU(Pedals *pedals, Drivetrain *drivetrain, Accumulator *accumulator,
-         can_obj_car_h_t *dbc, canMan *acc_can, canMan *inv_can,
-         canMan *daq_can) {
+         canMan *acc_can, canMan *inv_can, canMan *daq_can) {
   this->pedals = pedals;
   this->drivetrain = drivetrain;
   this->accumulator = accumulator;
 
-  this->dbc = dbc;
   this->acc_can = acc_can;
   this->inv_can = inv_can;
   this->daq_can = daq_can;
@@ -225,33 +223,28 @@ void VCU::update_bspd(uint16_t raw_relay, uint16_t raw_brake,
     bspd_current_high = true;
 }
 
-void VCU::update_dash_buttons(uint64_t msg, uint8_t length) {
-  unpack_message(dbc, CAN_ID_DASH_BUTTONS, msg, length, 0);
+void VCU::update_dash_buttons(const can_message &frame) {
+  ksu::can::dash_buttons m;
+  if (!from_frame(frame, m))
+    return;
 
-  uint8_t button_val;
-  decode_can_0x0eb_dash_button5status(dbc, &button_val);
-
-  RTD_button_pressed = button_val;
+  RTD_button_pressed = m.dash_button5status;
 
   // Traction control on/off, on the press
-  uint8_t tc_button;
-  decode_can_0x0eb_dash_button6status(dbc, &tc_button);
+  const bool tc_button = m.dash_button6status;
   if (tc_button && !tc_button_was_down)
     traction.toggle();
   tc_button_was_down = tc_button;
 }
 
-void VCU::set_parameter(uint64_t msg, uint8_t length) {
-  unpack_message(dbc, CAN_ID_VCU_SET_PARAMETER, msg, length, 0);
+void VCU::set_parameter(const can_message &frame) {
+  ksu::can::vcu_set_parameter m;
+  if (!from_frame(frame, m))
+    return;
 
-  uint8_t target_parameter;
-  uint32_t parameter_value;
-  decode_can_0x0c9_vcu_target_parameter(dbc, &target_parameter);
-  decode_can_0x0c9_vcu_parameter_value(dbc, &parameter_value);
-
-  switch (parameter(target_parameter)) {
+  switch (parameter(m.vcu_target_parameter)) {
   case POWER_LIMIT:
-    set_power_limit(parameter_value);
+    set_power_limit(m.vcu_parameter_value);
     break;
 
   case TORQUE_LIMIT:
@@ -267,11 +260,11 @@ void VCU::set_parameter(uint64_t msg, uint8_t length) {
     break;
 
   case INV_DISCHARGE_LIMIT:
-    // inverter->set_current_limits(INVERTER_CHARGE_LIMIT, parameter_value);
+    // inverter->set_current_limits(INVERTER_CHARGE_LIMIT, m.vcu_parameter_value);
     break;
 
   case TRACTION_MODE:
-    traction.select(uint8_t(parameter_value));
+    traction.select(uint8_t(m.vcu_parameter_value));
     break;
 
   default:
@@ -292,27 +285,27 @@ void VCU::update_acc_can() {
     daq_can->send_controller_message(msg_in);
 
     switch (msg_in.id) {
-    case CAN_ID_ACU_SHUTDOWN_STATUS:
+    case ksu::can::acu_shutdown_status::kId:
       acu_status_heard.heard(now_ms);
-      accumulator->update_acu_status(msg_in.buf.val, msg_in.length);
+      accumulator->update_acu_status(msg_in);
       break;
 
-    case CAN_ID_PRECHARGE_STATUS:
+    case ksu::can::precharge_status::kId:
       precharge_heard.heard(now_ms);
-      accumulator->update_precharge_status(msg_in.buf.val, msg_in.length);
+      accumulator->update_precharge_status(msg_in);
       break;
 
-    case CAN_ID_MSGID_0X6B1:
-      accumulator->update_pack_power(msg_in.buf.val, msg_in.length);
+    case ksu::can::MSGID_0X6B1::kId:
+      accumulator->update_pack_power(msg_in);
       break;
 
-    case CAN_ID_MSGID_0X1806E5F4: // the BMS's limits for its charger
+    case ksu::can::MSGID_0X1806E5F4::kId: // the BMS's limits for its charger
       charge_limit_heard.heard(now_ms);
-      accumulator->update_charge_limits(msg_in.buf.val, msg_in.length);
+      accumulator->update_charge_limits(msg_in);
       break;
 
     // We foward this to the inverter bus for the dash
-    case CAN_ID_MSGID_0X6B3:
+    case ksu::can::MSGID_0X6B3::kId:
       inv_can->send_controller_message(msg_in);
       break;
 
@@ -349,12 +342,12 @@ void VCU::update_inv_can() {
     }
 
     switch (msg_in.id) {
-    case CAN_ID_DASH_BUTTONS:
-      update_dash_buttons(msg_in.buf.val, msg_in.length);
+    case ksu::can::dash_buttons::kId:
+      update_dash_buttons(msg_in);
       break;
 
-    case CAN_ID_VCU_SET_PARAMETER:
-      set_parameter(msg_in.buf.val, msg_in.length);
+    case ksu::can::vcu_set_parameter::kId:
+      set_parameter(msg_in);
       break;
 
     default:
@@ -373,9 +366,9 @@ void VCU::update_daq_can(uint32_t now) {
 
     if (updater && ota::Service::wants(msg_in))
       updater->on_frame(msg_in, now);
-    else if (msg_in.id == CAN_ID_PI_TORQUE_COMMAND)
+    else if (msg_in.id == ksu::can::pi_torque_command::kId)
       pi.on_frame(msg_in.buf.byte, msg_in.length, now);
-    else if (msg_in.id == CAN_ID_PI_MOTOR_TORQUE_COMMAND)
+    else if (msg_in.id == ksu::can::pi_motor_torque_command::kId)
       pi.on_motor_frame(msg_in.buf.byte, msg_in.length, now, hub_positions());
     else
       update_vehicle_sensors(msg_in);
@@ -383,39 +376,49 @@ void VCU::update_daq_can(uint32_t now) {
 }
 
 void VCU::update_vehicle_sensors(const can_message &msg) {
+  namespace can = ksu::can;
   switch (msg.id) {
-  case CAN_ID_VECTORNAV_VELOCITY: {
-    unpack_message(dbc, msg.id, msg.buf.val, msg.length, 0);
-    double north, east;
-    decode_can_0x1f7_vn_v_n(dbc, &north);
-    decode_can_0x1f7_vn_v_e(dbc, &east);
+  case can::vectornav_velocity::kId: {
+    can::vectornav_velocity m;
+    if (!from_frame(msg, m))
+      break;
+    const double north = m.vn_v_n, east = m.vn_v_e;
     traction.vectornav_velocity(float(north), float(east), now_ms);
     vn_speed = std::sqrt(north * north + east * east);
     vn_heard.heard(now_ms);
     break;
   }
-  case CAN_ID_VECTORNAV_ACCELERATION: {
-    unpack_message(dbc, msg.id, msg.buf.val, msg.length, 0);
-    double forward;
-    decode_can_0x1f8_vn_accel_x(dbc, &forward);
-    traction.vectornav_accel(float(forward));
-    vn_accel = forward;
+  case can::vectornav_acceleration::kId: {
+    can::vectornav_acceleration m;
+    if (!from_frame(msg, m))
+      break;
+    traction.vectornav_accel(float(m.vn_accel_x));
+    vn_accel = m.vn_accel_x;
     break;
   }
-  case CAN_ID_AN1_FL_WHEELSPEED:
-  case CAN_ID_AN1_FR_WHEELSPEED:
-  case CAN_ID_AN1_RL_WHEELSPEED:
-  case CAN_ID_AN1_RR_WHEELSPEED: {
-    unpack_message(dbc, msg.id, msg.buf.val, msg.length, 0);
-    uint16_t rpm = 0;
-    // The four share a layout; each has its own decoder
-    switch (msg.id) {
-    case CAN_ID_AN1_FL_WHEELSPEED: decode_can_0x38e_wheel_rpm(dbc, &rpm); break;
-    case CAN_ID_AN1_FR_WHEELSPEED: decode_can_0x38f_wheel_rpm(dbc, &rpm); break;
-    case CAN_ID_AN1_RL_WHEELSPEED: decode_can_0x390_wheel_rpm(dbc, &rpm); break;
-    default: decode_can_0x391_wheel_rpm(dbc, &rpm); break;
-    }
-    traction.wheel_rpm(int(msg.id - CAN_ID_AN1_FL_WHEELSPEED), float(rpm));
+  // The four wheels' frames share a layout
+  case can::an1_fl_wheelspeed::kId: {
+    can::an1_fl_wheelspeed m;
+    if (from_frame(msg, m))
+      traction.wheel_rpm(0, float(m.wheel_rpm));
+    break;
+  }
+  case can::an1_fr_wheelspeed::kId: {
+    can::an1_fr_wheelspeed m;
+    if (from_frame(msg, m))
+      traction.wheel_rpm(1, float(m.wheel_rpm));
+    break;
+  }
+  case can::an1_rl_wheelspeed::kId: {
+    can::an1_rl_wheelspeed m;
+    if (from_frame(msg, m))
+      traction.wheel_rpm(2, float(m.wheel_rpm));
+    break;
+  }
+  case can::an1_rr_wheelspeed::kId: {
+    can::an1_rr_wheelspeed m;
+    if (from_frame(msg, m))
+      traction.wheel_rpm(3, float(m.wheel_rpm));
     break;
   }
   default:
@@ -451,111 +454,80 @@ bool VCU::set_power_limit(uint32_t kw) {
 }
 
 void VCU::send_pedal_travel_message() {
-  encode_can_0x0c4_vcu_apps1_travel(dbc, pedals->get_apps1_travel() * 100);
-  encode_can_0x0c4_vcu_apps2_travel(dbc, pedals->get_apps2_travel() * 100);
-  encode_can_0x0c4_vcu_bse_travel(dbc, pedals->get_brake_travel() * 100);
-
-  // Init and pack the message
-  can_message out_msg;
-  out_msg.id = CAN_ID_VCU_PEDALS_TRAVEL;
-  out_msg.length =
-      pack_message(dbc, CAN_ID_VCU_PEDALS_TRAVEL, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
+  ksu::can::vcu_pedals_travel m;
+  m.vcu_apps1_travel = pedals->get_apps1_travel() * 100;
+  m.vcu_apps2_travel = pedals->get_apps2_travel() * 100;
+  m.vcu_bse_travel = pedals->get_brake_travel() * 100;
+  daq_can->send_controller_message(to_frame(m));
 }
 
 void VCU::send_pedal_raw_message(uint16_t raw_apps1, uint16_t raw_apps2,
                                  uint16_t raw_brake) {
-  encode_can_0x0c5_apps_1_raw(dbc, raw_apps1);
-  encode_can_0x0c5_apps_2_raw(dbc, raw_apps2);
-  encode_can_0x0c5_bse_raw(dbc, raw_brake);
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_VCU_PEDAL_READINGS;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
+  ksu::can::vcu_pedal_readings m;
+  m.apps_1_raw = raw_apps1;
+  m.apps_2_raw = raw_apps2;
+  m.bse_raw = raw_brake;
+  daq_can->send_controller_message(to_frame(m));
 }
+
 void VCU::send_steering_raw_message(uint16_t raw_steering) {
-  encode_can_0x383_an1_uint12(dbc, raw_steering);
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_AN1_STEERINGPOT;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
+  ksu::can::an1_steeringpot m;
+  m.an1_uint12 = raw_steering;
+  daq_can->send_controller_message(to_frame(m));
 }
 
 void VCU::send_status_message() {
-  encode_can_0x0c3_vcu_accel_brake_implausible(
-      dbc, pedals->get_apps_bse_fault_ok_low());
-  encode_can_0x0c3_vcu_accel_implausible(dbc, pedals->get_apps_fault_ok_low());
-  encode_can_0x0c3_vcu_brake_implausible(dbc, pedals->get_bse_fault_ok_low());
-  encode_can_0x0c3_vcu_brake_active(
-      dbc, bool(pedals->hydraulic_travel() > MINIMUM_BRAKE_FOR_RTD));
-  encode_can_0x0c3_vcu_bspd_brake_high(dbc, bspd_brake_high);
-  encode_can_0x0c3_vcu_bspd_current_high(dbc, bspd_current_high);
-  encode_can_0x0c3_vcu_bspd_ok_high(dbc, bspd_ok_hs);
-  encode_can_0x0c3_vcu_bms_ok_high(dbc, accumulator->get_bms_ok_hs());
-  encode_can_0x0c3_vcu_imd_ok_high(dbc, accumulator->get_imd_ok_hs());
-  encode_can_0x0c3_vcu_max_torque(dbc, drivetrain->torque_limit_nm());
+  ksu::can::vcu_status m;
+  m.vcu_accel_brake_implausible = pedals->get_apps_bse_fault_ok_low();
+  m.vcu_accel_implausible = pedals->get_apps_fault_ok_low();
+  m.vcu_brake_implausible = pedals->get_bse_fault_ok_low();
+  m.vcu_brake_active = pedals->hydraulic_travel() > MINIMUM_BRAKE_FOR_RTD;
+  m.vcu_bspd_brake_high = bspd_brake_high;
+  m.vcu_bspd_current_high = bspd_current_high;
+  m.vcu_bspd_ok_high = bspd_ok_hs;
+  m.vcu_bms_ok_high = accumulator->get_bms_ok_hs();
+  m.vcu_imd_ok_high = accumulator->get_imd_ok_hs();
+  m.vcu_max_torque = drivetrain->torque_limit_nm();
   // Over 80 only while the test override is on (set_power_limit)
   const double power_kw = drivetrain->power_limit_kw();
-  encode_can_0x0c3_vcu_power_limit_kw(
-      dbc, uint8_t(power_kw > 255 ? 255 : (power_kw > 0 ? power_kw : 0)));
-  encode_can_0x0c3_vcu_statemachine_state(dbc, current_state);
+  m.vcu_power_limit_kw =
+      uint8_t(power_kw > 255 ? 255 : (power_kw > 0 ? power_kw : 0));
+  m.vcu_statemachine_state = uint8_t(current_state);
 
-  // Init and pack the message
-  can_message out_msg;
-  out_msg.id = CAN_ID_VCU_STATUS;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
+  const can_message out_msg = to_frame(m);
   inv_can->send_controller_message(out_msg);
   acc_can->send_controller_message(out_msg);
   daq_can->send_controller_message(out_msg);
 }
 
 void VCU::send_firmware_status_message() {
-  // TODO: Abstract this arduino call
-  encode_can_0x3bc_board_on_time_seconds(dbc, hal::millis() / 1000);
-  encode_can_0x3bc_firmware_version(dbc, AUTO_VERSION);
-  encode_can_0x3bc_firmware_is_dirty(dbc, FW_PROJECT_IS_DIRTY);
-  encode_can_0x3bc_firmware_on_main(dbc, FW_PROJECT_IS_MAIN_OR_MASTER);
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_VCU_BOARD_DATA;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
+  ksu::can::vcu_board_data m;
+  m.board_on_time_seconds = hal::millis() / 1000;
+  m.firmware_version = AUTO_VERSION;
+  m.firmware_is_dirty = FW_PROJECT_IS_DIRTY;
+  m.firmware_on_main = FW_PROJECT_IS_MAIN_OR_MASTER;
+  daq_can->send_controller_message(to_frame(m));
 }
 
 void VCU::send_power_tracking_message() {
-  encode_can_0x0cb_vcu_lifetime_distance(dbc, drivetrain->distance_m());
-  encode_can_0x0cb_vcu_lifetime_ontime(dbc, accumulator->get_consumed_wh());
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_VCU_LIFETIME_DISTANCE_AND_ONTIME;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
+  ksu::can::vcu_lifetime_distance_and_ontime m;
+  m.vcu_lifetime_distance = drivetrain->distance_m();
+  m.vcu_lifetime_ontime = accumulator->get_consumed_wh();
+  daq_can->send_controller_message(to_frame(m));
 }
 
 void VCU::send_pi_status_message() {
-  // The DBC's encoders zero anything out of range, so keep it in range
+  // 0xFFFF (6553.5) is "no ceiling": keep a real one below it
   auto nm = [](double v) { return v < 0 ? 0 : v > 6553.4 ? 6553.4 : v; };
   const double ceiling = pi.ceiling();
-  encode_can_0x0cd_vcu_pi_mode(dbc, pi.get_mode());
-  encode_can_0x0cd_vcu_pi_reason(dbc, pi.get_reason());
-  encode_can_0x0cd_vcu_pi_rejected_frames(dbc, pi.rejected_frames());
-  encode_can_0x0cd_vcu_pi_driver_torque(dbc, nm(driver_nm));
-  encode_can_0x0cd_vcu_pi_torque_sent(dbc, nm(torque_nm));
-  encode_can_0x0cd_vcu_pi_ceiling(dbc, ceiling < 0 ? 6553.5 : nm(ceiling));
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_VCU_PI_STATUS;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
+  ksu::can::vcu_pi_status m;
+  m.vcu_pi_mode = uint8_t(pi.get_mode());
+  m.vcu_pi_reason = uint8_t(pi.get_reason());
+  m.vcu_pi_rejected_frames = pi.rejected_frames();
+  m.vcu_pi_driver_torque = nm(driver_nm);
+  m.vcu_pi_torque_sent = nm(torque_nm);
+  m.vcu_pi_ceiling = ceiling < 0 ? 6553.5 : nm(ceiling);
+  daq_can->send_controller_message(to_frame(m));
 }
 
 uint8_t VCU::hub_positions() const {
@@ -568,53 +540,36 @@ uint8_t VCU::hub_positions() const {
   return positions;
 }
 
+
 void VCU::send_motor_torque_message() {
-  // The DBC's encoders zero anything out of range, so keep it in range
-  auto nm = [](double v) {
-    return !(v == v) ? 0 : v < -327.68 ? -327.68 : (v > 327.67 ? 327.67 : v);
-  };
   double motor[pi_frame::MOTORS] = {};
   for (size_t i = 0; i < drivetrain->count(); i++) {
     const auto p = size_t(drivetrain->drive(i).position);
     if (p < pi_frame::MOTORS)
       motor[p] = drivetrain->motor_torque(i);
   }
-  encode_can_0x0ce_vcu_motor_torque_fl(dbc, nm(motor[0]));
-  encode_can_0x0ce_vcu_motor_torque_fr(dbc, nm(motor[1]));
-  encode_can_0x0ce_vcu_motor_torque_rl(dbc, nm(motor[2]));
-  encode_can_0x0ce_vcu_motor_torque_rr(dbc, nm(motor[3]));
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_VCU_MOTOR_TORQUE_COMMANDS;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
+  // The codec saturates out of range values, and sends NaN as 0
+  ksu::can::vcu_motor_torque_commands m;
+  m.vcu_motor_torque_fl = motor[0];
+  m.vcu_motor_torque_fr = motor[1];
+  m.vcu_motor_torque_rl = motor[2];
+  m.vcu_motor_torque_rr = motor[3];
+  daq_can->send_controller_message(to_frame(m));
 }
 
 void VCU::send_traction_control_message() {
-  // The DBC's encoders zero anything out of range, so keep it in range
-  auto clamp = [](double v, double lo, double hi) {
-    return !(v == v) ? 0 : v < lo ? lo : (v > hi ? hi : v); // NaN: 0
-  };
+  // The codec saturates out of range values, and sends NaN as 0
   const uint8_t reasons = traction.reasons();
-  encode_can_0x0cc_vcu_tc_selected(dbc, traction.selected());
-  encode_can_0x0cc_vcu_tc_active(dbc, traction.active());
-  encode_can_0x0cc_vcu_tc_no_vectornav(
-      dbc, bool(reasons & TractionControl::TC_NO_VECTORNAV));
-  encode_can_0x0cc_vcu_tc_no_motor_speed(
-      dbc, bool(reasons & TractionControl::TC_NO_MOTOR_SPEED));
-  encode_can_0x0cc_vcu_tc_gear_ratio_fault(
-      dbc, bool(reasons & TractionControl::TC_GEAR_RATIO));
-  encode_can_0x0cc_vcu_tc_waiting_for_lift(
-      dbc, bool(reasons & TractionControl::TC_WAITING_FOR_LIFT));
-  encode_can_0x0cc_vcu_tc_slip(dbc, clamp(traction.slip(), -32.7, 32.7));
-  encode_can_0x0cc_vcu_tc_speed(dbc, clamp(traction.speed(), 0, 655.3));
-  encode_can_0x0cc_vcu_tc_scale(dbc, clamp(traction.scale(), 0, 2.55));
-  encode_can_0x0cc_vcu_tc_grip(dbc, clamp(traction.grip(), 0, 5.1));
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_VCU_TRACTION_CONTROL;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
+  ksu::can::vcu_traction_control m;
+  m.vcu_tc_selected = traction.selected();
+  m.vcu_tc_active = traction.active();
+  m.vcu_tc_no_vectornav = reasons & TractionControl::TC_NO_VECTORNAV;
+  m.vcu_tc_no_motor_speed = reasons & TractionControl::TC_NO_MOTOR_SPEED;
+  m.vcu_tc_gear_ratio_fault = reasons & TractionControl::TC_GEAR_RATIO;
+  m.vcu_tc_waiting_for_lift = reasons & TractionControl::TC_WAITING_FOR_LIFT;
+  m.vcu_tc_slip = traction.slip();
+  m.vcu_tc_speed = traction.speed();
+  m.vcu_tc_scale = traction.scale();
+  m.vcu_tc_grip = traction.grip();
+  daq_can->send_controller_message(to_frame(m));
 }

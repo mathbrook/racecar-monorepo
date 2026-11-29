@@ -2,8 +2,8 @@
 the ACU and inverter saying the tractive system is up, the dash's RTD
 button, and a record of every torque command the VCU sends.
 
-Frames are encoded with the DBC the firmware was built with: its can_lib's
-car.dbc (scripts/can_lib.py), generated from protocols/can.
+Frames are encoded with the DBC the firmware was built with: the car.dbc
+beside its CAN codec (scripts/can_lib.py), generated from protocols/can.
 """
 from __future__ import annotations
 
@@ -22,13 +22,13 @@ ROOT = Path(__file__).resolve().parents[1]
 @functools.cache
 def dbc() -> cantools.database.Database:
     """The default car's DBC, from the first of these builds that has made its
-    can_lib: the Renode firmware's, then the SIL's. Not at import: the host
+    CAN codec: the Renode firmware's, then the SIL's. Not at import: the host
     tool tests import this before anything is built."""
     for env in ("teensy41", "sil", "native"):
-        path = ROOT / ".pio/can_lib" / env / "can_lib/car.dbc"
+        path = ROOT / ".pio/can_lib" / env / "ksu_can/car.dbc"
         if path.exists():
             return cantools.database.load_file(path)
-    raise FileNotFoundError("no can_lib yet: pio run -e teensy41 (or -e sil) generates it")
+    raise FileNotFoundError("no CAN codec yet: pio run -e teensy41 (or -e sil) generates it")
 
 PRECHARGE_OK_STATE = 2
 READY_TO_DRIVE = 4  # VCU state enum (include/vcu.hpp)

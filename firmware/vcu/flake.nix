@@ -13,7 +13,7 @@
       let
         pkgs = import nixpkgs { inherit system; };
         lib = pkgs.lib;
-        inherit (can.packages.${system}) can_lib;
+        inherit (can.packages.${system}) codec;
 
         # Everything both the dev shell and the dev container get. Python
         # dependencies are pyproject.toml + uv.lock, managed by uv, so they're
@@ -53,8 +53,8 @@
         } // uvEnv);
 
         # The SIL VCU on SocketCAN, for other repos' tests (nix/sil.nix)
-        packages.sil = pkgs.callPackage ./nix/sil.nix { inherit can_lib; };
-        packages."sil-4wd_dti" = pkgs.callPackage ./nix/sil.nix { inherit can_lib; vehicle = "4wd_dti"; };
+        packages.sil = pkgs.callPackage ./nix/sil.nix { inherit codec; };
+        packages."sil-4wd_dti" = pkgs.callPackage ./nix/sil.nix { inherit codec; vehicle = "4wd_dti"; };
 
         # The same environment as a container image, for people without Nix.
         # See .devcontainer/. Inside a container the FHS-wrapped platformio

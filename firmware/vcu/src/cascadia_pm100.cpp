@@ -1,124 +1,110 @@
 #include "cascadia_pm100.hpp"
 #include "parameters.hpp"
 
+#include <cmath>
+
 #if VEHICLE_HAS_CASCADIA
 
 CascadiaPM100::CascadiaPM100(bool spin_direction, canMan *can, canMan *daq,
-                             can_obj_car_h_t *dbc,
                              float over_power_decay_factor)
     : Inverter(spin_direction, GEAR_RATIO),
-      over_power_decay_factor(over_power_decay_factor), can(can), daq(daq),
-      dbc(dbc) {}
+      over_power_decay_factor(over_power_decay_factor), can(can), daq(daq) {}
 
 uint8_t CascadiaPM100::on_frame(const can_message &msg) {
+  namespace can = ksu::can;
   switch (msg.id) {
-  case CAN_ID_M165_MOTOR_POSITION_INFO:
-    unpack_message(dbc, msg.id, msg.buf.val, msg.length, 0);
-    decode_can_0x0a5_INV_Motor_Speed(dbc, &motor_rpm);
+  case can::M165_Motor_Position_Info::kId: {
+    can::M165_Motor_Position_Info m;
+    if (!from_frame(msg, m))
+      return NOT_MINE;
+    motor_rpm = m.INV_Motor_Speed;
     return MOTOR_SPEED;
+  }
 
-  case CAN_ID_M166_CURRENT_INFO: {
-    unpack_message(dbc, msg.id, msg.buf.val, msg.length, 0);
-    double amps;
-    decode_can_0x0a6_INV_DC_Bus_Current(dbc, &amps);
-    new_dc_current(amps);
+  case can::M166_Current_Info::kId: {
+    can::M166_Current_Info m;
+    if (!from_frame(msg, m))
+      return NOT_MINE;
+    new_dc_current(m.INV_DC_Bus_Current);
     return DC_CURRENT;
   }
 
-  case CAN_ID_M167_VOLTAGE_INFO:
-    unpack_message(dbc, msg.id, msg.buf.val, msg.length, 0);
-    decode_can_0x0a7_INV_DC_Bus_Voltage(dbc, &bus_voltage);
+  case can::M167_Voltage_Info::kId: {
+    can::M167_Voltage_Info m;
+    if (!from_frame(msg, m))
+      return NOT_MINE;
+    bus_voltage = m.INV_DC_Bus_Voltage;
     return DC_VOLTAGE;
+  }
 
-  case CAN_ID_M172_TORQUE_AND_TIMER_INFO:
-    unpack_message(dbc, msg.id, msg.buf.val, msg.length, 0);
-    decode_can_0x0ac_INV_Torque_Feedback(dbc, &motor_torque);
+  case can::M172_Torque_And_Timer_Info::kId: {
+    can::M172_Torque_And_Timer_Info m;
+    if (!from_frame(msg, m))
+      return NOT_MINE;
+    motor_torque = m.INV_Torque_Feedback;
     return MOTOR_TORQUE;
+  }
 
   default:
     return NOT_MINE;
   }
 }
 
-void CascadiaPM100::set_current_limits(uint16_t charge_limit,
-                                  uint16_t discharge_limit) {
-  encode_can_0x202_BMS_Max_Charge_Current(dbc, charge_limit);
-  encode_can_0x202_BMS_Max_Discharge_Current(dbc, discharge_limit);
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_BMS_CURRENT_LIMIT;
-  out_msg.length =
-      pack_message(dbc, CAN_ID_BMS_CURRENT_LIMIT, &out_msg.buf.val);
-
+void CascadiaPM100::send(const can_message &out_msg) {
   can->send_controller_message(out_msg);
   daq->send_controller_message(out_msg);
+}
+
+void CascadiaPM100::set_current_limits(uint16_t charge_limit,
+                                       uint16_t discharge_limit) {
+  ksu::can::BMS_Current_Limit m;
+  m.BMS_Max_Charge_Current = charge_limit;
+  m.BMS_Max_Discharge_Current = discharge_limit;
+  send(to_frame(m));
+}
+
+// The command, with what every one of them carries
+ksu::can::M192_Command_Message CascadiaPM100::command() const {
+  ksu::can::M192_Command_Message m;
+  m.VCU_INV_Direction_Command = spin_forward;
+  m.VCU_INV_Inverter_Discharge = inverter_discharge;
+  m.VCU_INV_Inverter_Enable = inverter_enable;
+  return m;
 }
 
 void CascadiaPM100::ping() {
-  encode_can_0x0c0_VCU_INV_Torque_Command(dbc, 0.0);
-  encode_can_0x0c0_VCU_INV_Torque_Limit_Command(dbc, 0.0);
-  encode_can_0x0c0_VCU_INV_Speed_Command(dbc, 0);
-  encode_can_0x0c0_VCU_INV_Speed_Mode_Enable(dbc, 0);
-  encode_can_0x0c0_VCU_INV_Direction_Command(dbc, spin_forward);
-  encode_can_0x0c0_VCU_INV_Inverter_Discharge(dbc, inverter_discharge);
-  encode_can_0x0c0_VCU_INV_Inverter_Enable(dbc, inverter_enable);
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_M192_COMMAND_MESSAGE;
-  out_msg.length =
-      pack_message(dbc, CAN_ID_M192_COMMAND_MESSAGE, &out_msg.buf.val);
-
-  can->send_controller_message(out_msg);
-  daq->send_controller_message(out_msg);
+  send(to_frame(command())); // no torque, no limit, no speed
 }
 
 void CascadiaPM100::send_clear_faults() {
-  encode_can_0x0c1_VCU_INV_Parameter_Address(dbc, 0x0014);
-  encode_can_0x0c1_VCU_INV_Parameter_RW_Command(dbc, 1);
-  encode_can_0x0c1_VCU_INV_Parameter_Data(dbc, 0);
+  ksu::can::M193_Read_Write_Param_Command m;
+  m.VCU_INV_Parameter_Address = 0x0014;
+  m.VCU_INV_Parameter_RW_Command = 1;
+  m.VCU_INV_Parameter_Data = 0;
+  send(to_frame(m));
+}
 
-  can_message out_msg;
-  out_msg.id = CAN_ID_M193_READ_WRITE_PARAM_COMMAND;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  can->send_controller_message(out_msg);
-  daq->send_controller_message(out_msg);
+// The torque command's resolution, N m. Commands round toward zero to it: the
+// codec rounds to nearest, which could put a torque the VCU limited (power,
+// the driver's request) up to half a step over that limit
+static double toward_zero(double nm) {
+  constexpr double step = 0.1;
+  return std::trunc(nm / step) * step;
 }
 
 void CascadiaPM100::send_torque(double torque_target) {
-  encode_can_0x0c0_VCU_INV_Torque_Command(dbc, torque_target);
-  encode_can_0x0c0_VCU_INV_Torque_Limit_Command(dbc, torque_limit_nm);
-  encode_can_0x0c0_VCU_INV_Speed_Command(dbc, 0);
-  encode_can_0x0c0_VCU_INV_Speed_Mode_Enable(dbc, 0);
-  encode_can_0x0c0_VCU_INV_Direction_Command(dbc, spin_forward);
-  encode_can_0x0c0_VCU_INV_Inverter_Discharge(dbc, inverter_discharge);
-  encode_can_0x0c0_VCU_INV_Inverter_Enable(dbc, inverter_enable);
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_M192_COMMAND_MESSAGE;
-  out_msg.length =
-      pack_message(dbc, CAN_ID_M192_COMMAND_MESSAGE, &out_msg.buf.val);
-
-  can->send_controller_message(out_msg);
-  daq->send_controller_message(out_msg);
+  auto m = command();
+  m.VCU_INV_Torque_Command = toward_zero(torque_target);
+  m.VCU_INV_Torque_Limit_Command = toward_zero(torque_limit_nm);
+  send(to_frame(m));
 }
 
 void CascadiaPM100::command_speed(int16_t speed_request) {
-  encode_can_0x0c0_VCU_INV_Torque_Command(dbc, 0.0);
-  encode_can_0x0c0_VCU_INV_Torque_Limit_Command(dbc, torque_limit_nm);
-  encode_can_0x0c0_VCU_INV_Speed_Command(dbc, speed_request);
-  encode_can_0x0c0_VCU_INV_Speed_Mode_Enable(dbc, speed_mode);
-  encode_can_0x0c0_VCU_INV_Direction_Command(dbc, spin_forward);
-  encode_can_0x0c0_VCU_INV_Inverter_Discharge(dbc, inverter_discharge);
-  encode_can_0x0c0_VCU_INV_Inverter_Enable(dbc, inverter_enable);
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_M192_COMMAND_MESSAGE;
-  out_msg.length =
-      pack_message(dbc, CAN_ID_M192_COMMAND_MESSAGE, &out_msg.buf.val);
-
-  can->send_controller_message(out_msg);
-  daq->send_controller_message(out_msg);
+  auto m = command();
+  m.VCU_INV_Torque_Limit_Command = toward_zero(torque_limit_nm);
+  m.VCU_INV_Speed_Command = speed_request;
+  m.VCU_INV_Speed_Mode_Enable = speed_mode;
+  send(to_frame(m));
 }
 
 #endif // VEHICLE_HAS_CASCADIA

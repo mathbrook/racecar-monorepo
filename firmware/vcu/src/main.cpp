@@ -2,7 +2,7 @@
 #include <SPI.h>
 
 #include <can_tools.hpp>
-#include <car.h>
+#include <ksu_can.hpp>
 #include <ota.hpp>
 
 #include "accumulator.hpp"
@@ -17,8 +17,6 @@
 #include "vehicle.hpp"
 
 namespace {
-
-can_obj_car_h_t kms_can;
 
 // CAN controllers: hardware init is deferred until setup() via auto_init=false
 canMan acc_can(TEENSY_CAN1, ACCUMULATOR_CAN_BAUD_RATE, false);
@@ -48,7 +46,7 @@ Pedals pedals(MIN_BRAKE_PEDAL, START_BRAKE_PEDAL, END_BRAKE_PEDAL,
 
 // The car's inverters (vehicle.hpp)
 #if VEHICLE_HAS_CASCADIA
-CascadiaPM100 inverter(SPIN_DIR, &inv_can, &daq_can, &kms_can, -0.69314718056);
+CascadiaPM100 inverter(SPIN_DIR, &inv_can, &daq_can, -0.69314718056);
 Inverter *const inverters[] = {&inverter};
 #elif VEHICLE_HAS_DTI
 #define HUB(i)                                                                 \
@@ -64,9 +62,9 @@ static_assert(sizeof inverters / sizeof inverters[0] ==
 Drivetrain drivetrain(inverters, vehicle::THIS.drives,
                       vehicle::THIS.drive_count);
 
-Accumulator accumulator(&kms_can, &acc_can);
+Accumulator accumulator(&acc_can);
 
-VCU vcu(&pedals, &drivetrain, &accumulator, &kms_can, &acc_can, &inv_can,
+VCU vcu(&pedals, &drivetrain, &accumulator, &acc_can, &inv_can,
         &daq_can);
 
 // Firmware update over the DAQ bus, see docs/ota.md

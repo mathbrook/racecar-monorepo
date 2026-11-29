@@ -49,7 +49,7 @@ python3 gen_tool/vehicles.py --out dbc-output
 ```
 
 Nothing else in the repo needs you to run it: everything that uses the DBC builds it from
-here. The VCU's PlatformIO build generates its C library (`nix build .#can_lib`, through
+here. The VCU's PlatformIO build takes its C++ codec (`nix build .#codec`, through
 `firmware/vcu/scripts/can_lib.py`), and software/daq builds its logger's schema
 (`ksu-can-<vehicle>`) and analysis its simulated logs the same way. Change
 the spec and the next build of each picks it up; no DBC is committed anywhere.
@@ -78,9 +78,25 @@ default car's (what the firmware takes), and `vehicles/car_<name>.dbc` for each.
 Inverter messages are named after their position, `inv_<position>_<message>`
 (`inv_fl_setpoints_1`, `inv_rr_erpm_duty_voltage`), sent by `inv_<position>`.
 
-`nix build .#can_lib` generates the C library (dbcc) for every vehicle, in
-`<vehicle>/`: the same `car.h` API whichever car, so firmware chooses one by directory
-(the VCU's `custom_vehicle` in `platformio.ini`). There are no releases any more.
+## The codec
+
+`nix build .#codec` generates the C++ codec for every car, in `<car>/ksu_can.hpp`, with
+the hand-written core `include/ksu_can_core.hpp` (`codec/`): a struct per message with a
+typed field per signal, `encode()` and `decode()`. It's the same API whichever car, so
+code chooses one by directory (the VCU's `custom_vehicle` in `platformio.ini`), and
+`#ifdef KSU_CAN_HAS_<message>` for what only some cars have.
+
+```cpp
+ksu::can::vcu_status m;
+m.vcu_power_limit_kw = 80;
+uint8_t data[8];
+send(ksu::can::vcu_status::kId, data, m.encode(data));
+```
+
+Each car's `vectors.txt` (`gen_tool/vectors.py`) is values and the bytes cantools makes
+of them. The codec replays them here (`nix build .#codec-test`), and so do the VCU's and
+software/daq's builds of it, so every implementation is checked against the same thing.
+There are no releases any more.
 
 ## Tests
 

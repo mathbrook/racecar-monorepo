@@ -302,9 +302,9 @@ TEST_CASE("the car keeps running normally during a download") {
   park(car);
   start_download(car, sim::make_image(random_firmware(50 * 1024), 4));
 
-  size_t before = car.inv().sent(CAN_ID_M192_COMMAND_MESSAGE).size();
+  size_t before = car.inv().sent(ksu::can::M192_Command_Message::kId).size();
   car.run_for(1000);
-  CHECK(car.inv().sent(CAN_ID_M192_COMMAND_MESSAGE).size() - before >= 9);
+  CHECK(car.inv().sent(ksu::can::M192_Command_Message::kId).size() - before >= 9);
   CHECK(car.last_reported_state() == TRACTIVE_SYSTEM_DISABLED);
 }
 

@@ -2,7 +2,7 @@
 // A whole VCU wired up exactly like main.hpp does it, sitting on the simulated
 // buses, plus helpers that play the part of the other boards on the car (ACU,
 // inverter, dash) by packing real DBC frames.
-#include <car.h>
+#include <ksu_can.hpp>
 
 #include <accumulator.hpp>
 #include <cascadia_pm100.hpp>
@@ -18,6 +18,13 @@
 
 namespace sim {
 
+// The last frame of message M (protocols/can's codec) the VCU sent on a bus,
+// decoded; false if there's been none
+template <class M> bool last_sent(const Bus &b, M *out) {
+  const can_message *m = b.last_sent(M::kId);
+  return m && from_frame(*m, *out);
+}
+
 // Constructed before the canMan members so the buses are clean by the time
 // canMan's constructor "initializes" them
 struct ResetFirst {
@@ -25,7 +32,6 @@ struct ResetFirst {
 };
 
 struct Car : ResetFirst {
-  can_obj_car_h_t dbc{};
 
   canMan acc_can{TEENSY_CAN1, ACCUMULATOR_CAN_BAUD_RATE};
   canMan inv_can{TEENSY_CAN2, INVERTER_CAN_BAUD_RATE};
@@ -40,7 +46,7 @@ struct Car : ResetFirst {
 
   // The car's inverters, per vehicle (vehicle.hpp)
 #if VEHICLE_HAS_CASCADIA
-  CascadiaPM100 inverter{SPIN_DIR, &inv_can, &daq_can, &dbc, -0.69314718056};
+  CascadiaPM100 inverter{SPIN_DIR, &inv_can, &daq_can, -0.69314718056};
   Inverter *const inverters[1] = {&inverter};
 #elif VEHICLE_HAS_DTI
   static constexpr size_t HUBS = 4;
@@ -58,8 +64,8 @@ struct Car : ResetFirst {
 #endif
   Drivetrain drivetrain{inverters, vehicle::THIS.drives,
                         vehicle::THIS.drive_count};
-  Accumulator accumulator{&dbc, &acc_can};
-  VCU vcu{&pedals, &drivetrain, &accumulator, &dbc, &acc_can, &inv_can, &daq_can};
+  Accumulator accumulator{&acc_can};
+  VCU vcu{&pedals, &drivetrain, &accumulator, &acc_can, &inv_can, &daq_can};
 
   // Firmware update, on the DAQ bus like on the car. The whole 8 MB flash
   // chip, which starts out as a fresh USB flash: slot A, version 11111111.
@@ -249,10 +255,32 @@ struct Car : ResetFirst {
   bool inverter_talking = true;
 
 private:
-  can_obj_car_h_t other_boards{}; // separate DBC state, like a real node
-  void send(Bus &b, uint32_t id);
+  // What the other boards last sent, each message kept between sends like a
+  // real node's state (the dash's two buttons share a frame)
+  struct OtherBoards {
+    ksu::can::acu_shutdown_status acu;
+    ksu::can::precharge_status precharge;
+    ksu::can::MSGID_0X1806E5F4 charge_limit;
+    ksu::can::MSGID_0X6B1 pack;
+    ksu::can::dash_buttons dash;
+    ksu::can::vectornav_velocity vn_velocity;
+    ksu::can::vectornav_acceleration vn_accel;
+    ksu::can::an1_fl_wheelspeed wheel_fl;
+    ksu::can::an1_fr_wheelspeed wheel_fr;
+    ksu::can::an1_rl_wheelspeed wheel_rl;
+    ksu::can::an1_rr_wheelspeed wheel_rr;
+    ksu::can::vcu_set_parameter parameter;
+#if VEHICLE_HAS_CASCADIA
+    ksu::can::M165_Motor_Position_Info motor_position;
+    ksu::can::M166_Current_Info current;
+    ksu::can::M167_Voltage_Info voltage;
+    ksu::can::M172_Torque_And_Timer_Info torque;
+#endif
+  } other;
+  template <class M> void send(Bus &b, const M &m);
 
-  std::vector<uint32_t> repeating; // status messages sent at least once
+  // The status messages sent at least once, repeated as last sent
+  std::vector<can_message> repeating;
   uint32_t last_repeat_ms = 0;
   void repeat_status();
 #if VEHICLE_HAS_DTI

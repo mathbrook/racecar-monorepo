@@ -1,14 +1,13 @@
 #pragma once
 
 #include <can_tools.hpp>
-#include <car.h>
+#include <ksu_can.hpp>
 
 class Accumulator {
 private:
   uint32_t time_last_msec = 0;
 
   canMan *can;
-  can_obj_car_h_t *dbc;
 
   uint8_t precharge_state = 0;
 
@@ -27,17 +26,18 @@ private:
   double consumed_power_wh = 0;
 
 public:
-  Accumulator(can_obj_car_h_t *dbc, canMan *acc_can);
+  explicit Accumulator(canMan *acc_can);
 
   inline uint8_t get_precharge_state() { return this->precharge_state; }
   inline bool get_imd_ok_hs() { return imd_ok_hs; }
   inline bool get_bms_ok_hs() { return bms_ok_hs; }
 
-  void update_acu_status(uint64_t msg, uint8_t length);
-  void update_precharge_status(uint64_t msg, uint8_t length);
-  void update_pack_power(uint64_t msg, uint8_t length);
+  // Each from its frame (nothing if the frame isn't that message)
+  void update_acu_status(const can_message &frame);
+  void update_precharge_status(const can_message &frame);
+  void update_pack_power(const can_message &frame);
   // 0x1806E5F4: the limits the BMS gives its charger, which regen keeps to
-  void update_charge_limits(uint64_t msg, uint8_t length);
+  void update_charge_limits(const can_message &frame);
 
   inline double get_pack_voltage() { return pack_voltage; }
   inline double get_pack_current() { return pack_current; }

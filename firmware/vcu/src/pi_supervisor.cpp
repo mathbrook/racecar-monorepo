@@ -1,6 +1,6 @@
 #include "pi_supervisor.hpp"
 #include "parameters.hpp"
-#include <car.h>
+#include <ksu_can.hpp>
 
 namespace pi_frame {
 
@@ -28,7 +28,7 @@ void encode(uint8_t out[8], double ceiling_nm, bool engage, uint8_t counter) {
   out[2] = engage ? 1 : 0;
   out[3] = out[4] = out[5] = 0;
   out[6] = counter & 0x0F;
-  out[7] = crc8(CAN_ID_PI_TORQUE_COMMAND, out, 7);
+  out[7] = crc8(ksu::can::pi_torque_command::kId, out, 7);
 }
 
 void encode_motors(uint8_t out[8], const double motor_nm[MOTORS], bool engage,
@@ -45,7 +45,7 @@ void encode_motors(uint8_t out[8], const double motor_nm[MOTORS], bool engage,
   bits |= uint64_t(counter & 0x0F) << 52;
   for (int i = 0; i < 7; i++)
     out[i] = uint8_t(bits >> (8 * i));
-  out[7] = crc8(CAN_ID_PI_MOTOR_TORQUE_COMMAND, out, 7);
+  out[7] = crc8(ksu::can::pi_motor_torque_command::kId, out, 7);
 }
 
 } // namespace pi_frame
@@ -102,7 +102,7 @@ bool PiSupervisor::accept(command c, bool values_ok, uint8_t counter,
 void PiSupervisor::on_frame(const uint8_t *d, uint8_t len, uint32_t now_ms) {
   if (len != 8)
     return reject(PI_BAD_VALUE);
-  if (pi_frame::crc8(CAN_ID_PI_TORQUE_COMMAND, d, 7) != d[7])
+  if (pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7) != d[7])
     return reject(PI_BAD_CHECKSUM);
 
   const uint16_t raw = uint16_t(d[0] | d[1] << 8);
@@ -119,7 +119,7 @@ void PiSupervisor::on_motor_frame(const uint8_t *d, uint8_t len,
   // Not a car with hub motors: nothing it could mean
   if (len != 8 || !positions)
     return reject(PI_BAD_VALUE);
-  if (pi_frame::crc8(CAN_ID_PI_MOTOR_TORQUE_COMMAND, d, 7) != d[7])
+  if (pi_frame::crc8(ksu::can::pi_motor_torque_command::kId, d, 7) != d[7])
     return reject(PI_BAD_CHECKSUM);
 
   uint64_t bits = 0;

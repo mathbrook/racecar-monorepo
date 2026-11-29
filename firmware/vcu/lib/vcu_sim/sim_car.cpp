@@ -185,23 +185,26 @@ std::vector<uint8_t> make_image(const std::vector<uint8_t> &firmware,
   return out;
 }
 
-void Car::send(Bus &b, uint32_t id) {
-  can_message msg;
-  msg.id = id;
-  msg.is_extended = id > 0x7FF; // the BMS's charger message, say
-  msg.length = pack_message(&other_boards, id, &msg.buf.val);
+template <class M> void Car::send(Bus &b, const M &m) {
+  const can_message msg = to_frame(m);
   b.inject(msg);
 
-  switch (id) {
-  case CAN_ID_ACU_SHUTDOWN_STATUS:
-  case CAN_ID_PRECHARGE_STATUS:
-  case CAN_ID_MSGID_0X6B1:
-  case CAN_ID_MSGID_0X1806E5F4:
+  // The status messages the boards repeat (repeat_status), as last sent
+  namespace can = ksu::can;
+  switch (msg.id) {
+  case can::acu_shutdown_status::kId:
+  case can::precharge_status::kId:
+  case can::MSGID_0X6B1::kId:
+  case can::MSGID_0X1806E5F4::kId:
 #if VEHICLE_HAS_CASCADIA
-  case CAN_ID_M167_VOLTAGE_INFO:
+  case can::M167_Voltage_Info::kId:
 #endif
-    if (std::find(repeating.begin(), repeating.end(), id) == repeating.end())
-      repeating.push_back(id);
+    for (can_message &r : repeating)
+      if (r.id == msg.id && r.is_extended == msg.is_extended) {
+        r = msg;
+        return;
+      }
+    repeating.push_back(msg);
     break;
   }
 }
@@ -218,105 +221,101 @@ void Car::repeat_status() {
   if (sim::now() - last_repeat_ms < 100)
     return;
   last_repeat_ms = sim::now();
-  for (uint32_t id : std::vector<uint32_t>(repeating)) {
+  for (const can_message &msg : std::vector<can_message>(repeating)) {
 #if VEHICLE_HAS_CASCADIA
-    if (id == CAN_ID_M167_VOLTAGE_INFO) {
+    if (msg.id == ksu::can::M167_Voltage_Info::kId) {
       if (inverter_talking)
-        send(inv(), id);
+        inv().inject(msg);
       continue;
     }
 #endif
     if (acu_talking)
-      send(acc(), id);
+      acc().inject(msg);
   }
 }
 
 void Car::acu_status(bool imd_ok, bool bms_ok) {
-  encode_can_0x06a_acu_imd_relay_state(&other_boards, imd_ok);
-  encode_can_0x06a_acu_bms_relay_state(&other_boards, bms_ok);
-  send(acc(), CAN_ID_ACU_SHUTDOWN_STATUS);
+  other.acu.acu_imd_relay_state = imd_ok;
+  other.acu.acu_bms_relay_state = bms_ok;
+  send(acc(), other.acu);
 }
 
 void Car::precharge_state(uint8_t state) {
-  encode_can_0x069_precharge_state(&other_boards, state);
-  send(acc(), CAN_ID_PRECHARGE_STATUS);
+  other.precharge.precharge_state = state;
+  send(acc(), other.precharge);
 }
 
 void Car::bms_charge_limit(double amps, double max_pack_volts) {
-  encode_can_0x1806e5f4_Pack_CCL(&other_boards, amps);
-  encode_can_0x1806e5f4_Maximum_Pack_Voltage(&other_boards, max_pack_volts);
-  send(acc(), CAN_ID_MSGID_0X1806E5F4);
+  other.charge_limit.Pack_CCL = amps;
+  other.charge_limit.Maximum_Pack_Voltage = max_pack_volts;
+  send(acc(), other.charge_limit);
 }
 
 void Car::pack_power(double volts, double amps) {
-  encode_can_0x6b1_Pack_Summed_Voltage(&other_boards, volts);
-  encode_can_0x6b1_Pack_Current(&other_boards, amps);
-  send(acc(), CAN_ID_MSGID_0X6B1);
+  other.pack.Pack_Summed_Voltage = volts;
+  other.pack.Pack_Current = amps;
+  send(acc(), other.pack);
 }
 
 #if VEHICLE_HAS_CASCADIA
 void Car::inverter_bus_voltage(double volts) {
-  encode_can_0x0a7_INV_DC_Bus_Voltage(&other_boards, volts);
-  send(inv(), CAN_ID_M167_VOLTAGE_INFO);
+  other.voltage.INV_DC_Bus_Voltage = volts;
+  send(inv(), other.voltage);
 }
-#endif
 
-#if VEHICLE_HAS_CASCADIA
 void Car::inverter_bus_current(double amps) {
-  encode_can_0x0a6_INV_DC_Bus_Current(&other_boards, amps);
-  send(inv(), CAN_ID_M166_CURRENT_INFO);
+  other.current.INV_DC_Bus_Current = amps;
+  send(inv(), other.current);
 }
-#endif
 
-#if VEHICLE_HAS_CASCADIA
 void Car::inverter_motor_rpm(int16_t rpm) {
-  encode_can_0x0a5_INV_Motor_Speed(&other_boards, rpm);
-  send(inv(), CAN_ID_M165_MOTOR_POSITION_INFO);
+  other.motor_position.INV_Motor_Speed = rpm;
+  send(inv(), other.motor_position);
 }
 #endif
 
 void Car::dash_rtd_button(bool pressed) {
-  encode_can_0x0eb_dash_button5status(&other_boards, pressed);
-  send(inv(), CAN_ID_DASH_BUTTONS);
+  other.dash.dash_button5status = pressed;
+  send(inv(), other.dash);
 }
 
 void Car::dash_tc_button(bool pressed) {
-  encode_can_0x0eb_dash_button6status(&other_boards, pressed);
-  send(inv(), CAN_ID_DASH_BUTTONS);
+  other.dash.dash_button6status = pressed;
+  send(inv(), other.dash);
 }
 
 #if VEHICLE_HAS_CASCADIA
 void Car::inverter_torque_feedback(double nm) {
-  encode_can_0x0ac_INV_Torque_Feedback(&other_boards, nm);
-  send(inv(), CAN_ID_M172_TORQUE_AND_TIMER_INFO);
+  other.torque.INV_Torque_Feedback = nm;
+  send(inv(), other.torque);
 }
 #endif
 
 void Car::vectornav(double north, double east, double accel_forward) {
-  encode_can_0x1f7_vn_v_n(&other_boards, north);
-  encode_can_0x1f7_vn_v_e(&other_boards, east);
-  encode_can_0x1f7_vn_v_d(&other_boards, 0);
-  send(daq(), CAN_ID_VECTORNAV_VELOCITY);
-  encode_can_0x1f8_vn_accel_x(&other_boards, accel_forward);
-  encode_can_0x1f8_vn_accel_y(&other_boards, 0);
-  encode_can_0x1f8_vn_accel_z(&other_boards, 0);
-  send(daq(), CAN_ID_VECTORNAV_ACCELERATION);
+  other.vn_velocity.vn_v_n = north;
+  other.vn_velocity.vn_v_e = east;
+  other.vn_velocity.vn_v_d = 0;
+  send(daq(), other.vn_velocity);
+  other.vn_accel.vn_accel_x = accel_forward;
+  other.vn_accel.vn_accel_y = 0;
+  other.vn_accel.vn_accel_z = 0;
+  send(daq(), other.vn_accel);
 }
 
 void Car::wheel_rpm(uint16_t fl, uint16_t fr, uint16_t rl, uint16_t rr) {
-  encode_can_0x38e_wheel_rpm(&other_boards, fl);
-  send(daq(), CAN_ID_AN1_FL_WHEELSPEED);
-  encode_can_0x38f_wheel_rpm(&other_boards, fr);
-  send(daq(), CAN_ID_AN1_FR_WHEELSPEED);
-  encode_can_0x390_wheel_rpm(&other_boards, rl);
-  send(daq(), CAN_ID_AN1_RL_WHEELSPEED);
-  encode_can_0x391_wheel_rpm(&other_boards, rr);
-  send(daq(), CAN_ID_AN1_RR_WHEELSPEED);
+  other.wheel_fl.wheel_rpm = fl;
+  send(daq(), other.wheel_fl);
+  other.wheel_fr.wheel_rpm = fr;
+  send(daq(), other.wheel_fr);
+  other.wheel_rl.wheel_rpm = rl;
+  send(daq(), other.wheel_rl);
+  other.wheel_rr.wheel_rpm = rr;
+  send(daq(), other.wheel_rr);
 }
 
 void Car::pi_frame(const uint8_t *data, uint8_t len) {
   can_message msg;
-  msg.id = CAN_ID_PI_TORQUE_COMMAND;
+  msg.id = ksu::can::pi_torque_command::kId;
   msg.length = len;
   for (uint8_t i = 0; i < len && i < 8; i++)
     msg.buf.byte[i] = data[i];
@@ -325,7 +324,7 @@ void Car::pi_frame(const uint8_t *data, uint8_t len) {
 
 void Car::pi_motor_frame(const uint8_t *data, uint8_t len) {
   can_message msg;
-  msg.id = CAN_ID_PI_MOTOR_TORQUE_COMMAND;
+  msg.id = ksu::can::pi_motor_torque_command::kId;
   msg.length = len;
   for (uint8_t i = 0; i < len && i < 8; i++)
     msg.buf.byte[i] = data[i];
@@ -333,9 +332,9 @@ void Car::pi_motor_frame(const uint8_t *data, uint8_t len) {
 }
 
 void Car::set_parameter(uint8_t target, uint32_t value) {
-  encode_can_0x0c9_vcu_target_parameter(&other_boards, target);
-  encode_can_0x0c9_vcu_parameter_value(&other_boards, value);
-  send(inv(), CAN_ID_VCU_SET_PARAMETER);
+  other.parameter.vcu_target_parameter = target;
+  other.parameter.vcu_parameter_value = value;
+  send(inv(), other.parameter);
 }
 
 void Car::drive_to_rtd() {
@@ -352,68 +351,37 @@ void Car::drive_to_rtd() {
 
 #if VEHICLE_HAS_CASCADIA
 bool Car::last_inverter_command(InverterCommand *out) {
-  const can_message *m = inv().last_sent(CAN_ID_M192_COMMAND_MESSAGE);
-  if (!m)
+  ksu::can::M192_Command_Message m;
+  if (!last_sent(inv(), &m))
     return false;
-
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-
-  uint8_t enable, direction;
-  decode_can_0x0c0_VCU_INV_Torque_Command(&rx, &out->torque_nm);
-  decode_can_0x0c0_VCU_INV_Torque_Limit_Command(&rx, &out->torque_limit_nm);
-  decode_can_0x0c0_VCU_INV_Inverter_Enable(&rx, &enable);
-  decode_can_0x0c0_VCU_INV_Direction_Command(&rx, &direction);
-  out->enable = enable;
-  out->direction = direction;
+  out->torque_nm = m.VCU_INV_Torque_Command;
+  out->torque_limit_nm = m.VCU_INV_Torque_Limit_Command;
+  out->enable = m.VCU_INV_Inverter_Enable;
+  out->direction = m.VCU_INV_Direction_Command;
   return true;
 }
 #endif
 
 int Car::last_reported_state() {
-  const can_message *m = daq().last_sent(CAN_ID_VCU_STATUS);
-  if (!m)
-    return -1;
-
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-
-  uint8_t state;
-  decode_can_0x0c3_vcu_statemachine_state(&rx, &state);
-  return state;
+  ksu::can::vcu_status m;
+  return last_sent(daq(), &m) ? m.vcu_statemachine_state : -1;
 }
 
 int Car::last_reported_power_limit() {
-  const can_message *m = daq().last_sent(CAN_ID_VCU_STATUS);
-  if (!m)
-    return -1;
-
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-
-  uint8_t kw;
-  decode_can_0x0c3_vcu_power_limit_kw(&rx, &kw);
-  return kw;
+  ksu::can::vcu_status m;
+  return last_sent(daq(), &m) ? m.vcu_power_limit_kw : -1;
 }
 
 #if VEHICLE_HAS_CASCADIA
 int Car::last_discharge_limit() {
-  const can_message *m = inv().last_sent(CAN_ID_BMS_CURRENT_LIMIT);
-  if (!m)
-    return -1;
-
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-
-  uint16_t limit;
-  decode_can_0x202_BMS_Max_Discharge_Current(&rx, &limit);
-  return limit;
+  ksu::can::BMS_Current_Limit m;
+  return last_sent(inv(), &m) ? m.BMS_Max_Discharge_Current : -1;
 }
 #endif
 
 #if VEHICLE_HAS_DTI
-// The DBC's functions are per node: these pick node n's
-#define DTI_NODE_CASES(X) X(1, FL) X(2, FR) X(3, RL) X(4, RR)
+// The codec's messages are per position (inv_fl_..., node 1): a hub's by its node
+#define DTI_NODES(X) X(1, fl) X(2, fr) X(3, rl) X(4, rr)
 
 void Car::inverter_bus_voltage(double volts) {
   for (auto &h : hub_state)
@@ -427,62 +395,42 @@ void Car::hub_feedback(size_t i) {
   const vehicle::Drive &d = vehicle::THIS.drives[i];
   const int32_t erpm = int32_t(std::lround(hub_state[i].rpm * d.motor->pole_pairs));
   const int16_t volts = int16_t(std::lround(hub_state[i].volts));
-  uint32_t erpm_id = 0, current_id = 0;
   switch (d.node) {
 #define FEEDBACK(n, pos)                                                       \
-  case n:                                                                      \
-    encode_can_0x200##n##_Actual_ERPM(&other_boards, erpm);                    \
-    encode_can_0x200##n##_Actual_InputVoltage(&other_boards, volts);           \
-    encode_can_0x210##n##_Actual_DCCurrent(&other_boards, hub_state[i].dc_amps); \
-    erpm_id = CAN_ID_INV_##pos##_ERPM_DUTY_VOLTAGE;                            \
-    current_id = CAN_ID_INV_##pos##_AC_DC_CURRENT;                             \
-    break;
-    DTI_NODE_CASES(FEEDBACK)
+  case n: {                                                                    \
+    ksu::can::inv_##pos##_erpm_duty_voltage e;                                 \
+    e.Actual_ERPM = erpm;                                                      \
+    e.Actual_InputVoltage = volts;                                             \
+    inv().inject(to_frame(e));                                                 \
+    ksu::can::inv_##pos##_ac_dc_current c;                                     \
+    c.Actual_DCCurrent = hub_state[i].dc_amps;                                 \
+    inv().inject(to_frame(c));                                                 \
+    break;                                                                     \
+  }
+    DTI_NODES(FEEDBACK)
 #undef FEEDBACK
   default:
     return;
   }
-  for (uint32_t id : {erpm_id, current_id}) {
-    can_message msg;
-    msg.id = id;
-    msg.is_extended = true;
-    msg.length = pack_message(&other_boards, id, &msg.buf.val);
-    inv().inject(msg);
-  }
 }
 
 bool Car::last_hub_command(size_t i, HubCommand *out) {
-  uint32_t current_id = 0, enable_id = 0;
   switch (vehicle::THIS.drives[i].node) {
-#define IDS(n, pos)                                                            \
-  case n:                                                                      \
-    current_id = CAN_ID_INV_##pos##_SETACCURRENT;                              \
-    enable_id = CAN_ID_INV_##pos##_SETDRIVEENABLE;                             \
-    break;
-    DTI_NODE_CASES(IDS)
-#undef IDS
+#define DECODE(n, pos)                                                         \
+  case n: {                                                                    \
+    ksu::can::inv_##pos##_setaccurrent c;                                      \
+    ksu::can::inv_##pos##_setdriveenable e;                                    \
+    if (!last_sent(inv(), &c) || !last_sent(inv(), &e))                        \
+      return false;                                                            \
+    out->ac_current_a = c.CMD_TargetAcCurrent;                                 \
+    out->enable = e.CMD_DriveEnable;                                           \
+    return true;                                                               \
+  }
+    DTI_NODES(DECODE)
+#undef DECODE
   default:
     return false;
   }
-  const can_message *c = inv().last_sent(current_id);
-  const can_message *e = inv().last_sent(enable_id);
-  if (!c || !e)
-    return false;
-  can_obj_car_h_t rx{};
-  unpack_message(&rx, c->id, c->buf.val, c->length, 0);
-  unpack_message(&rx, e->id, e->buf.val, e->length, 0);
-  uint8_t enable = 0;
-  switch (vehicle::THIS.drives[i].node) {
-#define DECODE(n, pos)                                                         \
-  case n:                                                                      \
-    decode_can_0x10##n##_CMD_TargetAcCurrent(&rx, &out->ac_current_a);         \
-    decode_can_0xc0##n##_CMD_DriveEnable(&rx, &enable);                        \
-    break;
-    DTI_NODE_CASES(DECODE)
-#undef DECODE
-  }
-  out->enable = enable;
-  return true;
 }
 
 double Car::last_hub_torque(size_t i) {

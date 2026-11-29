@@ -23,8 +23,6 @@
 
       pkg_overlay = final: prev: {
         can_pkg = final.callPackage ./gen_tool/default.nix { };
-        dbcc = final.callPackage ./nix/dbcc.nix { };
-        can_lib = final.callPackage ./nix/can_lib.nix { };
         ksu_can_codec = final.callPackage ./nix/codec.nix { };
         ksu_can_codec_test = final.callPackage ./nix/codec-test.nix { codec = final.ksu_can_codec; };
       };
@@ -43,7 +41,6 @@
         in
         {
           default = pkgs.can_pkg;
-          inherit (pkgs) can_lib dbcc;
           codec = pkgs.ksu_can_codec;
           codec-test = pkgs.ksu_can_codec_test;
         }

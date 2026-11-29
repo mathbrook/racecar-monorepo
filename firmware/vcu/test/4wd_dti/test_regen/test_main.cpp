@@ -132,7 +132,9 @@ TEST_CASE("[EV.3.3.3] no regen at 5 km/h or less, fading in to 8 km/h") {
   car.set_brake(brake_for(1.0));
   roll(car, 4.9 / 3.6, 0, 100);
   CHECK(total_motor_nm(car) == 0);
-  roll(car, 5.0 / 3.6, 0, 100);
+  // The fastest the VectorNav's 0.01 m/s steps carry that's 5 km/h or less
+  // (5.0 / 3.6 itself rounds to 1.39 m/s, a hair over)
+  roll(car, 1.38, 0, 100);
   CHECK(total_motor_nm(car) == 0);
   // Half way through the fade: half of it
   roll(car, 6.5 / 3.6, 0, 100);

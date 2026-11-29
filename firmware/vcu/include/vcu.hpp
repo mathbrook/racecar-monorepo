@@ -1,6 +1,6 @@
 #pragma once
 #include <can_tools.hpp>
-#include <car.h>
+#include <ksu_can.hpp>
 #include <cstdint>
 
 #include "accumulator.hpp"
@@ -112,13 +112,12 @@ public:
   TractionControl traction;
   PiSupervisor pi;
 
-  can_obj_car_h_t *dbc;
   canMan *acc_can;
   canMan *inv_can;
   canMan *daq_can;
 
   VCU(Pedals *pedals, Drivetrain *drivetrain, Accumulator *accumulator,
-      can_obj_car_h_t *dbc, canMan *acc_can, canMan *inv_can, canMan *daq_can);
+      canMan *acc_can, canMan *inv_can, canMan *daq_can);
 
   inline void init_state_machine() { this->current_state = STARTUP; }
 
@@ -165,7 +164,7 @@ public:
   // Parked: no tractive system and the inverter can't make torque
   bool safe_to_program();
 
-  void set_parameter(uint64_t msg, uint8_t length);
+  void set_parameter(const can_message &frame);
   // The power limit for all the motors together, kW: POWER_LIMIT_KW at
   // every power-up. Over CAN (vcu_set_parameter POWER_LIMIT) it can be set
   // anywhere from 1 kW to the motors' summed peak power, for testing the
@@ -173,7 +172,7 @@ public:
   // back. Only while parked, and it's refused otherwise. True if taken
   bool set_power_limit(uint32_t kw);
   double power_limit_kw() { return drivetrain->power_limit_kw(); }
-  void update_dash_buttons(uint64_t msg, uint8_t length);
+  void update_dash_buttons(const can_message &frame);
   void update_bspd(uint16_t raw_relay, uint16_t raw_brake,
                    uint16_t raw_current);
 

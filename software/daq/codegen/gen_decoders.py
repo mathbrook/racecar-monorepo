@@ -4,8 +4,8 @@
 Usage: gen_decoders.py <car.dbc> <ksu_can.proto> <out dir>
 
 Writes ksu_can_decode.hpp / .cpp: a ksu_can::Decoder whose decode() switches on the frame
-ID, unpacks the frame with cantools' generated C (can_frames.c, from
-`cantools generate_c_source --database-name can_frames`), and sets the typed fields of that
+ID, reads each signal's raw value with the CAN codec (protocols/can's ksu_can.hpp: its
+tables, each signal found by name at compile time), and sets the typed fields of that
 message's class from ksu_can.proto (dbc_to_proto.py, compiled by protoc).
 
 Values follow the Python logger, which decodes with cantools and sets fields from the
@@ -23,7 +23,6 @@ from pathlib import Path
 import cantools
 from cantools.database.can.c_source import camel_to_snake_case
 
-DATABASE = "can_frames"
 
 # protoc appends "_" to C++ names that are keywords
 CPP_KEYWORDS = set("""
@@ -42,6 +41,27 @@ CPP_INT_TYPES = {"int32": "int32_t", "int64": "int64_t", "uint32": "uint32_t", "
 
 def cpp_name(name: str) -> str:
     return name + "_" if name in CPP_KEYWORDS else name
+
+
+def codec_name(name: str) -> str:
+    """The codec's struct for a DBC message (protocols/can gen_tool/codec.py's ident)."""
+    out = re.sub(r"\W", "_", name)
+    if out[0].isdigit():
+        out = "_" + out
+    return out + "_" if out in CPP_KEYWORDS else out
+
+
+def raw_var(signal) -> str:
+    return "r_" + camel_to_snake_case(signal.name)
+
+
+def raw_read(message, signal) -> str:
+    """The signal's raw value, from the codec's table: unsigned as is, signed sign-extended."""
+    cls = f"ksu::can::{codec_name(message.name)}"
+    sig = f"{cls}::kSignals[ksu::can::signal_index<{cls}>({string_literal(signal.name)})]"
+    bits = f"ksu::can::detail::get_raw(data, n, {sig})"
+    value = f"ksu::can::detail::to_signed({bits}, {sig})" if signal.is_signed else bits
+    return f"const auto {raw_var(signal)} = {value};"
 
 
 def field_name(signal_name: str) -> str:
@@ -110,7 +130,7 @@ def integer(raw: str, signal, ctype: str) -> str:
 
 
 def setter(message, signal, ftype: str, snake_msg: str, choice_fns: list[str]) -> str:
-    raw = f"raw.{camel_to_snake_case(signal.name)}"
+    raw = raw_var(signal)
     field = cpp_name(field_name(signal.name).lower())
     if ftype in ("float", "double"):
         return f"m.set_{field}(static_cast<{ftype}>({physical(raw, signal)}));"
@@ -167,7 +187,7 @@ def main() -> None:
             line = setter(message, signal, fields[fname], snake, choice_fns)
             if signal.multiplexer_ids:
                 mux = camel_to_snake_case(signal.multiplexer_signal)
-                test = " || ".join(f"raw.{mux} == {i}" for i in signal.multiplexer_ids)
+                test = " || ".join(f"r_{mux} == {i}" for i in signal.multiplexer_ids)
                 line = f"if ({test}) {{ {line} }}"
             body.append("      " + line)
 
@@ -178,13 +198,15 @@ def main() -> None:
             ids = sorted({i for s in message.signals if s.multiplexer_signal == mux.name
                           for i in s.multiplexer_ids})
             if ids:
-                known = " || ".join(f"raw.{camel_to_snake_case(mux.name)} == {i}" for i in ids)
+                known = " || ".join(f"r_{camel_to_snake_case(mux.name)} == {i}" for i in ids)
                 checks.append(f"      if (!({known})) return nullptr;\n")
 
         cases.append(
             f"    case 0x{key:x}u: {{  // {message.name}\n"
-            f"      {DATABASE}_{snake}_t raw{{}};\n"
-            f"      if ({DATABASE}_{snake}_unpack(&raw, data, len) != 0) return nullptr;\n"
+            f"      if (len < ksu::can::{codec_name(message.name)}::kLength) return nullptr;\n"
+            f"      const uint8_t n = static_cast<uint8_t>(len > 8 ? 8 : len);\n"
+            f"      (void)n;\n"
+            + "".join(f"      {raw_read(message, s)}\n" for s in message.signals)
             + "".join(checks) +
             f"      auto& m = m_->{snake};\n"
             f"      m.Clear();\n" + "\n".join(body) + "\n"
@@ -243,9 +265,7 @@ class Decoder {{
 
 #include "ksu_can.pb.h"
 
-extern "C" {{
-#include "{DATABASE}.h"
-}}
+#include "ksu_can.hpp"  // the CAN codec (protocols/can)
 
 #include <string>
 

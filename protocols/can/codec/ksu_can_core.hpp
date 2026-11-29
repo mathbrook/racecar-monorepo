@@ -218,10 +218,20 @@ inline void set_physical(uint8_t *data, const SignalDef &s, double value) {
 }
 
 // Two names the same (no <cstring>, for the boards)
-inline bool same_name(const char *a, const char *b) {
+constexpr bool same_name(const char *a, const char *b) {
   for (; *a && *a == *b; a++, b++) {
   }
   return *a == *b;
+}
+
+// The index of message M's signal by its DBC name, at compile time (SIZE_MAX if
+// it has none): for code that goes by the tables, as generated code can
+//   constexpr size_t i = signal_index<vcu_status>("vcu_power_limit_kw");
+template <class M> constexpr size_t signal_index(const char *name) {
+  for (size_t i = 0; i < M::kSignalCount; i++)
+    if (same_name(M::kSignals[i].name, name))
+      return i;
+  return SIZE_MAX;
 }
 
 // Whether a signal is in the frame: always, or when the multiplexer says so

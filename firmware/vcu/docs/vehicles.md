@@ -51,8 +51,9 @@ A subclass supplies the wire protocol: decoding its feedback (`on_frame`),
 sending torque, keep-alive and clearing faults.
 - `CascadiaPM100` is the existing code, moved and otherwise unchanged.
 - `DtiHv500` is current mode over DTI's CAN map v2.5, with extended IDs.
-  Its frames are packed by hand, because dbcc names its functions per
-  node; `test/4wd_dti` checks them against the DBC for every node.
+  Its frames are packed by hand, because the CAN codec's messages are per
+  position (node 1's, node 2's...); `test/4wd_dti` checks them against the
+  codec for every node.
   The AC current command is in A peak ("peak, not RMS", DTI's CAN manual
   v2.5, 0x01), so I = sqrt(2) × T / kt.
 
