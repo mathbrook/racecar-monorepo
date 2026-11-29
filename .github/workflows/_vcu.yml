@@ -84,12 +84,9 @@ jobs:
           fi
           sudo tools/sil/setup_vcan.sh
 
-      # test_external.py is the unfinished --driver mode (WIP 1789343): its
-      # driver-gone-quiet test hangs, see handoffs/kms-vcu.md. Put it back once
-      # it passes.
-      - name: End-to-end OTA over vcan
+      - name: End-to-end OTA and external-driver tests over vcan
         timeout-minutes: 15
-        run: nix develop -c tools/run_e2e.sh tools/sil --ignore=tools/sil/test_external.py --junitxml=reports/sil.xml
+        run: nix develop -c tools/run_e2e.sh tools/sil --junitxml=reports/sil.xml
 
       # The SIL as other projects get it (flake.nix packages.sil, built without
       # PlatformIO): the same tests, so it can't drift from the pio build

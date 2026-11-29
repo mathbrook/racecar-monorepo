@@ -9,7 +9,7 @@
     "inverter": "KSX",
     "accumulator": "KSX"
   },
-  "common_dbcs": ["Orion", "elcon", "Megasquirt", "messageNEW"],
+  "common_dbcs": ["Orion", "elcon"],
   "inverter_kinds": {
     "cascadia_pm100": {
       "comment": "Cascadia Motion PM100DX with the EMRAX 228 HV: its own DBC, as is (one per car: its IDs are fixed)",

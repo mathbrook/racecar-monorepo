@@ -15,9 +15,6 @@ jobs:
       matrix:
         check: [ksu_daq-rwd_emrax, ksu_daq-awd_emrax_amk, ksu_daq-awd_emrax_dti,
                 ksu_daq-4wd_amk, ksu_daq-4wd_dti, vm-test]
-    # The 4wd builds were broken at import: the BMS sim and plant use Cascadia
-    # frames the hub cars' DBCs lack (handoffs/ksu_daq.md). Drop this once fixed.
-    continue-on-error: ${{ startsWith(matrix.check, 'ksu_daq-4wd') }}
     defaults:
       run:
         working-directory: software/daq

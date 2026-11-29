@@ -1,31 +1,28 @@
-import os, sys
+import os
 import cantools
 
-def get_dbc_files(keyword: str = None) -> cantools.db.Database:
-    # Get all the DBC files for parsing and add them together
-    try:
-        path_name = 'dbc-files'
-        file_path = []
-        file_count = 0
-        for root, dirs, files in os.walk(path_name, topdown=False):
-            for name in files:
-                if ".dbc" in name or ".DBC" in name:
-                    if keyword is not None:
-                        if keyword in name:    
-                            fp = os.path.join(root, name)
-                            file_path.append(fp)
-                            file_count += 1
-                    else:
-                        fp = os.path.join(root, name)
-                        file_path.append(fp)
-                        file_count += 1  
-    except:
-        print('failed, no dbc files found.')
-        sys.exit(0)
-    mega_dbc=cantools.database.Database()
-    for filename in file_path:
-        with open (filename, 'r') as newdbc:
+DEFAULT_DBC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dbc-files")
+
+
+def get_dbc_files(keyword: str | None = None, dbc_dir: str = DEFAULT_DBC_DIR) -> cantools.db.Database:
+    """Load all .dbc files under `dbc_dir` (filtered by substring `keyword`)."""
+    if not os.path.isdir(dbc_dir):
+        raise FileNotFoundError(f"DBC directory not found: {dbc_dir}")
+
+    file_paths = []
+    for root, _, files in os.walk(dbc_dir, topdown=False):
+        for name in sorted(files):
+            if name.lower().endswith(".dbc"):
+                if keyword is None or keyword in name:
+                    file_paths.append(os.path.join(root, name))
+
+    if not file_paths:
+        desc = f" matching {keyword!r}" if keyword is not None else ""
+        raise FileNotFoundError(f"No .dbc files found{desc} in {dbc_dir}")
+
+    mega_dbc = cantools.database.Database()
+    for filename in file_paths:
+        with open(filename, "r") as newdbc:
             mega_dbc.add_dbc(newdbc)
 
-    print('Step 1: found ' + str(file_count) + ' files in the ' + path_name + ' folder')
     return mega_dbc

@@ -55,16 +55,16 @@ def test_one_default_vehicle():
 
 def test_default_vehicle_is_the_single_dbc_build(dbs):
     """car.dbc as the generator always built it (json_to_dbc with the vendor DBCs)."""
-    cwd = os.getcwd()
-    os.chdir(HERE)
-    try:
-        legacy = build_database(DESCRIPTOR, [get_dbc_files(k) for k in
-                                             ("Orion", "20240625-Gen5-CAN-DB", "elcon", "Megasquirt", "messageNEW")])
-    finally:
-        os.chdir(cwd)
+    legacy = build_database(DESCRIPTOR, [get_dbc_files(k) for k in
+                                         ("Orion", "20240625-Gen5-CAN-DB", "elcon")])
     new = dbs[vehicles.default_vehicle(CONFIG)]
     assert [m.name for m in new.messages] == [m.name for m in legacy.messages]
     assert [_layout(m) for m in new.messages] == [_layout(m) for m in legacy.messages]
+
+
+def test_missing_dbc_keyword_raises():
+    with pytest.raises(FileNotFoundError):
+        get_dbc_files("definitely_not_a_real_dbc")
 
 
 @pytest.mark.parametrize("name", VEHICLES)

@@ -131,6 +131,7 @@ const char *state_name(state s) {
   case TRACTIVE_SYSTEM_ENERGIZED: return "TRACTIVE_SYSTEM_ENERGIZED";
   case TRACTIVE_SYSTEM_ENABLED: return "TRACTIVE_SYSTEM_ENABLED";
   case READY_TO_DRIVE: return "READY_TO_DRIVE";
+  case TRACTIVE_SYSTEM_FAULT: return "TRACTIVE_SYSTEM_FAULT";
   }
   return "?";
 }
@@ -205,6 +206,7 @@ int main(int argc, char **argv) {
 
   size_t transitions_seen = 0;
   uint32_t last_fake = 0;
+  bool driver_fresh = false;
 
   while (!stop) {
     const uint32_t now = monotonic_ms() - start;
@@ -219,12 +221,14 @@ int main(int argc, char **argv) {
     inv.receive_into(car->inv());
     daq.receive_into(car->daq());
     if (driver) {
-      const bool was_fresh = inputs.fresh(now);
       driver->receive_into(inputs, now);
       inputs.apply(*car, now);
-      if (was_fresh != inputs.fresh(now))
+      const bool now_fresh = inputs.fresh(now);
+      if (now_fresh != driver_fresh) {
+        driver_fresh = now_fresh;
         printf("[%7.3f] driver inputs %s\n", now / 1000.0,
-               inputs.fresh(now) ? "heard" : "lost, pedals released");
+               now_fresh ? "heard" : "lost, pedals released");
+      }
     }
 
     const size_t reboots = car->board.reboots;

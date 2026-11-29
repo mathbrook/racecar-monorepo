@@ -107,12 +107,7 @@ def build(vehicle: str, config: dict | None = None,
             extra += inverter_messages(config, inv)
             nodes.append(_node(inv))
     buses = [cantools.db.Bus(name, b.get("comment"), b["bitrate"]) for name, b in config["buses"].items()]
-    cwd = os.getcwd()
-    os.chdir(HERE)                                     # utils.get_dbc_files reads ./dbc-files
-    try:
-        dbs = [get_dbc_files(k) for k in keywords]
-    finally:
-        os.chdir(cwd)
+    dbs = [get_dbc_files(k) for k in keywords]
     db = build_database(descriptor, dbs, buses=buses, extra_messages=extra, extra_nodes=nodes)
     for m in db.messages:                              # logical networks onto the physical buses
         if m.bus_name in config["networks"]:

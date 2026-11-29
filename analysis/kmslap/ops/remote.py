@@ -28,8 +28,8 @@ from kmslap import dirs
 
 ROOT = dirs.REPO
 DEFAULT_HOST = os.environ.get("ACCEL_REMOTE_HOST", "user@desktop")
-DEFAULT_DIR = os.environ.get("ACCEL_REMOTE_DIR", "python-data-analysis")   # relative to remote $HOME
-REPO_URL = "https://github.com/mathbrook/python-data-analysis.git"
+DEFAULT_DIR = os.environ.get("ACCEL_REMOTE_DIR", "racecar-monorepo")   # relative to remote $HOME
+REPO_URL = "https://github.com/mathbrook/racecar-monorepo.git"
 REF = "refs/remote-run/latest"
 LOG = ".remote-run.log"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
@@ -38,6 +38,21 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 def _git(*args) -> str:
     return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True,
                           text=True).stdout.strip()
+
+
+def _subdir() -> str:
+    """Path of the analysis project inside the git clone (e.g. 'analysis'), or '' if at root."""
+    try:
+        top = _git("rev-parse", "--show-toplevel")
+        rel = ROOT.resolve().relative_to(top)
+        return "" if str(rel) == "." else rel.as_posix()
+    except (subprocess.SubprocessError, ValueError):
+        return ""
+
+
+def _remote_project_dir(dir_: str) -> str:
+    sub = _subdir()
+    return f"{dir_}/{sub}" if sub else dir_
 
 
 def resolve(host: str) -> str:
@@ -68,7 +83,9 @@ def job_script(dir_: str, sha: str, command: list[str], use_uv: bool) -> str:
     # checkout has nothing to strip
     checkout = (f"git -c filter.nbstripout.clean=cat -c filter.nbstripout.required=false "
                 f"checkout -q --detach {sha}")
-    return (f"set -e; cd {shlex.quote(dir_)}; {checkout}; "
+    sub = _subdir()
+    cd_sub = f" cd {shlex.quote(sub)};" if sub else ""
+    return (f"set -e; cd {shlex.quote(dir_)}; {checkout};{cd_sub} "
             f"echo \"[remote-run] $(hostname): {sha[:10]}: {cmd}\"; {runner}")
 
 
@@ -80,9 +97,10 @@ def push(host: str, dir_: str, sha: str):
 
 
 def fetch(host: str, dir_: str, paths: list[str]):
-    """Copy remote paths (relative to the clone) into this checkout."""
+    """Copy remote paths (relative to the analysis dir) into this checkout."""
+    rdir = _remote_project_dir(dir_)
     for p in paths:
-        tar = subprocess.Popen(ssh_command(host, f"tar -C {shlex.quote(dir_)} -cf - {shlex.quote(p)}"),
+        tar = subprocess.Popen(ssh_command(host, f"tar -C {shlex.quote(rdir)} -cf - {shlex.quote(p)}"),
                                stdout=subprocess.PIPE)
         subprocess.run(["tar", "-C", str(ROOT), "-xf", "-"], stdin=tar.stdout, check=True)
         if tar.wait():
@@ -91,11 +109,12 @@ def fetch(host: str, dir_: str, paths: list[str]):
 
 
 def setup(host: str, dir_: str):
+    rdir = _remote_project_dir(dir_)
     check = ("command -v git >/dev/null || { echo 'missing: git'; exit 1; }; "
              "command -v nix >/dev/null || command -v uv >/dev/null || "
              "{ echo 'missing: nix (or uv)'; exit 1; }; "
              f"[ -d {shlex.quote(dir_)}/.git ] || git clone -q {REPO_URL} {shlex.quote(dir_)}; "
-             f"cd {shlex.quote(dir_)} && "
+             f"cd {shlex.quote(rdir)} && "
              "if command -v nix >/dev/null; then nix develop -c python -c 'import kmslap; print(\"env ok\")'; "
              "else uv sync -q && uv run python -c 'import kmslap; print(\"env ok\")'; fi; "
              "echo cores: $(nproc)")

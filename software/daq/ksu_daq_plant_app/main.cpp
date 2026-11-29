@@ -246,6 +246,7 @@ class CanOut {
     const auto& y = m.outputs();
     uint8_t data[8];
 
+#ifdef CAN_FRAMES_M165_MOTOR_POSITION_INFO_FRAME_ID
     can_frames_m165_motor_position_info_t m165{};
     m165.inv_motor_speed =
       encode(can_frames_m165_motor_position_info_inv_motor_speed_encode, y[s.motor_rpm], -32768, 32767);
@@ -262,6 +263,7 @@ class CanOut {
       encode(can_frames_m172_torque_and_timer_info_inv_torque_feedback_encode, y[s.motor_torque], -3276.8, 3276.7);
     inv_.send(CAN_FRAMES_M172_TORQUE_AND_TIMER_INFO_FRAME_ID, false, data,
               uint8_t(can_frames_m172_torque_and_timer_info_pack(data, &m172, 8)));
+#endif
 
     // Wheel speeds, rpm
     const uint32_t wheel_ids[] = {CAN_FRAMES_AN1_FL_WHEELSPEED_FRAME_ID, CAN_FRAMES_AN1_FR_WHEELSPEED_FRAME_ID,
@@ -477,6 +479,7 @@ int main(int argc, char** argv) {
   std::atomic<double> vcu_torque{0};
   std::atomic<uint64_t> vcu_frames{0};
   SocketCanReader reader(o.inv, [&](const CanFrame& f) {
+#ifdef CAN_FRAMES_M192_COMMAND_MESSAGE_FRAME_ID
     if (!f.extended && f.id == CAN_FRAMES_M192_COMMAND_MESSAGE_FRAME_ID && f.len == 8) {
       can_frames_m192_command_message_t m{};
       if (can_frames_m192_command_message_unpack(&m, f.data.data(), f.len) == 0) {
@@ -486,8 +489,17 @@ int main(int argc, char** argv) {
         vcu_frames.fetch_add(1);
       }
     }
+#else
+    (void)f;
+#endif
   });
   reader.start();
+#ifndef CAN_FRAMES_M192_COMMAND_MESSAGE_FRAME_ID
+  if (!o.torque_from_gamepad && !driver) {
+    spdlog::warn("ksu_daq_plant: {} has no Cascadia M192 command frame; hub-motor CAN feedback/commands aren't wired yet",
+                 KSU_VEHICLE);
+  }
+#endif
 
   CanOut can_out(o.inv, o.daq);
   std::unique_ptr<Gamepad> pad;

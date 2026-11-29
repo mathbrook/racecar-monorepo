@@ -96,16 +96,23 @@
             UV_PROJECT_ENVIRONMENT = "${venv}";
           };
           shellHook = ''
-            # the editable install of this project resolves to here
-            export REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-            export PYTHONPATH="$PWD''${PYTHONPATH:+:$PYTHONPATH}"
+            # the editable install of this project resolves to analysis/ whether
+            # entered from analysis/ or via `nix develop ./analysis` from the root
+            if [ -f "$PWD/pyproject.toml" ] && [ -d "$PWD/kmslap" ]; then
+              export REPO_ROOT="$PWD"
+            elif _git_top="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -d "$_git_top/analysis/kmslap" ]; then
+              export REPO_ROOT="$_git_top/analysis"
+            else
+              export REPO_ROOT="$PWD"
+            fi
+            export PYTHONPATH="$REPO_ROOT''${PYTHONPATH:+:$PYTHONPATH}"
             export UV_PYTHON="${venv}/bin/python"
-            # strip notebook outputs on commit (see .gitattributes). Uses the
-            # nbstripout on PATH rather than a /nix/store path that could get GC'd.
+            # strip notebook outputs on commit (see .gitattributes) when nbstripout
+            # is on PATH, without blocking git commands in other monorepo shells.
             if git rev-parse --git-dir >/dev/null 2>&1; then
-              git config filter.nbstripout.clean nbstripout
+              git config filter.nbstripout.clean "sh -c 'command -v nbstripout >/dev/null && exec nbstripout || exec cat'"
               git config filter.nbstripout.smudge cat
-              git config filter.nbstripout.required true
+              git config filter.nbstripout.required false
               git config diff.ipynb.textconv "nbstripout -t"
             fi
           '';

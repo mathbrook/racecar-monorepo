@@ -433,6 +433,7 @@ int main(int argc, char** argv) {
   std::atomic<bool> heard_inverter{false};
   std::unique_ptr<SocketCanReader> reader;
   if (!o.current_from.empty()) {
+#ifdef CAN_FRAMES_M166_CURRENT_INFO_FRAME_ID
     reader = std::make_unique<SocketCanReader>(o.current_from, [&](const CanFrame& f) {
       if (!f.extended && f.id == CAN_FRAMES_M166_CURRENT_INFO_FRAME_ID && f.len == 8) {
         can_frames_m166_current_info_t m{};
@@ -444,6 +445,10 @@ int main(int argc, char** argv) {
     });
     reader->start();
     spdlog::info("pack current: the inverter's DC bus current on {}", o.current_from);
+#else
+    spdlog::critical("--current-from requires Cascadia M166 frames, which {} doesn't have yet", KSU_VEHICLE);
+    return 2;
+#endif
   } else {
     spdlog::info("pack current: {} A", o.current_a);
   }

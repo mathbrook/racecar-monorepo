@@ -7,6 +7,7 @@ these are skipped otherwise.
 import os
 import random
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -30,23 +31,46 @@ class Sil:
     def __init__(self, *args: str):
         self.proc = subprocess.Popen(
             [str(SIL), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        self.output = []
+        self.output: list[str] = []
+        self._cursor = 0
+        self._eof = False
+        self._cond = threading.Condition()
+        self._reader = threading.Thread(target=self._drain, daemon=True)
+        self._reader.start()
         self.wait_for("VCU SIL up")
+
+    def _drain(self):
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            with self._cond:
+                self.output.append(line)
+                self._cond.notify_all()
+        with self._cond:
+            self._eof = True
+            self._cond.notify_all()
 
     def wait_for(self, text: str, timeout: float = 5.0) -> str:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            line = self.proc.stdout.readline()
-            if not line:
-                break
-            self.output.append(line)
-            if text in line:
-                return line
-        raise AssertionError(f"SIL never printed {text!r}:\n{''.join(self.output)}")
+        with self._cond:
+            while True:
+                while self._cursor < len(self.output):
+                    line = self.output[self._cursor]
+                    self._cursor += 1
+                    if text in line:
+                        return line
+                if self._eof:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._cond.wait(timeout=remaining)
+            captured = "".join(self.output)
+        raise AssertionError(f"SIL never printed {text!r}:\n{captured}")
 
     def stop(self):
         self.proc.terminate()
         self.proc.wait(timeout=5)
+        self._reader.join(timeout=2)
 
 
 @pytest.fixture
