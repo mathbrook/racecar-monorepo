@@ -2,7 +2,7 @@
 // Which car the firmware is for (docs/vehicles.md). The five drivetrains
 // kmslap simulates, named the same, with the same inverters as
 // ksu-ms-dbc's gen_tool/vehicles.json. platformio.ini picks one with
-// -D VEHICLE_<NAME>, along with that car's CAN library (can_lib_<name>).
+// -D VEHICLE_<NAME>, along with that car's CAN library (custom_vehicle).
 // The node IDs are vehicles.json's: AMK uses 1, 2, 5, 6, since node n's
 // Actual Values 2 sits at n + 2 and would collide.
 //

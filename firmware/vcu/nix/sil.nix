@@ -7,33 +7,16 @@
 #   nix build .#sil-4wd_dti
 #
 # Its OTA key is the dev key (keys/ota-dev.pub), as `pio run -e sil` has it.
-{ lib, stdenv, fetchzip, vehicle ? "rwd_emrax" }:
+# can_lib: protocols/can's `nix build .#can_lib`, every car's CAN library.
+{ lib, stdenv, can_lib, vehicle ? "rwd_emrax" }:
 
 let
-  # The vehicle's define, and the hash of its can_lib in platformio.ini's
-  # ksu-ms-dbc release. A new release: update both platformio.ini and these
-  # hashes (nix-prefetch-url --unpack <url>)
-  vehicles = {
-    rwd_emrax = {
-      define = "VEHICLE_RWD_EMRAX";
-      sha256 = "0j8v2zr8s3ws27lyx51d4k73n32hyrx2y848kvf6ifwb6w7llphr";
-    };
-    "4wd_dti" = {
-      define = "VEHICLE_4WD_DTI";
-      sha256 = "0n8l5r78pz657jypi211izwybah6c0p25j2lw25668rhqdz7kn8j";
-    };
-  };
-  v = vehicles.${vehicle};
-
-  # The one place the release is named
-  release = builtins.head (builtins.match
-    ".*\nrelease = ([^\n]*)\n.*"
-    (builtins.readFile ../platformio.ini));
-
-  can_lib = fetchzip {
-    url = "${release}/can_lib_${vehicle}.tar.gz";
-    inherit (v) sha256;
-  };
+  # The vehicle's define (platformio.ini's [vehicle_<name>])
+  define = {
+    rwd_emrax = "VEHICLE_RWD_EMRAX";
+    "4wd_dti" = "VEHICLE_4WD_DTI";
+  }.${vehicle};
+  car = "${can_lib}/${vehicle}";
 
   # The libraries in lib/, with what PlatformIO leaves out of the native
   # build: ksu-fw-common's Arduino-only sources (scripts/native_skip_arduino.py)
@@ -64,12 +47,12 @@ stdenv.mkDerivation {
       -fsanitize=address,undefined,float-cast-overflow
       -fno-sanitize-recover=all -fno-omit-frame-pointer
       -DAUTO_VERSION=0 -DFW_PROJECT_IS_DIRTY=0 -DFW_PROJECT_IS_MAIN_OR_MASTER=0
-      -D${v.define} -DVCU_OTA_PUBLIC_KEY=$key
-      -Iinclude -Isrc -I${can_lib}
+      -D${define} -DVCU_OTA_PUBLIC_KEY=$key
+      -Iinclude -Isrc -I${car}
       ${lib.concatMapStringsSep " " (l: "-Ilib/${l}") libs}
     )
 
-    sources=(src/*.cpp sil/sil_main.cpp ${can_lib}/car.c)
+    sources=(src/*.cpp sil/sil_main.cpp ${car}/car.c)
     for l in ${lib.concatStringsSep " " libs}; do
       sources+=(lib/$l/*.c lib/$l/*.cpp)
     done

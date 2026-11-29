@@ -120,9 +120,11 @@ def build_b(tmp_path_factory):
         run(*git, "-c", "user.name=ota-e2e", "-c", "user.email=ota-e2e@localhost",
             "commit", "-q", "--allow-empty", "-m", "ota e2e: build B", cwd=tree)
         # Reuse A's libdeps: this may run in a network namespace with no
-        # network. Same for Python: sign with the interpreter running us.
+        # network. Same for Python: sign with the interpreter running us. And
+        # A's CAN library: the worktree has no protocols/can to build it from.
         shutil.copytree(ROOT / ".pio/libdeps/teensy41", tree / ".pio/libdeps/teensy41_b")
-        env = {**os.environ, "VCU_PYTHON": sys.executable}
+        can_lib = (ROOT / ".pio/can_lib/teensy41/can_lib").resolve().parent
+        env = {**os.environ, "VCU_PYTHON": sys.executable, "VCU_CAN_LIB": str(can_lib)}
         run("pio", "run", "-s", "-e", "teensy41_b", cwd=tree, env=env)
         shutil.copy(tree / ".pio/build/teensy41_b/vcu-b.ota", out / "vcu-b.ota")
         shutil.copy(tree / ".pio/build/teensy41_b/firmware.elf", out / "b.elf")

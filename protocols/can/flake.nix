@@ -23,6 +23,8 @@
 
       pkg_overlay = final: prev: {
         can_pkg = final.callPackage ./gen_tool/default.nix { };
+        dbcc = final.callPackage ./nix/dbcc.nix { };
+        can_lib = final.callPackage ./nix/can_lib.nix { };
       };
     in
     {
@@ -39,6 +41,7 @@
         in
         {
           default = pkgs.can_pkg;
+          inherit (pkgs) can_lib dbcc;
         }
       );
 

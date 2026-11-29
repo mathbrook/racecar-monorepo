@@ -4,13 +4,16 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    # This repo's DBC, for the CAN library (nix/sil.nix)
+    can.url = "path:../../protocols/can";
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, can }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
         lib = pkgs.lib;
+        inherit (can.packages.${system}) can_lib;
 
         # Everything both the dev shell and the dev container get. Python
         # dependencies are pyproject.toml + uv.lock, managed by uv, so they're
@@ -50,8 +53,8 @@
         } // uvEnv);
 
         # The SIL VCU on SocketCAN, for other repos' tests (nix/sil.nix)
-        packages.sil = pkgs.callPackage ./nix/sil.nix { };
-        packages."sil-4wd_dti" = pkgs.callPackage ./nix/sil.nix { vehicle = "4wd_dti"; };
+        packages.sil = pkgs.callPackage ./nix/sil.nix { inherit can_lib; };
+        packages."sil-4wd_dti" = pkgs.callPackage ./nix/sil.nix { inherit can_lib; vehicle = "4wd_dti"; };
 
         # The same environment as a container image, for people without Nix.
         # See .devcontainer/. Inside a container the FHS-wrapped platformio

@@ -15,8 +15,9 @@ built for one of them, named the same way everywhere: kmslap, ksu-ms-dbc's
 ## How a build picks one
 
 `platformio.ini` has a `[vehicle_<name>]` section for each car. Each one
-sets `-D VEHICLE_<NAME>` and the car's CAN library, `can_lib_<name>.tar.gz`
-from ksu-ms-dbc's release, with the same `car.h` API whichever car it is.
+sets `-D VEHICLE_<NAME>` and the car's CAN library (`custom_vehicle`),
+generated from that car's DBC in `protocols/can` by `scripts/can_lib.py`,
+with the same `car.h` API whichever car it is.
 `[vehicle]` says which one the envs build. `include/vehicle.hpp` describes
 all five as data:
 - each motor's position;
