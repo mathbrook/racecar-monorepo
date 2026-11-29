@@ -44,20 +44,24 @@ frames stop or go wrong, so the Pi can only ever take torque away.
 
 # The virtual car
 
-Everything but the hardware, on virtual CAN, driven with a gamepad and watched in Foxglove:
+Everything but the hardware, on virtual CAN, driven with a gamepad and watched in Foxglove.
+With the VCU's firmware driving it, and the logger and controller, it's the big sim:
+`nix run .#big-sim` from the repo root (`sim/README.md`). Without a VCU:
 
-    sudo tools/sil/setup_vcan.sh      # in kms-vcu: vcan_acc, vcan_inv, vcan_daq
+    sudo firmware/vcu/tools/sil/setup_vcan.sh   # from the repo root: vcan_acc, _inv, _daq, _sim
     nix run .#virtual-car             # -- --gamepad /dev/input/js1, --vcu, or --autodrive
 
 - `ksu_daq_plant`: the physics, kmslap's double-track model as it exports it (CasADi C in
   `plant/`, checked against kmslap's own runs). It takes the VCU's torque command to the
   inverter and sends what the inverter, wheel-speed sensors and VectorNav would. Its
   Foxglove server (port 8770) shows the car on the track's cones in 3D (`/plant/car`,
-  `/plant/track`, `/tf`) and its state (`/plant/state`). Without a VCU (`kms-vcu`'s SIL needs
-  an external-car mode first), the gamepad's throttle goes through the VCU's pedal map.
+  `/plant/track`, `/tf`) and its state (`/plant/state`). With `--to-vcu vcan_sim` it
+  drives the SIL VCU (the big sim); without a VCU, the gamepad's throttle goes through the
+  VCU's pedal map.
 - `ksu_daq_bms_sim`: the accumulator and its BMS, every cell from kmslap's pack model with
   some spread, following the plant's DC current; the Orion's frames and every cell voltage
-  and temperature, on the accumulator and DAQ buses.
+  and temperature, on the accumulator and DAQ buses. With `--acu` it also plays the ACU
+  (relays closed, precharge done).
 - `--autodrive`: kmslap's driver (its PathFollower with the LQR, ported) laps a lap plan
   kmslap exports (`plans/`, from `kmslap export-plan`): ac18 in 59.6 s without a cone, as
   kmslap's own run (the plan is 57.6 s). The racing line shows in the 3D view; lap times and

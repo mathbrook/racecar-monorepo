@@ -1,0 +1,106 @@
+# The big sim: the VCU's firmware (as a Linux program, the SIL) driving the virtual car, with
+# the car computer's logger and controller on the DAQ bus as on the car. One command:
+#
+#   nix run .#big-sim                       # autodrive laps ac18
+#   nix run .#big-sim -- --gamepad /dev/input/js0
+#   nix run .#big-sim -- --private --for 70 # no sudo, no Foxglove: a headless run
+#
+# The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
+# VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
+# accumulator, and for now the ACU too (always healthy). See README.md.
+{ writeShellApplication, iproute2, util-linux, ksu_daq, vcu-sil }:
+
+writeShellApplication {
+  name = "big-sim";
+  runtimeInputs = [ iproute2 util-linux ];
+  text = ''
+    buses=(vcan_acc vcan_inv vcan_daq vcan_sim)
+
+    usage() {
+      cat >&2 <<EOF
+    Usage: big-sim [--gamepad DEV] [--private] [--for SEC]
+
+      --gamepad DEV  drive with a gamepad instead of autodrive (kmslap's driver on ac18)
+      --private      make the buses in a private network namespace: no sudo, but nothing
+                     outside it (Foxglove) can reach the sim
+      --for SEC      stop after SEC seconds
+
+    Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
+    Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim).
+    EOF
+      exit 1
+    }
+
+    pad=""
+    private=0
+    duration=0
+    args=("$@")
+    while (( $# )); do
+      case "$1" in
+        --gamepad) [[ $# -ge 2 ]] || usage; pad=$2; shift 2 ;;
+        --private) private=1; shift ;;
+        --for) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage; duration=$2; shift 2 ;;
+        *) usage ;;
+      esac
+    done
+
+    have_buses() {
+      for bus in "''${buses[@]}"; do
+        ip link show "$bus" &>/dev/null || return 1
+      done
+    }
+
+    if (( private )) && [[ -z ''${BIG_SIM_IN_NS-} ]]; then
+      # Needs the vcan module loaded (sudo modprobe vcan, or boot.kernelModules on NixOS)
+      exec env BIG_SIM_IN_NS=1 unshare --user --map-root-user --net "$0" "''${args[@]}"
+    fi
+    if [[ -n ''${BIG_SIM_IN_NS-} ]]; then
+      for bus in "''${buses[@]}"; do
+        ip link add dev "$bus" type vcan
+        ip link set "$bus" txqueuelen 1000
+        ip link set up "$bus"
+      done
+    elif ! have_buses; then
+      echo "No ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh, or --private" >&2
+      exit 1
+    fi
+
+    dir=''${KSU_BIG_SIM_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/ksu-big-sim}
+    mkdir -p "$dir/recordings"
+
+    plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim)
+    if [[ -n $pad ]]; then
+      plant_args+=(--gamepad "$pad")
+    else
+      plant_args+=(--autodrive)
+    fi
+
+    # Each one's output, marked with who said it
+    run() {
+      local name=$1
+      shift
+      "$@" 2>&1 | sed -u "s/^/[$name] /" &
+    }
+
+    trap 'kill 0' EXIT
+    run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
+    run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
+    run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
+    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0
+    run plant ${ksu_daq}/bin/ksu_daq_plant "''${plant_args[@]}"
+
+    cat >&2 <<EOF
+
+    The big sim is running: the VCU's firmware drives the virtual car.
+      ws://localhost:8770  the car in 3D (a 3D panel, display frame "car" or "world"), /plant/state
+      ws://localhost:8765  the logger: everything on the DAQ bus, as on the car
+    Recordings: $dir/recordings. Ctrl-C stops it all.
+    EOF
+    if (( duration )); then
+      sleep "$duration"
+    else
+      wait
+    fi
+  '';
+  meta.description = "The VCU's firmware driving the virtual car, with the car computer's logger and controller";
+}

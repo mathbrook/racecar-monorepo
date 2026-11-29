@@ -1,0 +1,82 @@
+# The big sim
+
+The whole car on a laptop: the VCU's real firmware driving the virtual car, with the car
+computer's logger and controller on the DAQ bus, as on the car. No Teensy or car needed.
+
+    sudo firmware/vcu/tools/sil/setup_vcan.sh     # once per boot: vcan_acc, _inv, _daq, _sim
+    nix run .#big-sim                             # autodrive laps ac18
+    nix run .#big-sim -- --gamepad /dev/input/js0
+
+    nix run .#big-sim -- --private --for 70       # no sudo, no Foxglove: a headless run
+
+In Foxglove: `ws://localhost:8770` is the car in 3D and its state (`/plant/state`),
+`ws://localhost:8765` the logger (everything on the DAQ bus). Recordings go in
+`~/.local/state/ksu-big-sim/recordings`.
+
+## What runs
+
+| Process | From | Plays |
+|---|---|---|
+| `vcu-sil --driver vcan_sim` | `firmware/vcu` (`.#sil`) | the VCU: its firmware as a Linux program |
+| `ksu_daq_plant --to-vcu vcan_sim` | `software/daq` | the car's physics (kmslap's double-track model), the inverter's feedback, the driver (autodrive or a gamepad), and the dash's RTD button |
+| `ksu_daq_bms_sim --acu` | `software/daq` | the pack and its Orion BMS, and the ACU (always healthy) |
+| `ksu_daq_control` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor |
+| `ksu_daq` | `software/daq` | the logger |
+
+The pedals go plant -> VCU on `vcan_sim` (`firmware/vcu/lib/vcu_sim/sim_inputs.hpp`'s
+0x700). The VCU's torque command (M192) comes back to the plant on `vcan_inv`. Until the VCU
+is ready to drive, the driver holds the brake and presses RTD, and the car waits where it
+starts.
+
+`nix run ./software/daq#virtual-car` is still the car without a VCU (the gamepad's throttle
+through a pedal map, or autodrive's pedal straight to the motor).
+
+## The plan
+
+1. **Close the loop with the driver.** Done.
+2. **A check that laps the car**, in CI: a headless autodrive lap through the whole loop,
+   failing on a VCU fault, a dropout, cones, or a lap time too far from kmslap's.
+3. **Real device emulation instead of "always healthy"**: a Cascadia CM model (state machine,
+   enable lockout, command timeout, rolling counter, faults: M170/M171) and an ACU model
+   (precharge, the shutdown circuit). The same behaviour is written three times today
+   (`firmware/vcu/lib/vcu_sim/sim_car.cpp`, `firmware/vcu/renode/fakecar.py`, the plant);
+   this is where `protocols/DESIGN.md`'s "one emulation per device" starts.
+4. **A real controller**: slip-based traction control on the ceiling instead of a fixed
+   240 N m, and the VCU's supervisor enforcing it.
+5. **Generate the plant's data instead of committing it**: `software/daq`'s `plant/`,
+   `vehicle_params/` and `plans/` are kmslap exports committed by hand (`e2296c2`, plans
+   `-dirty`). Build them from `analysis/` in Nix, as the DBC is built from `protocols/can`.
+6. **4WD**: the plant only speaks Cascadia; DTI hub motors need their frames.
+
+## Progress
+
+### 2026-11-29: step 1 done
+
+- `ksu_daq_plant --to-vcu IF`: the driver's pedals to the VCU, the dash's RTD button, the
+  torque from the VCU, the car held until the VCU first goes ready to drive. Works with
+  `--autodrive` and `--gamepad`.
+- `ksu_daq_bms_sim --acu`: the ACU's shutdown status (relays closed) and precharge done,
+  every 96 ms, so the VCU runs without `--healthy-ts`. That flag fakes 450 V and 0 A every
+  100 ms inside the VCU, which would fight the plant's and the BMS's real values.
+- `nix run .#big-sim` (`sim/big-sim.nix`): the buses (or a private namespace), the five
+  processes, their output marked by who said it.
+- First lap, headless (`--private --for 72`): the controller in control (ceiling 240 N m),
+  the VCU ready to drive 2.2 s after power-up, **ac18 in 59.47 s, 0 cones**. For comparison
+  the plan is 57.64 s and autodrive without the VCU 59.10 s. The logger wrote a 6.5 MB MCAP.
+
+Not tried yet: the non-private run with Foxglove watching (needs the buses from
+`setup_vcan.sh`), and the gamepad through the VCU.
+
+### Found along the way
+
+- **Two packs.** The plant has its own pack model (605 V, SOC 1.000 at the start) and the
+  BMS sim another (SOC 0.90). The VCU's power loop sees the plant's voltage on M167 and the
+  BMS's current on 0x6B1. One pack should feed both: probably the BMS sim's, with the plant
+  taking its voltage from it.
+- **Torque tops out near 113 N m** on the straights. It's probably the VCU's 80 kW power
+  limit (EV.3.3.1) at speed; check it against the plan's torque before step 2 sets the lap
+  time tolerance.
+- **Steering** goes to the VCU at the middle (2048 counts): the VCU only reports it, and it
+  isn't calibrated.
+- **Same car?** The SIL and daq are both built for the default vehicle (`rwd_emrax`).
+  Nothing checks that they match yet.

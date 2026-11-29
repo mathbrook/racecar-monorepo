@@ -30,6 +30,7 @@
 #include <getopt.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cmath>
@@ -71,6 +72,7 @@ struct Options {
   std::string inv = "vcan_inv";
   std::string daq = "vcan_daq";
   bool torque_from_gamepad = false;
+  std::string to_vcu;  // the VCU's sim inputs interface: drive it instead of the motor
   bool autodrive = false;
   std::string plan;  // default plans/<track>_<vehicle>.json
   std::string lateral;  // override the plan's: lqr or pid
@@ -87,6 +89,9 @@ void usage(const char* program, std::ostream& out) {
       << "      --daq IF              the DAQ bus (default vcan_daq)\n"
       << "      --gamepad DEV         drive with a gamepad (e.g. /dev/input/js0): steering, brake\n"
       << "      --torque-from-gamepad its throttle through the VCU's pedal map, without a VCU\n"
+      << "      --to-vcu IF           drive a VCU (its SIL's --driver IF, e.g. vcan_sim): the pedals\n"
+      << "                            go to it, the dash's RTD button too, and the torque is its\n"
+      << "                            command; the car waits for ready to drive\n"
       << "      --autodrive           lap the track on its own: kmslap's driver on its lap plan\n"
       << "      --plan FILE           the lap plan (default plans/<track>_" KSU_VEHICLE ".json)\n"
       << "      --lateral MODE        the driver's steering feedback: lqr or pid (default the plan's)\n"
@@ -107,7 +112,7 @@ bool parse(const char* text, T& out) {
   return err == std::errc() && end == view.data() + view.size();
 }
 
-enum Long { Inv = 1000, Daq, Pad, TorquePad, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
+enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
             Host };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
@@ -116,6 +121,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"daq", required_argument, nullptr, Daq},
     {"gamepad", required_argument, nullptr, Pad},
     {"torque-from-gamepad", no_argument, nullptr, TorquePad},
+    {"to-vcu", required_argument, nullptr, ToVcu},
     {"autodrive", no_argument, nullptr, Autodrive},
     {"plan", required_argument, nullptr, PlanOpt},
     {"lateral", required_argument, nullptr, Lateral},
@@ -140,6 +146,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case Daq: o.daq = optarg; break;
       case Pad: o.gamepad = optarg; break;
       case TorquePad: o.torque_from_gamepad = true; break;
+      case ToVcu: o.to_vcu = optarg; break;
       case Autodrive: o.autodrive = true; break;
       case PlanOpt: o.plan = optarg; break;
       case Lateral:
@@ -170,8 +177,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       return std::nullopt;
     }
   }
-  if (optind < argc || (o.torque_from_gamepad && o.gamepad.empty())) {
-    std::cerr << argv[0] << ": " << (optind < argc ? "unexpected arguments" : "--torque-from-gamepad needs --gamepad")
+  if (optind < argc || (o.torque_from_gamepad && (o.gamepad.empty() || !o.to_vcu.empty()))) {
+    std::cerr << argv[0] << ": "
+              << (optind < argc         ? "unexpected arguments"
+                  : o.gamepad.empty()   ? "--torque-from-gamepad needs --gamepad"
+                                        : "--torque-from-gamepad is for no VCU: not with --to-vcu")
               << "\n";
     exit_code = 2;
     return std::nullopt;
@@ -189,6 +199,23 @@ uint64_t realtime_ns() {
   timespec ts{};
   clock_gettime(CLOCK_REALTIME, &ts);
   return uint64_t(ts.tv_sec) * 1'000'000'000u + uint64_t(ts.tv_nsec);
+}
+
+// The VCU SIL's driver frame (kms-vcu lib/vcu_sim/sim_inputs.hpp, SIM_DRIVER_INPUTS): throttle
+// and brake 0..10000 of their travel, steering in raw counts, the BSPD bit, little endian.
+// Steering sits at the middle: the VCU only reports it, and it isn't calibrated
+constexpr uint32_t kSimDriverInputs = 0x700;
+constexpr uint16_t kSteeringRawCenter = 2048;
+
+std::array<uint8_t, 8> sim_driver_inputs(double throttle, double brake) {
+  const auto travel = [](double t) { return uint16_t(std::lround(std::clamp(t, 0.0, 1.0) * 10000)); };
+  const uint16_t words[3] = {travel(throttle), travel(brake), kSteeringRawCenter};
+  std::array<uint8_t, 8> out{};
+  for (int i = 0; i < 3; ++i) {
+    out[size_t(2 * i)] = uint8_t(words[i]);
+    out[size_t(2 * i + 1)] = uint8_t(words[i] >> 8);
+  }
+  return out;
 }
 
 // Encoders without clamping wrap; keep each value in its signal's range first
@@ -478,7 +505,15 @@ int main(int argc, char** argv) {
   // The VCU's latest torque command, 0 unless it enables the inverter
   std::atomic<double> vcu_torque{0};
   std::atomic<uint64_t> vcu_frames{0};
+  // Its state machine from vcu_status (sent on every bus), -1 until heard
+  std::atomic<int> vcu_state{-1};
   SocketCanReader reader(o.inv, [&](const CanFrame& f) {
+    if (!f.extended && f.id == CAN_FRAMES_VCU_STATUS_FRAME_ID && f.len >= CAN_FRAMES_VCU_STATUS_LENGTH) {
+      can_frames_vcu_status_t m{};
+      if (can_frames_vcu_status_unpack(&m, f.data.data(), f.len) == 0) {
+        vcu_state.store(m.vcu_statemachine_state);
+      }
+    }
 #ifdef CAN_FRAMES_M192_COMMAND_MESSAGE_FRAME_ID
     if (!f.extended && f.id == CAN_FRAMES_M192_COMMAND_MESSAGE_FRAME_ID && f.len == 8) {
       can_frames_m192_command_message_t m{};
@@ -502,6 +537,14 @@ int main(int argc, char** argv) {
 #endif
 
   CanOut can_out(o.inv, o.daq);
+  // With --to-vcu, the driver's side of a VCU: its sim inputs, and the dash on the inverter bus
+  std::unique_ptr<SocketCanSender> vcu_inputs, dash;
+  if (!o.to_vcu.empty()) {
+    vcu_inputs = std::make_unique<SocketCanSender>(o.to_vcu);
+    dash = std::make_unique<SocketCanSender>(o.inv);
+    spdlog::info("driving the VCU: its inputs on {}, the dash on {}", o.to_vcu, o.inv);
+  }
+  bool vcu_ready = false, ever_ready = false;
   std::unique_ptr<Gamepad> pad;
   if (!o.gamepad.empty()) {
     pad = std::make_unique<Gamepad>(o.gamepad);
@@ -581,19 +624,52 @@ int main(int argc, char** argv) {
       in[size_t(s->steer)] = cmd.steering_wheel / steer_ratio;
       in[size_t(s->brake_torque)] = cmd.brake * max_brake;
       in[size_t(s->torque_cmd)] = cmd.pedal * plan->peak_torque;
+      throttle = cmd.pedal;
+      brake = cmd.brake;
     } else {
       in[size_t(s->steer)] = steer * kSteeringWheelMax / steer_ratio;
       in[size_t(s->brake_torque)] = brake * max_brake;
       in[size_t(s->torque_cmd)] = o.torque_from_gamepad ? throttle * kPedalMapNm : vcu_torque.load();
     }
 
-    for (int i = 0; i < substeps; ++i) {
-      if (!plant->step()) {
-        spdlog::critical("the plant's step failed");
-        return 1;
+    // Driving a VCU: the pedals go to it and the motor gets its torque. Until it's ready to
+    // drive (and whenever it drops out), the driver holds the brake and presses RTD
+    if (vcu_inputs) {
+      const bool ready = vcu_state.load() == 4;  // READY_TO_DRIVE
+      if (ready != vcu_ready) {
+        spdlog::info("t {:.2f} s: the VCU {} ready to drive (state {})", sim_time, ready ? "is" : "is no longer",
+                     vcu_state.load());
+        vcu_ready = ready;
+        ever_ready = ever_ready || ready;
+      }
+      if (!ready) {
+        throttle = 0;
+        brake = 0.6;
+        in[size_t(s->brake_torque)] = ever_ready ? max_brake : 0;
+      }
+      in[size_t(s->torque_cmd)] = vcu_torque.load();
+      if (tick % 10 == 0) {
+        vcu_inputs->send(kSimDriverInputs, false, sim_driver_inputs(throttle, brake).data(), 8);
+      }
+      if (tick % 100 == 0) {
+        can_frames_dash_buttons_t d{};
+        d.dash_button5status = ready ? 0 : 1;
+        uint8_t data[8];
+        dash->send(CAN_FRAMES_DASH_BUTTONS_FRAME_ID, false, data,
+                   uint8_t(can_frames_dash_buttons_pack(data, &d, sizeof(data))));
       }
     }
-    sim_time += substeps * plant->dt();
+
+    // Driving a VCU, the car holds where it starts until the VCU first lets it go
+    if (!vcu_inputs || ever_ready) {
+      for (int i = 0; i < substeps; ++i) {
+        if (!plant->step()) {
+          spdlog::critical("the plant's step failed");
+          return 1;
+        }
+      }
+      sim_time += substeps * plant->dt();
+    }
 
     const auto& x = plant->state();
     const auto& y = plant->outputs();

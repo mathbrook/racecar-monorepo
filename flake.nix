@@ -42,6 +42,12 @@
         os-virtual = os.packages.${system}.virtual;
       } // prefixed "daq" daq.checks.${system};
 
+      # The VCU's firmware driving the virtual car: `nix run .#big-sim` (sim/README.md)
+      packages.${system}.big-sim = pkgs.callPackage ./sim/big-sim.nix {
+        inherit (daq.packages.${system}) ksu_daq;
+        vcu-sil = vcu.packages.${system}.sil;
+      };
+
       # Repo-wide tools. Each project's own devshell is in its directory.
       devShells.${system}.default = pkgs.mkShell {
         packages = [ pkgs.git-lfs pkgs.actionlint pkgs.git-filter-repo pkgs.gitleaks ];

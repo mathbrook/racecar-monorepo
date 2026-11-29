@@ -10,6 +10,10 @@
 //
 // The pack current is fixed (--current) or the inverter's DC bus current (--current-from),
 // which the plant node sends on a virtual car.
+//
+// With --acu it also stands in for the ACU, for a VCU on the virtual car: the IMD and BMS
+// relays closed (0x06A) and precharge done (0x069), every 96 ms. Always healthy for now;
+// the shutdown circuit and precharge aren't modelled.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
 #include "ksu_daq/models/pack.hpp"
@@ -71,6 +75,7 @@ struct Options {
   double resistance_sd = 0.035;
   double cooling_sd = 0.10;
   double soc_sd = 0.002;
+  bool acu = false;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -89,6 +94,7 @@ void usage(const char* program, std::ostream& out) {
       << "      --cooling-sd F        cell cooling spread (default 0.10; from another pack)\n"
       << "      --soc-sd F            starting charge spread (default 0.002)\n"
       << "      --no-spread           identical cells: the pack is exactly kmslap's lumped one\n"
+      << "      --acu                 also be the ACU: relays closed, precharge done\n"
       << "  -h, --help                show this help\n";
 }
 
@@ -99,7 +105,7 @@ bool parse(const char* text, T& out) {
   return err == std::errc() && end == view.data() + view.size();
 }
 
-enum Long { Params = 1000, Current, CurrentFrom, Soc, Temp, Sensors, Seed, CapSd, ResSd, CoolSd, SocSd, NoSpread };
+enum Long { Params = 1000, Current, CurrentFrom, Soc, Temp, Sensors, Seed, CapSd, ResSd, CoolSd, SocSd, NoSpread, Acu };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -116,6 +122,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"cooling-sd", required_argument, nullptr, CoolSd},
     {"soc-sd", required_argument, nullptr, SocSd},
     {"no-spread", no_argument, nullptr, NoSpread},
+    {"acu", no_argument, nullptr, Acu},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0},
   };
@@ -168,6 +175,9 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         break;
       case NoSpread:
         o.capacity_sd = o.resistance_sd = o.cooling_sd = o.soc_sd = 0;
+        break;
+      case Acu:
+        o.acu = true;
         break;
       case 'h':
         usage(argv[0], std::cout);
@@ -331,6 +341,25 @@ void send_summary(Bus& bus, const Pack& pack, bool with_soc) {
   }
 }
 
+// The ACU with nothing wrong: both shutdown relays closed, the IMD at its normal 10 Hz and
+// ~5%, precharge done
+void send_acu(Bus& bus) {
+  uint8_t data[8];
+  can_frames_acu_shutdown_status_t s{};
+  s.acu_imd_relay_state = 1;
+  s.acu_bms_relay_state = 1;
+  s.acu_imd_gpio_state = 1;
+  s.acu_bms_gpio_state = 1;
+  s.acu_imd_pwm_frequency = 10;
+  s.acu_imd_pwm_duty = 5;
+  bus.send(CAN_FRAMES_ACU_SHUTDOWN_STATUS_FRAME_ID, data,
+           static_cast<uint8_t>(can_frames_acu_shutdown_status_pack(data, &s, sizeof(data))));
+  can_frames_precharge_status_t p{};
+  p.precharge_state = 2;  // online
+  bus.send(CAN_FRAMES_PRECHARGE_STATUS_FRAME_ID, data,
+           static_cast<uint8_t>(can_frames_precharge_status_pack(data, &p, sizeof(data))));
+}
+
 void send_charge_limit(Bus& bus, const Pack& pack) {
   uint8_t data[8];
   can_frames_msgid_0_x1806_e5_f4_t m{};
@@ -467,6 +496,9 @@ int main(int argc, char** argv) {
     send_summary(bus, pack, tick % 12 == 0);
     if (tick % 100 == 0) {
       send_charge_limit(bus, pack);
+    }
+    if (o.acu && tick % 12 == 0) {
+      send_acu(bus);
     }
     // Every cell frame once per kCellFramesTicks ticks, a few each tick
     const int frames = voltage_groups + temp_groups;
