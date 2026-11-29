@@ -249,6 +249,25 @@ TEST_CASE("a bad frame from the Pi hands control back at once") {
   }
 }
 
+TEST_CASE("a bad frame hands control back even with a good one right behind "
+          "it, before the next tick") {
+  Car car;
+  FakePi pi;
+  pi.ceiling_nm = 60;
+  pi_in_control(car, pi);
+  pi.run(car, 25);
+
+  uint8_t d[8];
+  pi_frame::encode(d, pi.ceiling_nm, true, pi.counter++);
+  d[7] ^= 1;
+  car.pi_frame(d);
+  pi_frame::encode(d, pi.ceiling_nm, true, pi.counter++);
+  car.pi_frame(d);
+  car.run_for(1);
+  CHECK(car.vcu.pi.get_mode() == PiSupervisor::LOCAL_CONTROL);
+  CHECK(car.vcu.pi.rejected_frames() == 1);
+}
+
 TEST_CASE("losing up to two frames in a row is fine, three is too many") {
   Car car;
   FakePi pi;

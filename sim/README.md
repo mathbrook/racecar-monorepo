@@ -41,6 +41,9 @@ through a pedal map, or autodrive's pedal straight to the motor).
 
 ## The plan
 
+**Autodrive is the driver.** The gamepad works but the car is undriveable by hand with
+one (tried 2026-11-29), so it stays a novelty. Everything below is judged by autodrive laps.
+
 1. **Close the loop with the driver.** Done.
 2. **A check that laps the car**, in CI: a headless autodrive lap through the whole loop,
    failing on a VCU fault, a dropout, cones, or a lap time too far from kmslap's.
@@ -85,6 +88,14 @@ Not tried yet: the non-private run with Foxglove watching (needs the buses from
   (`/plant/fix`) for a Map panel, and the pedals and the VCU's state in `/plant/state`.
 - `sim/big-sim.layout.json`: the Foxglove layout above. The road was checked by drawing the
   same triangles top-down; the layout hasn't been opened in Foxglove yet.
+
+### 2026-11-29: a bug the sim's neighbour found
+
+The daq VM test (the controller against the SIL's supervisor) failed once in CI: a bad
+frame from the Pi, with the controller's next good frame behind it before the VCU's next
+tick, left the Pi in control. `PiSupervisor::reject()` cleared the healthy run, but the good
+frame started it again before `step()` looked. A rejection now latches until the next
+step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
 
 ### Found along the way
 

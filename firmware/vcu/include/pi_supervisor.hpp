@@ -115,8 +115,9 @@ private:
   // Which command the Pi's sending. Changing over starts its healthy run
   // afresh
   command source = CEILING;
-  // Its healthy run started afresh in control (it changed command): drop
-  // to local control at the next step, to earn it back
+  // Its healthy run started afresh since the last step (a bad frame, or it
+  // changed command): drop to local control at the next step, to earn it
+  // back, whatever good frames came in between
   bool restarted = false;
   double full_scale = MAX_TORQUE_LIMIT_NM;
   double pi_ceiling = 0;

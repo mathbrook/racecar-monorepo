@@ -52,7 +52,9 @@ void encode_motors(uint8_t out[8], const double motor_nm[MOTORS], bool engage,
 
 void PiSupervisor::reject(reason r) {
   why = r;
-  healthy_run = false; // drops control in step(), and restarts the clock
+  healthy_run = false; // restarts the clock
+  // Drops control at the next step, even if a good frame comes before it
+  restarted = true;
   if (rejected < 255)
     rejected++;
 }
@@ -84,7 +86,7 @@ bool PiSupervisor::accept(command c, bool values_ok, uint8_t counter,
 
   // A change of command (ceiling to per-motor, or back) is earned afresh too
   if (after_silence || c != source) {
-    restarted = healthy_run;
+    restarted |= healthy_run;
     healthy_run = false;
   }
   source = c;
