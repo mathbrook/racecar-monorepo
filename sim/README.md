@@ -7,7 +7,13 @@ computer's logger and controller on the DAQ bus, as on the car. No Teensy or car
     nix run .#big-sim                             # autodrive laps ac18
     nix run .#big-sim -- --gamepad                # the first gamepad plugged in, or --gamepad DEV
 
+    nix run .#big-sim -- --laps 1 --lap-window 58:61   # one lap, then PASS or FAIL
     nix run .#big-sim -- --private --for 70       # no sudo, no Foxglove: a headless run
+
+`--laps N` is the lap check: N autodrive laps, then the exit status says whether they were
+clean (the VCU ready to drive within 15 s and never dropping out, no cones, every lap inside
+`--lap-window`). Foxglove works during it as during any run, so you can watch the laps. CI
+runs one lap on every change to the firmware, daq, the DBC or `sim/`.
 
 With a gamepad: left stick steers, R2 throttle, L2 brake, button 1 (circle on a
 PlayStation pad) back to the start. A DualSense (PS5) works as it is: its axes are the
@@ -19,7 +25,13 @@ WebSocket), then Layout, Import from file: `sim/big-sim.layout.json`. You get a 
 on the car, the whole track from above, the car on a satellite map (the track sits at its
 real place on the earth), speed, the pedals, the VCU's torque command against the motor's,
 the DC bus, and the VCU's state. `ws://localhost:8765` is the logger instead: everything on
-the DAQ bus, as on the car. Recordings go in `~/.local/state/ksu-big-sim/recordings`.
+the DAQ bus, as on the car.
+
+Every run records to `~/.local/state/ksu-big-sim/recordings`: the logger's MCAP (the DAQ
+bus) and the plant's (`plant_<time>.mcap`: the 3D scene, the map, its state). Open the
+plant's in Foxglove with the same layout to watch a run again. CI uploads both from its
+lap as an artifact (`big-sim-lap-<commit>`, on the run's Summary page), so a CI lap can
+be watched the same way.
 
 ## What runs
 
@@ -46,7 +58,7 @@ one (tried 2026-11-29), so it stays a novelty. Everything below is judged by aut
 
 1. **Close the loop with the driver.** Done.
 2. **A check that laps the car**, in CI: a headless autodrive lap through the whole loop,
-   failing on a VCU fault, a dropout, cones, or a lap time too far from kmslap's.
+   failing on a VCU fault, a dropout, cones, or a lap time too far from kmslap's. Done.
 3. **Real device emulation instead of "always healthy"**: a Cascadia CM model (state machine,
    enable lockout, command timeout, rolling counter, faults: M170/M171) and an ACU model
    (precharge, the shutdown circuit). The same behaviour is written three times today
@@ -96,6 +108,16 @@ frame from the Pi, with the controller's next good frame behind it before the VC
 tick, left the Pi in control. `PiSupervisor::reject()` cleared the healthy run, but the good
 frame started it again before `step()` looked. A rejection now latches until the next
 step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
+
+### 2026-11-29: step 2 done
+
+- `ksu_daq_plant --laps N [--lap-window MIN:MAX]`: stops after N autodrive laps and exits 1
+  with the reasons if any wasn't clean. `--record FILE` writes its Foxglove channels to an
+  MCAP.
+- `big-sim --laps N`: the same through the whole loop, and every run records the plant.
+- CI: `.github/workflows/_sim.yml`, one lap of ac18 in 58-61 s, the recordings uploaded.
+- Locally: 59.50 s, PASS; with the window 50-55 s, FAIL and exit 1. Runs agree within
+  0.03 s (59.47, 59.48, 59.50).
 
 ### Found along the way
 

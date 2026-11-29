@@ -32,12 +32,14 @@ jobs:
       daq: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.daq == 'true' }}
       os: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.os == 'true' }}
       analysis: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.analysis == 'true' }}
+      sim: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.sim == 'true' }}
     steps:
       - uses: actions/checkout@v4
       # A project's filter lists everything it builds from, so a change runs
       # the projects downstream of it too: vcu takes the DBC (its can_lib) and
       # firmware/common, daq the DBC and the SIL VCU, os the DBC and daq,
-      # analysis the DBC and daq (the logger's schema for its simulated logs).
+      # analysis the DBC and daq (the logger's schema for its simulated logs), sim
+      # the SIL VCU and daq together.
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -76,6 +78,16 @@ jobs:
               - 'firmware/vcu/lib/vcu_control/**'
               - 'protocols/can/**'
               - 'software/daq/**'
+            sim:
+              - *ci
+              - '.github/workflows/_sim.yml'
+              - 'sim/**'
+              - 'flake.nix'
+              - 'flake.lock'
+              - 'firmware/vcu/**'
+              - 'firmware/common/**'
+              - 'software/daq/**'
+              - 'protocols/can/**'
 
   can:
     needs: changes
@@ -105,11 +117,16 @@ jobs:
     if: needs.changes.outputs.analysis == 'true'
     uses: ./.github/workflows/_analysis.yml
 
+  sim:
+    needs: changes
+    if: needs.changes.outputs.sim == 'true'
+    uses: ./.github/workflows/_sim.yml
+
   # Passes when every project that ran passed (skipped ones count as passing),
   # so branch protection can require just this.
   ci-ok:
     if: always()
-    needs: [changes, can, vcu, daq, os, analysis]
+    needs: [changes, can, vcu, daq, os, analysis, sim]
     runs-on: ubuntu-latest
     steps:
       - name: Every project that ran passed

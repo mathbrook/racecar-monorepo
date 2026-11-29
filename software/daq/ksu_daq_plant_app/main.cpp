@@ -23,6 +23,7 @@
 #include "can_frames.h"
 
 #include <foxglove/channel.hpp>
+#include <foxglove/mcap.hpp>
 #include <foxglove/messages.hpp>
 #include <foxglove/server.hpp>
 #include <nlohmann/json.hpp>
@@ -44,6 +45,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #ifndef KSU_VEHICLE
 #define KSU_VEHICLE "unknown"
@@ -81,6 +83,9 @@ struct Options {
   int steer_axis = 0, throttle_axis = 5, brake_axis = 2, reset_button = 1;
   std::string host = "0.0.0.0";
   uint16_t port = 8770;
+  int laps = 0;  // with autodrive: stop after this many, passing or failing
+  double lap_min = 0, lap_max = 1e9;
+  std::string record;  // an MCAP of the Foxglove channels
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -96,6 +101,11 @@ void usage(const char* program, std::ostream& out) {
       << "      --autodrive           lap the track on its own: kmslap's driver on its lap plan\n"
       << "      --plan FILE           the lap plan (default plans/<track>_" KSU_VEHICLE ".json)\n"
       << "      --lateral MODE        the driver's steering feedback: lqr or pid (default the plan's)\n"
+      << "      --laps N              with --autodrive: stop after N laps, exit 0 if they were clean: the\n"
+      << "                            VCU (with --to-vcu) ready to drive within 15 s and never dropping\n"
+      << "                            out, no cones, every lap inside --lap-window\n"
+      << "      --lap-window MIN:MAX  the lap times --laps accepts, s\n"
+      << "      --record FILE         also write the Foxglove channels to an MCAP\n"
       << "      --steer-axis N        (default 0)   --throttle-axis N (default 5)\n"
       << "      --brake-axis N        (default 2)   --reset-button N  (default 1: back to the start)\n"
       << "      --plant FILE          the plant layout (default the " KSU_VEHICLE " build's)\n"
@@ -114,7 +124,7 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
-            Host };
+            Host, LapsOpt, LapWindow, Record };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -135,6 +145,9 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"track", required_argument, nullptr, TrackOpt},
     {"host", required_argument, nullptr, Host},
     {"port", required_argument, nullptr, 'p'},
+    {"laps", required_argument, nullptr, LapsOpt},
+    {"lap-window", required_argument, nullptr, LapWindow},
+    {"record", required_argument, nullptr, Record},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0},
   };
@@ -162,6 +175,15 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case Params: o.params = optarg; break;
       case TrackOpt: o.track = optarg; break;
       case Host: o.host = optarg; break;
+      case LapsOpt: ok = parse(optarg, o.laps) && o.laps > 0; break;
+      case LapWindow: {
+        const std::string_view w(optarg);
+        const auto colon = w.find(':');
+        ok = colon != std::string_view::npos && parse(std::string(w.substr(0, colon)).c_str(), o.lap_min) &&
+             parse(std::string(w.substr(colon + 1)).c_str(), o.lap_max) && o.lap_min < o.lap_max;
+        break;
+      }
+      case Record: o.record = optarg; break;
       case 'p': ok = parse(optarg, o.port); break;
       case 'h':
         usage(argv[0], std::cout);
@@ -184,6 +206,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
                   : o.gamepad.empty()   ? "--torque-from-gamepad needs --gamepad"
                                         : "--torque-from-gamepad is for no VCU: not with --to-vcu")
               << "\n";
+    exit_code = 2;
+    return std::nullopt;
+  }
+  if (o.laps > 0 && !o.autodrive) {
+    std::cerr << argv[0] << ": --laps needs --autodrive\n";
     exit_code = 2;
     return std::nullopt;
   }
@@ -606,6 +633,19 @@ int main(int argc, char** argv) {
     spdlog::critical("Foxglove server on {}:{}: {}", o.host, o.port, foxglove::strerror(server.error()));
     return 1;
   }
+  // The same channels into an MCAP, to watch a run again (or a CI run) in Foxglove
+  std::optional<foxglove::McapWriter> recording;
+  if (!o.record.empty()) {
+    foxglove::McapWriterOptions mcap_options;
+    mcap_options.path = o.record;
+    auto writer = foxglove::McapWriter::create(mcap_options);
+    if (!writer.has_value()) {
+      spdlog::critical("{}: {}", o.record, foxglove::strerror(writer.error()));
+      return 1;
+    }
+    recording.emplace(std::move(*writer));
+    spdlog::info("recording to {}", o.record);
+  }
   auto track_channel = foxglove::messages::SceneUpdateChannel::create("/plant/track");
   auto car_channel = foxglove::messages::SceneUpdateChannel::create("/plant/car");
   auto tf_channel = foxglove::messages::FrameTransformChannel::create("/tf");
@@ -633,8 +673,12 @@ int main(int argc, char** argv) {
   int laps_seen = 0;
   double lap_start = 0;
   std::set<size_t> cones_hit;
+  // With --laps: what was wrong with the run, and whether it's over
+  constexpr uint64_t kReadyWithinTicks = 15'000;
+  std::vector<std::string> failures;
+  bool finished = false;
   int sig = 0;
-  while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
+  while (!finished && (sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
     next += kTickNs;
     const timespec wake{time_t(next / 1'000'000'000), long(next % 1'000'000'000)};
     clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
@@ -685,8 +729,17 @@ int main(int argc, char** argv) {
       if (ready != vcu_ready) {
         spdlog::info("t {:.2f} s: the VCU {} ready to drive (state {})", sim_time, ready ? "is" : "is no longer",
                      vcu_state.load());
+        if (!ready && ever_ready) {
+          failures.push_back(fmt::format("the VCU dropped out of ready to drive at {:.2f} s (state {})", sim_time,
+                                         vcu_state.load()));
+        }
         vcu_ready = ready;
         ever_ready = ever_ready || ready;
+      }
+      if (o.laps > 0 && !ever_ready && tick >= kReadyWithinTicks) {
+        failures.push_back(fmt::format("the VCU wasn't ready to drive within {} s (state {})",
+                                       kReadyWithinTicks / 1000, vcu_state.load()));
+        finished = true;
       }
       if (!ready) {
         throttle = 0;
@@ -727,7 +780,18 @@ int main(int argc, char** argv) {
       if (driver && driver->laps_done() > laps_seen) {
         laps_seen = driver->laps_done();
         const double crossed = driver->lap_times().back();
-        spdlog::info("lap {}: {:.2f} s, {} cones", laps_seen, crossed - lap_start, cones_hit.size());
+        const double lap_time = crossed - lap_start;
+        spdlog::info("lap {}: {:.2f} s, {} cones", laps_seen, lap_time, cones_hit.size());
+        if (o.laps > 0) {
+          if (!cones_hit.empty()) {
+            failures.push_back(fmt::format("lap {}: {} cones", laps_seen, cones_hit.size()));
+          }
+          if (lap_time < o.lap_min || lap_time > o.lap_max) {
+            failures.push_back(fmt::format("lap {}: {:.2f} s, outside {:.2f}-{:.2f} s", laps_seen, lap_time,
+                                           o.lap_min, o.lap_max));
+          }
+          finished = laps_seen >= o.laps;
+        }
         lap_start = crossed;
         cones_hit.clear();
       }
@@ -783,8 +847,27 @@ int main(int argc, char** argv) {
     ++tick;
   }
 
-  spdlog::info("{}: stopping", strsignal(sig));
+  if (finished) {
+    spdlog::info("stopping after {} laps", laps_seen);
+  } else {
+    spdlog::info("{}: stopping", strsignal(sig));
+  }
   reader.stop();
   server->stop();
-  return 0;
+  if (recording) {
+    recording->close();
+  }
+  if (o.laps == 0) {
+    return 0;
+  }
+  if (!finished) {
+    failures.push_back(fmt::format("stopped after {} of {} laps", laps_seen, o.laps));
+  }
+  for (const auto& f : failures) {
+    spdlog::error("FAIL: {}", f);
+  }
+  if (failures.empty()) {
+    spdlog::info("PASS: {} laps, clean", laps_seen);
+  }
+  return failures.empty() ? 0 : 1;
 }

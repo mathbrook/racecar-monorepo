@@ -4,6 +4,7 @@
 #   nix run .#big-sim                       # autodrive laps ac18
 #   nix run .#big-sim -- --gamepad          # the first gamepad plugged in
 #   nix run .#big-sim -- --private --for 70 # no sudo, no Foxglove: a headless run
+#   nix run .#big-sim -- --laps 1           # one lap, then pass or fail (CI runs this)
 #
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
@@ -18,7 +19,7 @@ writeShellApplication {
 
     usage() {
       cat >&2 <<EOF
-    Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC]
+    Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -27,9 +28,13 @@ writeShellApplication {
       --private      make the buses in a private network namespace: no sudo, but nothing
                      outside it (Foxglove) can reach the sim
       --for SEC      stop after SEC seconds
+      --laps N       autodrive N laps, then stop: exit 0 if they were clean (the VCU ready
+                     to drive and staying so, no cones, every lap inside --lap-window)
+      --lap-window MIN:MAX  the lap times --laps accepts, s
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
-    Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim).
+    Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
+    (the DAQ bus) and the plant's (its Foxglove channels), to watch again in Foxglove.
     EOF
       exit 1
     }
@@ -37,6 +42,8 @@ writeShellApplication {
     pad=""
     private=0
     duration=0
+    laps=0
+    lap_window=""
     args=("$@")
     while (( $# )); do
       case "$1" in
@@ -44,9 +51,15 @@ writeShellApplication {
           if [[ $# -ge 2 && $2 != --* ]]; then pad=$2; shift 2; else pad=auto; shift; fi ;;
         --private) private=1; shift ;;
         --for) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage; duration=$2; shift 2 ;;
+        --laps) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || usage; laps=$2; shift 2 ;;
+        --lap-window) [[ $# -ge 2 ]] || usage; lap_window=$2; shift 2 ;;
         *) usage ;;
       esac
     done
+    if (( laps )) && [[ -n $pad ]]; then
+      echo "--laps is for autodrive, not with --gamepad" >&2
+      exit 1
+    fi
 
     have_buses() {
       for bus in "''${buses[@]}"; do
@@ -87,6 +100,11 @@ writeShellApplication {
     else
       plant_args+=(--autodrive)
     fi
+    plant_args+=(--record "$dir/recordings/plant_$(date +%Y-%m-%d_%H-%M-%S).mcap")
+    if (( laps )); then
+      plant_args+=(--laps "$laps")
+      [[ -z $lap_window ]] || plant_args+=(--lap-window "$lap_window")
+    fi
 
     # Each one's output, marked with who said it
     run() {
@@ -95,20 +113,27 @@ writeShellApplication {
       "$@" 2>&1 | sed -u "s/^/[$name] /" &
     }
 
-    trap 'kill 0' EXIT
+    # Everything this started, when it ends; the script itself keeps its own exit status
+    trap 'trap "" TERM; kill 0' EXIT
     run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
     run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0
-    run plant ${ksu_daq}/bin/ksu_daq_plant "''${plant_args[@]}"
 
     cat >&2 <<EOF
 
     The big sim is running: the VCU's firmware drives the virtual car.
-      ws://localhost:8770  the car in 3D (a 3D panel, display frame "car" or "world"), /plant/state
+      ws://localhost:8770  the car, the track and its state (layout: sim/big-sim.layout.json)
       ws://localhost:8765  the logger: everything on the DAQ bus, as on the car
     Recordings: $dir/recordings. Ctrl-C stops it all.
     EOF
+    if (( laps )); then
+      # The plant decides: it stops after the laps, passing or failing
+      status=0
+      ( set -o pipefail; ${ksu_daq}/bin/ksu_daq_plant "''${plant_args[@]}" 2>&1 | sed -u "s/^/[plant] /" ) || status=$?
+      exit "$status"
+    fi
+    run plant ${ksu_daq}/bin/ksu_daq_plant "''${plant_args[@]}"
     if (( duration )); then
       sleep "$duration"
     else
