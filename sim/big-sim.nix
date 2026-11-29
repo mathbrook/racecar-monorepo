@@ -9,11 +9,11 @@
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
 # accumulator, and for now the ACU too (always healthy). See README.md.
-{ writeShellApplication, iproute2, util-linux, ksu_daq, vcu-sil }:
+{ writeShellApplication, iproute2, util-linux, procps, ksu_daq, vcu-sil }:
 
 writeShellApplication {
   name = "big-sim";
-  runtimeInputs = [ iproute2 util-linux ];
+  runtimeInputs = [ iproute2 util-linux procps ];
   text = ''
     buses=(vcan_acc vcan_inv vcan_daq vcan_sim)
 
@@ -113,8 +113,10 @@ writeShellApplication {
       "$@" 2>&1 | sed -u "s/^/[$name] /" &
     }
 
-    # Everything this started, when it ends; the script itself keeps its own exit status
-    trap 'trap "" TERM; kill 0' EXIT
+    # Everything this started, when it ends. Its own children only: not `kill 0`, whose
+    # process group can hold whatever called this (a CI runner's step, a script). Ctrl-C
+    # reaches them all anyway, from the terminal
+    trap 'pkill -P $$ 2>/dev/null || true' EXIT
     run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0

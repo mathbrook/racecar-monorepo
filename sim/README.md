@@ -118,6 +118,8 @@ step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
 - CI: `.github/workflows/_sim.yml`, one lap of ac18 in 58-61 s, the recordings uploaded.
 - Locally: 59.50 s, PASS; with the window 50-55 s, FAIL and exit 1. Runs agree within
   0.03 s (59.47, 59.48, 59.50).
+- First CI lap: 59.46 s, PASS, but the job died: the launcher's cleanup was `kill 0`, which
+  took the runner's step shell (same process group) with it. It kills its own children now.
 
 ### Found along the way
 
