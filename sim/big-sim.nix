@@ -2,7 +2,7 @@
 # the car computer's logger and controller on the DAQ bus as on the car. One command:
 #
 #   nix run .#big-sim                       # autodrive laps ac18
-#   nix run .#big-sim -- --gamepad /dev/input/js0
+#   nix run .#big-sim -- --gamepad          # the first gamepad plugged in
 #   nix run .#big-sim -- --private --for 70 # no sudo, no Foxglove: a headless run
 #
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
@@ -18,9 +18,12 @@ writeShellApplication {
 
     usage() {
       cat >&2 <<EOF
-    Usage: big-sim [--gamepad DEV] [--private] [--for SEC]
+    Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC]
 
-      --gamepad DEV  drive with a gamepad instead of autodrive (kmslap's driver on ac18)
+      --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
+                     without DEV, the first one plugged in. Left stick steers, R2
+                     throttle, L2 brake, button 1 (circle on a PlayStation pad) back to
+                     the start
       --private      make the buses in a private network namespace: no sudo, but nothing
                      outside it (Foxglove) can reach the sim
       --for SEC      stop after SEC seconds
@@ -37,7 +40,8 @@ writeShellApplication {
     args=("$@")
     while (( $# )); do
       case "$1" in
-        --gamepad) [[ $# -ge 2 ]] || usage; pad=$2; shift 2 ;;
+        --gamepad)
+          if [[ $# -ge 2 && $2 != --* ]]; then pad=$2; shift 2; else pad=auto; shift; fi ;;
         --private) private=1; shift ;;
         --for) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage; duration=$2; shift 2 ;;
         *) usage ;;
@@ -63,6 +67,15 @@ writeShellApplication {
     elif ! have_buses; then
       echo "No ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh, or --private" >&2
       exit 1
+    fi
+
+    # The first gamepad by id: its joystick, not its motion sensors' (a DualSense has both)
+    if [[ $pad == auto ]]; then
+      pad=/dev/input/js0
+      for dev in /dev/input/by-id/*-joystick; do
+        [[ -e $dev && $dev != *-event-joystick ]] && { pad=$(readlink -f "$dev"); break; }
+      done
+      echo "gamepad: $pad" >&2
     fi
 
     dir=''${KSU_BIG_SIM_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/ksu-big-sim}

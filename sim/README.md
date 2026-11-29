@@ -5,9 +5,14 @@ computer's logger and controller on the DAQ bus, as on the car. No Teensy or car
 
     sudo firmware/vcu/tools/sil/setup_vcan.sh     # once per boot: vcan_acc, _inv, _daq, _sim
     nix run .#big-sim                             # autodrive laps ac18
-    nix run .#big-sim -- --gamepad /dev/input/js0
+    nix run .#big-sim -- --gamepad                # the first gamepad plugged in, or --gamepad DEV
 
     nix run .#big-sim -- --private --for 70       # no sudo, no Foxglove: a headless run
+
+With a gamepad: left stick steers, R2 throttle, L2 brake, button 1 (circle on a
+PlayStation pad) back to the start. A DualSense (PS5) works as it is: its axes are the
+plant's defaults. The VCU's rules apply, so throttle over 25% with the brake on cuts the
+torque until the throttle is back under 5% (EV.4.7).
 
 In Foxglove: `ws://localhost:8770` is the car in 3D and its state (`/plant/state`),
 `ws://localhost:8765` the logger (everything on the DAQ bus). Recordings go in
@@ -64,8 +69,11 @@ through a pedal map, or autodrive's pedal straight to the motor).
   the VCU ready to drive 2.2 s after power-up, **ac18 in 59.47 s, 0 cones**. For comparison
   the plan is 57.64 s and autodrive without the VCU 59.10 s. The logger wrote a 6.5 MB MCAP.
 
+- A DualSense through the VCU: read and ready to drive (headless). `--gamepad` without a
+  device finds it, skipping its motion sensors' joystick (js1).
+
 Not tried yet: the non-private run with Foxglove watching (needs the buses from
-`setup_vcan.sh`), and the gamepad through the VCU.
+`setup_vcan.sh`), and someone actually driving with the gamepad.
 
 ### Found along the way
 
