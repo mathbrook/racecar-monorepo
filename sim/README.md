@@ -14,9 +14,12 @@ PlayStation pad) back to the start. A DualSense (PS5) works as it is: its axes a
 plant's defaults. The VCU's rules apply, so throttle over 25% with the brake on cuts the
 torque until the throttle is back under 5% (EV.4.7).
 
-In Foxglove: `ws://localhost:8770` is the car in 3D and its state (`/plant/state`),
-`ws://localhost:8765` the logger (everything on the DAQ bus). Recordings go in
-`~/.local/state/ksu-big-sim/recordings`.
+To watch it, open Foxglove and connect to `ws://localhost:8770` (Open connection, Foxglove
+WebSocket), then Layout, Import from file: `sim/big-sim.layout.json`. You get a chase camera
+on the car, the whole track from above, the car on a satellite map (the track sits at its
+real place on the earth), speed, the pedals, the VCU's torque command against the motor's,
+the DC bus, and the VCU's state. `ws://localhost:8765` is the logger instead: everything on
+the DAQ bus, as on the car. Recordings go in `~/.local/state/ksu-big-sim/recordings`.
 
 ## What runs
 
@@ -74,6 +77,14 @@ through a pedal map, or autodrive's pedal straight to the motor).
 
 Not tried yet: the non-private run with Foxglove watching (needs the buses from
 `setup_vcan.sh`), and someone actually driving with the gamepad.
+
+### 2026-11-29: a view
+
+- The plant draws the road (asphalt between the track's edges, on grass) and the start line,
+  besides the cones and racing line it had. It publishes where the car is on the earth
+  (`/plant/fix`) for a Map panel, and the pedals and the VCU's state in `/plant/state`.
+- `sim/big-sim.layout.json`: the Foxglove layout above. The road was checked by drawing the
+  same triangles top-down; the layout hasn't been opened in Foxglove yet.
 
 ### Found along the way
 

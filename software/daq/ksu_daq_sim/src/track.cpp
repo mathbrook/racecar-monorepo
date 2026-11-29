@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <numbers>
+#include <tuple>
 
 namespace ksu_daq::sim {
 
@@ -22,6 +23,13 @@ std::optional<Track> Track::load(const std::string& path, std::string& error) {
     t.x = c.at("x").get<std::vector<double>>();
     t.y = c.at("y").get<std::vector<double>>();
     t.heading = c.value("heading", std::vector<double>{});
+    for (const auto& [key, xs, ys] : {std::tuple{"left_edge", &t.left_x, &t.left_y}, std::tuple{"right_edge", &t.right_x, &t.right_y}}) {
+      if (j.contains(key)) {
+        *xs = j.at(key).at("x").get<std::vector<double>>();
+        *ys = j.at(key).at("y").get<std::vector<double>>();
+      }
+    }
+    t.closed = j.value("closed", true);
     for (const auto& cone : j.value("cones", nlohmann::json::array())) {
       t.cones.push_back({cone.at("x").get<double>(), cone.at("y").get<double>(), cone.value("side", ""),
                          cone.value("role", "")});

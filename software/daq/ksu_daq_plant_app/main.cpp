@@ -8,8 +8,9 @@
 //     bus current and voltage and torque feedback on the inverter bus (the current also drives
 //     ksu_daq_bms_sim --current-from); wheel speeds and the VectorNav's velocity,
 //     acceleration, yaw rate, heading and position on the DAQ bus
-//   - a Foxglove view: the track's cones and the car in 3D (/plant/track, /plant/car, /tf) and
-//     its state (/plant/state)
+//   - a Foxglove view: the track (its road, cones and start line) and the car in 3D
+//     (/plant/track, /plant/car, /tf), where it is on the earth for a Map panel (/plant/fix), and
+//     its state (/plant/state); sim/big-sim.layout.json lays them out
 // The model has no sensor models: what goes out is exact, with only the frames' resolution.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
@@ -347,6 +348,49 @@ foxglove::messages::SceneUpdate track_scene(const Track& track, const ksu_daq::s
   foxglove::messages::SceneEntity e;
   e.frame_id = "world";
   e.id = "track";
+
+  // The ground: grass a good way past the track all round, just under the road
+  double x_lo = 1e9, x_hi = -1e9, y_lo = 1e9, y_hi = -1e9;
+  for (size_t i = 0; i < track.x.size(); ++i) {
+    x_lo = std::min(x_lo, track.x[i]);
+    x_hi = std::max(x_hi, track.x[i]);
+    y_lo = std::min(y_lo, track.y[i]);
+    y_hi = std::max(y_hi, track.y[i]);
+  }
+  constexpr double kGrassMargin = 60;
+  foxglove::messages::CubePrimitive ground;
+  ground.pose = foxglove::messages::Pose{foxglove::messages::Vector3{(x_lo + x_hi) / 2, (y_lo + y_hi) / 2, -0.06},
+                                         foxglove::messages::Quaternion{0, 0, 0, 1}};
+  ground.size = foxglove::messages::Vector3{x_hi - x_lo + 2 * kGrassMargin, y_hi - y_lo + 2 * kGrassMargin, 0.1};
+  ground.color = foxglove::messages::Color{0.22, 0.42, 0.2, 1};
+  e.cubes.push_back(ground);
+
+  // The road between the edges: two triangles a segment, round the loop if it's closed
+  const size_t n = track.left_x.size();
+  if (n >= 2 && track.right_x.size() == n) {
+    foxglove::messages::TriangleListPrimitive road;
+    road.color = foxglove::messages::Color{0.3, 0.3, 0.32, 1};
+    for (size_t i = 0; i < n; ++i) {
+      road.points.push_back(foxglove::messages::Point3{track.left_x[i], track.left_y[i], 0});
+      road.points.push_back(foxglove::messages::Point3{track.right_x[i], track.right_y[i], 0});
+    }
+    const size_t segments = track.closed ? n : n - 1;
+    for (size_t i = 0; i < segments; ++i) {
+      const auto l0 = uint32_t(2 * i), r0 = l0 + 1, l1 = uint32_t(2 * ((i + 1) % n)), r1 = l1 + 1;
+      road.indices.insert(road.indices.end(), {l0, r0, l1, r0, r1, l1});
+    }
+    e.triangles.push_back(std::move(road));
+
+    // The start/finish line, across the road where the centerline starts
+    foxglove::messages::LinePrimitive start;
+    start.type = foxglove::messages::LinePrimitive::LineType::LINE_STRIP;
+    start.thickness = 0.4;
+    start.color = foxglove::messages::Color{1, 1, 1, 1};
+    start.points = {foxglove::messages::Point3{track.left_x[0], track.left_y[0], 0.01},
+                    foxglove::messages::Point3{track.right_x[0], track.right_y[0], 0.01}};
+    e.lines.push_back(std::move(start));
+  }
+
   for (const auto& c : track.cones) {
     foxglove::messages::CylinderPrimitive cone;
     cone.pose = foxglove::messages::Pose{foxglove::messages::Vector3{c.x, c.y, 0.16}, foxglove::messages::Quaternion{0, 0, 0, 1}};
@@ -565,6 +609,8 @@ int main(int argc, char** argv) {
   auto track_channel = foxglove::messages::SceneUpdateChannel::create("/plant/track");
   auto car_channel = foxglove::messages::SceneUpdateChannel::create("/plant/car");
   auto tf_channel = foxglove::messages::FrameTransformChannel::create("/tf");
+  // Where the car is on the earth, for a Map panel: the track's frame is placed on it
+  auto fix_channel = foxglove::messages::LocationFixChannel::create("/plant/fix");
   foxglove::Schema state_schema;
   state_schema.name = "ksu_daq.PlantState";
   state_schema.encoding = "jsonschema";
@@ -572,7 +618,7 @@ int main(int argc, char** argv) {
   state_schema.data = reinterpret_cast<const std::byte*>(kStateSchema.data());
   state_schema.data_len = kStateSchema.size();
   auto state_channel = foxglove::RawChannel::create("/plant/state", "json", std::move(state_schema));
-  if (!track_channel.has_value() || !car_channel.has_value() || !tf_channel.has_value() || !state_channel.has_value()) {
+  if (!track_channel.has_value() || !car_channel.has_value() || !tf_channel.has_value() || !fix_channel.has_value() || !state_channel.has_value()) {
     spdlog::critical("can't make the Foxglove channels");
     return 1;
   }
@@ -692,6 +738,10 @@ int main(int argc, char** argv) {
       tf.translation = foxglove::messages::Vector3{x[size_t(s->X)], x[size_t(s->Y)], 0};
       tf.rotation = yaw_quaternion(x[size_t(s->psi)]);
       tf_channel->log(tf, now);
+      foxglove::messages::LocationFix fix;
+      fix.frame_id = "car";
+      track->to_lat_lon(x[size_t(s->X)], x[size_t(s->Y)], fix.latitude, fix.longitude);
+      fix_channel->log(fix, now);
       nlohmann::json st = {
         {"t", sim_time}, {"X", x[size_t(s->X)]}, {"Y", x[size_t(s->Y)]}, {"psi", x[size_t(s->psi)]},
         {"vx", x[size_t(s->vx)]}, {"vy", x[size_t(s->vy)]}, {"r", x[size_t(s->r)]}, {"ax", y[size_t(s->ax)]},
@@ -703,6 +753,11 @@ int main(int argc, char** argv) {
         {"kappa", {x[size_t(s->kappa[0])], x[size_t(s->kappa[1])], x[size_t(s->kappa[2])], x[size_t(s->kappa[3])]}},
         {"fz", {y[size_t(s->fz[0])], y[size_t(s->fz[1])], y[size_t(s->fz[2])], y[size_t(s->fz[3])]}},
         {"vcu_frames", vcu_frames.load()}, {"cones_this_lap", cones_hit.size()}};
+      // The pedals as the car got them (through the VCU when it drives one), and its state
+      st["pedals"] = {{"throttle", throttle}, {"brake", brake}};
+      if (vcu_inputs) {
+        st["vcu_state"] = vcu_state.load();
+      }
       if (driver) {
         st["driver"] = {{"pedal", cmd.pedal}, {"brake", cmd.brake}, {"steering_wheel", cmd.steering_wheel},
                         {"lateral_error", driver->lateral_error()}, {"laps", driver->laps_done()},

@@ -18,6 +18,8 @@ struct Cone {
 struct Track {
   std::string name;
   std::vector<double> x, y, heading;  // the centerline
+  std::vector<double> left_x, left_y, right_x, right_y;  // its edges, if the track has them
+  bool closed = true;
   std::vector<Cone> cones;
   double cone_radius = 0.15;
   double origin_lon = 0, origin_lat = 0;

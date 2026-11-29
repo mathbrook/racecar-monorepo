@@ -1,0 +1,79 @@
+{
+  "configById": {
+    "3D!car": {
+      "followTf": "car",
+      "followMode": "follow-pose",
+      "scene": { "transforms": { "showLabel": false, "axisSize": 0, "lineWidth": 0 } },
+      "transforms": { "frame:car": { "visible": false }, "frame:world": { "visible": false } },
+      "topics": { "/plant/track": { "visible": true }, "/plant/car": { "visible": true } },
+      "cameraState": { "distance": 18, "perspective": true, "phi": 65, "thetaOffset": 0, "targetOffset": [0, 0, 0] },
+      "foxglovePanelTitle": "chase"
+    },
+    "3D!top": {
+      "followTf": "world",
+      "followMode": "follow-none",
+      "scene": { "transforms": { "showLabel": false, "axisSize": 0, "lineWidth": 0 } },
+      "transforms": { "frame:car": { "visible": false }, "frame:world": { "visible": false } },
+      "topics": { "/plant/track": { "visible": true }, "/plant/car": { "visible": true } },
+      "cameraState": { "distance": 600, "perspective": false, "phi": 0, "thetaOffset": 0, "targetOffset": [-43, -237, 0] },
+      "foxglovePanelTitle": "track"
+    },
+    "map!earth": {
+      "layer": "satellite",
+      "followTopic": "/plant/fix",
+      "zoomLevel": 18,
+      "foxglovePanelTitle": "on the earth"
+    },
+    "Plot!speed": {
+      "paths": [{ "value": "/plant/state.vx", "enabled": true, "timestampMethod": "receiveTime" }],
+      "showLegend": true, "legendDisplay": "floating", "foxglovePanelTitle": "speed (m/s)"
+    },
+    "Plot!pedals": {
+      "paths": [
+        { "value": "/plant/state.pedals.throttle", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/plant/state.pedals.brake", "enabled": true, "timestampMethod": "receiveTime" }
+      ],
+      "showLegend": true, "legendDisplay": "floating", "foxglovePanelTitle": "pedals (to the VCU)"
+    },
+    "Plot!torque": {
+      "paths": [
+        { "value": "/plant/state.torque_cmd", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/plant/state.motor_torque", "enabled": true, "timestampMethod": "receiveTime" }
+      ],
+      "showLegend": true, "legendDisplay": "floating", "foxglovePanelTitle": "torque (N m): the VCU's command, the motor's"
+    },
+    "Plot!pack": {
+      "paths": [
+        { "value": "/plant/state.bus_v", "enabled": true, "timestampMethod": "receiveTime" },
+        { "value": "/plant/state.bus_i", "enabled": true, "timestampMethod": "receiveTime" }
+      ],
+      "showLegend": true, "legendDisplay": "floating", "foxglovePanelTitle": "DC bus (V, A)"
+    },
+    "StateTransitions!vcu": {
+      "paths": [{ "value": "/plant/state.vcu_state", "timestampMethod": "receiveTime" }],
+      "foxglovePanelTitle": "VCU state (4 is ready to drive)"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": { "speed": 1 },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 62,
+    "first": {
+      "direction": "column",
+      "splitPercentage": 65,
+      "first": "3D!car",
+      "second": { "direction": "row", "first": "3D!top", "second": "map!earth" }
+    },
+    "second": {
+      "direction": "column",
+      "first": { "direction": "column", "first": "Plot!speed", "second": "Plot!pedals" },
+      "second": {
+        "direction": "column",
+        "first": "Plot!torque",
+        "second": { "direction": "column", "first": "Plot!pack", "second": "StateTransitions!vcu" }
+      }
+    }
+  }
+}
