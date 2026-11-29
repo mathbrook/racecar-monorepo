@@ -182,7 +182,6 @@ public:
                               uint16_t raw_brake);
   void send_steering_raw_message(uint16_t raw_steering);
   void send_pedal_travel_message();
-  void send_brake_pressure_message(uint16_t raw_brake);
   void send_firmware_status_message();
   void send_traction_control_message();
   void send_pi_status_message();

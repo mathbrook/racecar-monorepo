@@ -486,27 +486,6 @@ void VCU::send_steering_raw_message(uint16_t raw_steering) {
   daq_can->send_controller_message(out_msg);
 }
 
-void VCU::send_brake_pressure_message(uint16_t raw_brake) {
-  // Full-scale pressure (1500 PSI) in kPa, scaled from calibrated hydraulic
-  // travel so units are consistently kPa and follow the ADS1018 calibration
-  // (0 when faulted or inside regen-only travel).
-  constexpr double MAX_BRAKE_PRESSURE_KPA = 10342.0;
-  const double travel = pedals->hydraulic_travel();
-  const double scaled =
-      travel > 0 ? (travel < 1 ? travel : 1.0) * MAX_BRAKE_PRESSURE_KPA : 0.0;
-  const uint16_t kpa = uint16_t(std::lround(scaled));
-
-  encode_can_0x384_pressure_delta(dbc, 0.0);
-  encode_can_0x384_pressure_kPa(dbc, kpa);
-  encode_can_0x384_an1_uint12(dbc, raw_brake);
-
-  can_message out_msg;
-  out_msg.id = CAN_ID_AN1_FRONT_BRAKEPRESSURE;
-  out_msg.length = pack_message(dbc, out_msg.id, &out_msg.buf.val);
-
-  daq_can->send_controller_message(out_msg);
-}
-
 void VCU::send_status_message() {
   encode_can_0x0c3_vcu_accel_brake_implausible(
       dbc, pedals->get_apps_bse_fault_ok_low());

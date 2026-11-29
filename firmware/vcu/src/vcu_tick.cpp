@@ -115,7 +115,6 @@ void VCU::tick(uint32_t now) {
 
     send_power_tracking_message();
     send_traction_control_message();
-    send_brake_pressure_message(pedals->get_brake_raw());
   }
 
   //

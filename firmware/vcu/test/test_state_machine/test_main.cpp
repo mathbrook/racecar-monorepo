@@ -490,41 +490,6 @@ TEST_CASE("reports its state at 10 Hz on every bus") {
   CHECK(count_sent(car.acc(), CAN_ID_VCU_STATUS) >= 18);
 }
 
-TEST_CASE("brake pressure message uses kPa from calibrated hydraulic travel") {
-  Car car;
-  auto last_brake_kpa = [&]() -> std::pair<uint16_t, uint16_t> {
-    const can_message *m =
-        car.daq().last_sent(CAN_ID_AN1_FRONT_BRAKEPRESSURE);
-    REQUIRE(m != nullptr);
-    can_obj_car_h_t rx{};
-    unpack_message(&rx, m->id, m->buf.val, m->length, 0);
-    uint16_t kpa = 0, raw = 0;
-    decode_can_0x384_pressure_kPa(&rx, &kpa);
-    decode_can_0x384_an1_uint12(&rx, &raw);
-    return {kpa, raw};
-  };
-
-  car.set_brake(0.0);
-  car.run_for(100);
-  auto [kpa0, raw0] = last_brake_kpa();
-  CHECK(kpa0 == 0);
-  CHECK(raw0 == START_BRAKE_PEDAL);
-
-  car.set_brake(0.5);
-  car.run_for(100);
-  auto [kpa50, raw50] = last_brake_kpa();
-  CHECK(kpa50 == doctest::Approx(5171).epsilon(0.02));
-  CHECK(raw50 == car.brake_raw);
-
-  car.set_brake(1.0);
-  car.run_for(100);
-  CHECK(last_brake_kpa().first == 10342);
-
-  car.brake_raw = MAX_BRAKE_PEDAL + 100; // shorted sensor -> 0 kPa
-  car.run_for(100);
-  CHECK(last_brake_kpa().first == 0);
-}
-
 TEST_CASE("update_bspd maps relay, brake, and current senses without swapping") {
   Car car;
   auto read_bspd = [&]() {
