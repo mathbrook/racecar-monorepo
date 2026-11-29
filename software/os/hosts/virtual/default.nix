@@ -4,7 +4,7 @@
 #
 #   nix run .#virtual                    # or: nix run .#virtual -- --can vcan0
 #
-# Foxglove (both loggers), the offload app and SSH are forwarded to localhost; the
+# Foxglove, the offload app and SSH are forwarded to localhost; the
 # recordings land in a directory on the laptop.
 { config, lib, pkgs, modulesPath, ... }:
 
@@ -88,7 +88,7 @@ in
       ${hostname}: can0 is $can. Ctrl-a x quits.
         Foxglove    ws://localhost:8765
         offload     http://localhost:3000
-        SSH         ssh -p 2222 nixos@localhost (SSH key)
+        SSH         ssh -p 2222 nixos@localhost (password nixos; SSH key only on raceday)
         recordings  $KSU_RECORDINGS
     EOF
 

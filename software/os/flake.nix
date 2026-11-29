@@ -69,20 +69,29 @@
         };
     in
     rec {
-      nixosConfigurations = {
-        # shoutout to https://github.com/nvmd/nixos-raspberrypi absolute goat
-        pi5 = nixos-raspberrypi.lib.nixosSystem {
-          specialArgs = { inherit inputs nixos-raspberrypi; };
-          modules = carComputer ++ [ ./hosts/pi5 ];
-        };
-        orin-nx = jetsonSystem ./hosts/orin-nx;
-        xavier-nx = jetsonSystem ./hosts/xavier-nx;
-        # QEMU on the laptop, beside kms-vcu's SIL; `nix run .#virtual`
-        virtual = nixpkgs.lib.nixosSystem {
-          specialArgs = { inherit inputs; };
-          modules = carComputer ++ [ ./hosts/virtual ];
-        };
-      };
+      nixosConfigurations =
+        let
+          systems = {
+            # shoutout to https://github.com/nvmd/nixos-raspberrypi absolute goat
+            pi5 = nixos-raspberrypi.lib.nixosSystem {
+              specialArgs = { inherit inputs nixos-raspberrypi; };
+              modules = carComputer ++ [ ./hosts/pi5 ];
+            };
+            orin-nx = jetsonSystem ./hosts/orin-nx;
+            xavier-nx = jetsonSystem ./hosts/xavier-nx;
+            # QEMU on the laptop, beside kms-vcu's SIL; `nix run .#virtual`
+            virtual = nixpkgs.lib.nixosSystem {
+              specialArgs = { inherit inputs; };
+              modules = carComputer ++ [ ./hosts/virtual ];
+            };
+          };
+          # Each one locked down for competition: <host>-raceday (ksu.carComputer.raceday)
+          raceday = nixpkgs.lib.mapAttrs'
+            (name: system: nixpkgs.lib.nameValuePair "${name}-raceday"
+              (system.extendModules { modules = [{ ksu.carComputer.raceday = true; }]; }))
+            systems;
+        in
+        systems // raceday;
 
       # Import on the machine that flashes the Jetsons.
       nixosModules.jetson-host = ./jetson/host.nix;
@@ -107,11 +116,12 @@
         flash-qspi-xavier-nx = nixosConfigurations.xavier-nx.config.system.build.flashScript;
 
         virtual = nixosConfigurations.virtual.config.system.build.runVirtual;
+        virtual-raceday = nixosConfigurations.virtual-raceday.config.system.build.runVirtual;
       };
 
       packages.aarch64-linux = {
         pi5-sd = nixosConfigurations.pi5.config.system.build.sdImage;
       } // nixpkgs.lib.mapAttrs (_: c: c.config.system.build.toplevel)
-        (removeAttrs nixosConfigurations [ "virtual" ]);
+        (removeAttrs nixosConfigurations [ "virtual" "virtual-raceday" ]);
     };
 }

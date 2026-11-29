@@ -6,7 +6,7 @@ on:
 
 jobs:
   # GitHub's runners are x86: the QEMU `virtual` target is built, the aarch64
-  # boards only evaluated (their builds go to the laptop's remote builder).
+  # boards only evaluated, bench and raceday (their builds go to the laptop's remote builder).
   virtual:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -22,6 +22,6 @@ jobs:
 
       - name: Evaluate the boards
         run: |
-          for b in pi5 orin-nx xavier-nx; do
+          for b in pi5 orin-nx xavier-nx pi5-raceday orin-nx-raceday xavier-nx-raceday; do
             nix eval --accept-flake-config --raw ".#packages.aarch64-linux.$b.drvPath"; echo
           done

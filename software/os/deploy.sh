@@ -19,6 +19,10 @@ test and switch revert on their own after 3 minutes unless a new SSH login works
 TARGET defaults to nixos@<hostname>.local (on the car network, use
 TARGET=nixos@192.168.1.8). Set VERIFY=user@host if the change renames the
 login user.
+
+RACEDAY=1 deploys the locked-down <host>-raceday system: SSH keys only (one in
+ksu.carComputer.sshAuthorizedKeys), no passwords, firewall on. Without it, the
+bench system: nixos/nixos, password SSH, no firewall.
 EOF
     exit 1
 }
@@ -31,6 +35,7 @@ case "$HOST" in
     *) usage ;;
 esac
 shift
+CONFIG=$HOST${RACEDAY:+-raceday}
 TARGET=${TARGET:-nixos@$hostname.local}
 VERIFY=${VERIFY:-$TARGET}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -47,7 +52,7 @@ build() {
         extra_opts=(--option extra-platforms "$EXTRA_PLATFORMS")
     fi
     system=$(nix build --max-jobs 1 "${extra_opts[@]}" --no-link --print-out-paths \
-        "path:$HERE#nixosConfigurations.$HOST.config.system.build.toplevel")
+        "$HERE#nixosConfigurations.$CONFIG.config.system.build.toplevel")
     # Share what was built, if this machine can write to the cache.
     if [ -n "${CACHIX_AUTH_TOKEN-}" ] || [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/cachix/cachix.dhall" ]; then
         "$HERE/cache-push.sh" "$system" >&2 || echo "warning: pushing to the cache failed" >&2

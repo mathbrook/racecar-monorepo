@@ -19,14 +19,16 @@ What it sets up:
   board's kernel.
 - **Network:** `192.168.1.8/24` on Ethernet, plus DHCP for bench use on another LAN. Each
   board also answers to `<hostname>.local`.
-- **Login:** `nixos` / `nixos`, or SSH key. `sudo` needs no password, for `deploy.sh`.
+- **Login:** on the bench, `nixos` / `nixos` (SSH with the password or a key) and no
+  firewall. The raceday systems (`<host>-raceday`, `RACEDAY=1 ./deploy.sh ...`) take SSH
+  keys only (`ksu.carComputer.sshAuthorizedKeys`), have no password at all, not even on
+  the console, and open only SSH, mDNS, Foxglove (8765) and the offload app (3000).
+  `sudo` needs no password in either, for `deploy.sh`.
 - **VectorNav:** `ksu.vectornav.connection` is `breakout` (default: its frames arrive on
   CAN), `usb` or `uart` (`/dev/vectornav`, see `modules/vectornav.nix`).
-- **Loggers:** `ksu.carComputer.logger` is `both` for now: the Python logger records to
-  `/home/nixos/recordings` with Foxglove on 8765 (the offload app is on port 3000), and
-  the C++ one (ksu_daq `services.ksu_daq`) records to `/home/nixos/recordings-cpp` with
-  Foxglove on 8766. `cpp` makes the C++ one the only logger, on 8765 and
-  `/home/nixos/recordings`. The C++ one needs a current Foxglove app (`foxglove.sdk.v1`).
+- **Logger:** ksu_daq's C++ logger (`services.ksu_daq`) records to `/home/nixos/recordings`
+  with Foxglove on 8765 (the offload app is on port 3000). It needs a current Foxglove
+  app (`foxglove.sdk.v1`).
 - **Controller:** `ksu.carComputer.control.enable` (off by default) runs ksu_daq's
   `ksu_daq_control` on `can0`: a torque ceiling for the VCU's supervisor, which only ever
   commands less than the driver asks for and takes over within 30 ms if it stops.
@@ -91,7 +93,7 @@ is an emulated Kvaser PCI card bridged to a SocketCAN interface on the laptop, b
     .pio/build/sil/program --healthy-ts          # in kms-vcu
     nix run .#virtual                            # here; -- --can IF for another bus
 
-Foxglove (8765, 8766), the offload app (3000) and SSH (`ssh -p 2222 nixos@localhost`)
+Foxglove (8765), the offload app (3000) and SSH (`ssh -p 2222 nixos@localhost`)
 are forwarded to localhost; recordings land in `~/.local/state/ksu-virtual/recordings`
 (the disk image is there too: delete it for a fresh start). Ctrl-a x quits. The emulated
 card drops some frames when the SIL VCU bursts, so watch data with it, but test with
