@@ -37,6 +37,7 @@
       # from software/os, where it's the repo's revision.
       checks.${system} = {
         can-dbc = can.packages.${system}.default;
+        can-codec = can.packages.${system}.codec-test;
         vcu-sil = vcu.packages.${system}.sil;
         vcu-sil-4wd_dti = vcu.packages.${system}."sil-4wd_dti";
         os-virtual = os.packages.${system}.virtual;

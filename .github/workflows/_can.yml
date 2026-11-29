@@ -1,6 +1,6 @@
 name: can
 
-# protocols/can: the CAN database. Called by ci.yml, not run on its own.
+# protocols/can: the CAN protocol (spec, DBCs, codec). Called by ci.yml, not run on its own.
 on:
   workflow_call:
 
@@ -19,6 +19,10 @@ jobs:
 
       - name: Build the DBCs
         run: nix build .#default
+
+      # The C++ codec (every car) against the test vectors cantools makes
+      - name: The codec against its vectors
+        run: nix build -L --no-link .#codec-test
 
       - name: Upload the DBCs
         uses: actions/upload-artifact@v4

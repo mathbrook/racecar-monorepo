@@ -388,6 +388,10 @@ and VM test, analysis), and the current car's DBCs byte-identical.
    byte-identical, and `gen_tool/tests/dbc.sha256` keeps them so.
 2. **One C++ codec, and vectors.** Generate the codec for the VCU and daq, and replay the
    vectors against both. dbcc and cantools' C output are dropped.
+   **Codec and vectors done 2026-11-29:** `codec/ksu_can_core.hpp` (the behaviour, hand-written)
+   and `gen_tool/codec.py` (each car's `ksu_can.hpp`: tables and a typed struct per message);
+   `gen_tool/vectors.py` writes cantools' bytes for given values, and every car's codec
+   replays them (`nix build .#codec-test`, in CI). Moving the VCU and daq onto it is next.
 3. **The runtime.** Add rates, staleness and protection. Convert the Pi link first: it
    uses everything and is hand-written three times. Then the rest of the VCU's send sites
    and its receive `switch`, a file at a time.
