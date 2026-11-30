@@ -35,6 +35,10 @@ uint16_t ads1018_frame(uint16_t config) {
 }
 const uint8_t ADS_CHANNELS[] = {ADC_ACCEL_1_CHANNEL, ADC_ACCEL_2_CHANNEL,
                                 ADC_BSE_CHANNEL, ADC_STEERING_CHANNEL};
+const uint8_t SPARE_PINS[] = SPARE_ANALOG_INPUTS;
+static_assert(sizeof SPARE_PINS == 6, "vcu_board_readings_two has six");
+Periodic board_inputs_timer(1000);
+
 // Timed on the cycle counter, 600 a microsecond (ads1018.hpp)
 Ads1018 ads(ads1018_frame, ADS_CHANNELS, sizeof ADS_CHANNELS, F_CPU / 1000000);
 
@@ -111,6 +115,14 @@ void loop() {
   vcu.update_bspd(uint16_t(analogRead(BSPD_SENSE)),
                   uint16_t(analogRead(BSPD_BSE_SENSE)),
                   uint16_t(analogRead(BSPD_HALL_SENSE)));
+  // Only reported, once a second, so read about as often
+  if (board_inputs_timer.check(millis())) {
+    uint16_t spare[sizeof SPARE_PINS];
+    for (size_t i = 0; i < sizeof SPARE_PINS; i++)
+      spare[i] = uint16_t(analogRead(SPARE_PINS[i]));
+    vcu.update_board_inputs(uint16_t(analogRead(SDC_NO_SENSE)),
+                            uint16_t(analogRead(SDC_COMMON_SENSE)), spare);
+  }
 
   vcu.tick(millis());
 }

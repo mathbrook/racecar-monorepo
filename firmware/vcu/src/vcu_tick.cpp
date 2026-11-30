@@ -102,6 +102,9 @@ void VCU::tick(uint32_t now) {
     send_status_message();
   if (out.board.due(now))
     send_firmware_status_message();
+  // Both on one schedule (the spec has both every 1s)
+  if (out.board_safety.due(now) | out.board_spare.due(now))
+    send_board_readings_messages();
   if (out.pedals_travel.due(now))
     send_pedal_travel_message();
   if (out.pedal_readings.due(now))

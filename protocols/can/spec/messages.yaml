@@ -422,63 +422,77 @@ messages:
         doc: brake system encoder sensor ADC reading
   vcu_board_readings_one:
     id: 0xC6
-    length: 8
-    bus: inverter
+    length: 7
+    bus: daq
     senders: [vcu]
-    doc: VCU BSPD circuit readings
+    every: 1s
+    doc: 'The VCU''s safety senses as it reads them, raw (rev5, firmware/vcu docs/hardware.md): the
+      BSPD''s three outputs and the shutdown circuit''s two senses'
     signals:
-      hall_OK:
-        bits: 0+16
-        range: [0, 65535]
-        unit: 3.3v 2^10 ADC with 0.115375 input ratio voltage divider
-        doc: VCU pcb current sense of the glv rail
-      bse_OK:
-        bits: 16+16
-        range: [0, 65535]
-        unit: 3.3v 2^10 ADC with 0.115375 input ratio voltage divider
-        doc: VCU pcb voltage sense of glv rail
-      bspd_fault:
-        bits: 32+16
-        range: [0, 65535]
-        unit: 3.3v 2^10 ADC with 0.115375 input ratio voltage divider
-        doc: VCU pcb voltage sense of the BSPD signal to close relay
+      vcu_bspd_fault_high:
+        bits: 0+10
+        range: [0, 1023]
+        unit: 3.3 V 10-bit counts, 6K8/12K0 divider
+        doc: A2, the BSPD's FAULT_HIGH (the relay's sense; over 800 is high)
+      vcu_bspd_hall_ok_high:
+        bits: 10+10
+        range: [0, 1023]
+        unit: 3.3 V 10-bit counts, 6K8/12K0 divider
+        doc: A6, the BSPD's Hall_OK_HIGH (the current sense; over 800 is high)
+      vcu_bspd_bse_ok_high:
+        bits: 20+10
+        range: [0, 1023]
+        unit: 3.3 V 10-bit counts, 6K8/12K0 divider
+        doc: A7, the BSPD's BSE_OK_HIGH (the brake sense; over 800 is high)
+      vcu_sdc_no:
+        bits: 30+10
+        range: [0, 1023]
+        unit: 3.3 V 10-bit counts, divider and buffer
+        doc: A0, the shutdown circuit at J1.2 SDC_NO
+      vcu_sdc_common:
+        bits: 40+10
+        range: [0, 1023]
+        unit: 3.3 V 10-bit counts, divider and buffer
+        doc: A1, the shutdown circuit at J1.3 SDC_COMMON
   vcu_board_readings_two:
     id: 0xC7
     length: 8
-    bus: inverter
+    bus: daq
     senders: [vcu]
-    doc: VCU analog input readings
+    every: 1s
+    doc: 'The VCU''s spare analog inputs, raw (rev5, firmware/vcu docs/hardware.md): nothing is wired
+      to them on the car yet'
     signals:
       vcu_ain_10:
         bits: 0+10
         range: [0, 1023]
-        unit: 3.3v 2^10 ADC with 0.6418 input ratio voltage divider
-        doc: VCU pcb non specific analog channel
+        unit: 3.3 V 10-bit counts, 0.6418 divider and buffer
+        doc: A10, J1.10
       vcu_ain_11:
         bits: 10+10
         range: [0, 1023]
-        unit: 3.3v 2^10 ADC with 0.6418 ratio voltage divider
-        doc: VCU pcb non specific analog channel
+        unit: 3.3 V 10-bit counts, 0.6418 divider and buffer
+        doc: A11, J1.9
       vcu_ain_14:
         bits: 20+10
         range: [0, 1023]
-        unit: 3.3v 2^10 ADC with 0.6418 ratio voltage divider
-        doc: VCU pcb non specific analog channel
+        unit: 3.3 V 10-bit counts, 0.6418 divider and buffer
+        doc: A14, J1.23
       vcu_ain_15:
         bits: 30+10
         range: [0, 1023]
-        unit: 3.3v 2^10 ADC with 0.6418 ratio voltage divider
-        doc: VCU pcb non specific analog channel
+        unit: 3.3 V 10-bit counts, 0.6418 divider and buffer
+        doc: A15, J1.22
       vcu_ain_16:
         bits: 40+10
         range: [0, 1023]
-        unit: 3.3v 2^10 ADC with 0.6418 ratio voltage divider
-        doc: VCU pcb non specific analog channel
+        unit: 3.3 V 10-bit counts, 0.6418 divider and buffer
+        doc: A16, J1.31
       vcu_ain_17:
         bits: 50+10
         range: [0, 1023]
-        unit: 3.3v 2^10 ADC with 0.6418 ratio voltage divider
-        doc: VCU pcb non specific analog channel
+        unit: 3.3 V 10-bit counts, 0.6418 divider and buffer
+        doc: A17, J1.30
   vcu_distance_tracker_motor:
     id: 0xC8
     length: 8

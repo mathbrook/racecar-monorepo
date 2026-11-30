@@ -29,12 +29,12 @@ uv run trace.py nets.json A10_Buff    # follow a net out to the J1 harness
 | 6 / 7 | LOWSide1 / 2 | NMOS -> J1.13 / J1.25 | see above |
 | 9 | RTD_Buzz_EN | ITS4100 high side -> J1.26 `RTDBuzz` | `BUZZER 9` ✓ |
 | 10-13 | CS/MOSI/MISO/SCK | TXB0104 level shifter -> ADS1018 (5 V) | `ADC_CS 10` ✓ |
-| 14 / 15 | A0 / A1 | divider + buffer <- J1.2 `SDC_NO` / J1.3 `SDC_COMMON` | not read (shutdown circuit sense) |
+| 14 / 15 | A0 / A1 | divider + buffer <- J1.2 `SDC_NO` / J1.3 `SDC_COMMON` | `SDC_NO_SENSE` / `SDC_COMMON_SENSE`, only reported (`vcu_board_readings_one`) |
 | 16 | A2 | 6K8/12K0 <- BSPD `FAULT_HIGH` | `BSPD_SENSE A2` ✓ |
 | 20 | A6 | 6K8/12K0 <- BSPD `Hall_OK_HIGH` | `BSPD_HALL_SENSE A6` ✓ |
 | 21 | A7 | 6K8/12K0 <- BSPD `BSE_OK_HIGH` | `BSPD_BSE_SENSE A7` ✓ |
-| 24 | A10 | divider + buffer <- J1.10 | not read (was the brake, see above) |
-| 25, 38-41 | A11, A14-A17 | divider + buffer <- J1.9, 23, 22, 31, 30 | not read (old `VCU_REV4` sense pins don't match) |
+| 24 | A10 | divider + buffer <- J1.10 | `SPARE_ANALOG_INPUTS`, only reported (`vcu_board_readings_two`; was the brake, see above) |
+| 25, 38-41 | A11, A14-A17 | divider + buffer <- J1.9, 23, 22, 31, 30 | `SPARE_ANALOG_INPUTS`, only reported (`vcu_board_readings_two`) |
 | 36 / 37 | CS2 / CS3 | open-drain outputs -> J1.8 / J1.29 | not used |
 
 ADS1018 (U12): AIN0 `APPS_2` (J1.11), AIN1 `APPS_1` (J1.12), AIN2 `BSE`

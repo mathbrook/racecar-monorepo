@@ -59,6 +59,14 @@ enum parameter {
   TRACTION_MODE = 6,       // TractionControl::mode: 0 off, 1 slip, 2 grip map
 };
 
+// The VCU's analog senses that are only reported, raw Teensy counts
+// (docs/hardware.md): the BSPD's three are update_bspd's
+struct BoardInputs {
+  uint16_t bspd_relay = 0, bspd_brake = 0, bspd_current = 0;
+  uint16_t sdc_no = 0, sdc_common = 0;
+  uint16_t spare[6] = {}; // A10, A11, A14-A17
+};
+
 class VCU {
 private:
   state current_state = STARTUP;
@@ -83,6 +91,8 @@ private:
   bool bspd_ok_hs = false;
   bool bspd_brake_high = false;
   bool bspd_current_high = false;
+  // The board's analog senses as read, for vcu_board_readings_one/two
+  BoardInputs board_inputs;
 
   bool tc_button_was_down = false;
   double driver_nm = 0; // the pedal map's request this pass
@@ -107,6 +117,8 @@ private:
   struct Outbox {
     ksu::can::Tx<ksu::can::vcu_status> status;
     ksu::can::Tx<ksu::can::vcu_board_data> board;
+    ksu::can::Tx<ksu::can::vcu_board_readings_one> board_safety;
+    ksu::can::Tx<ksu::can::vcu_board_readings_two> board_spare;
     ksu::can::Tx<ksu::can::vcu_pedals_travel> pedals_travel;
     ksu::can::Tx<ksu::can::vcu_pedal_readings> pedal_readings;
     ksu::can::Tx<ksu::can::an1_steeringpot> steering;
@@ -191,6 +203,9 @@ public:
   void update_dash_buttons(const can_message &frame);
   void update_bspd(uint16_t raw_relay, uint16_t raw_brake,
                    uint16_t raw_current);
+  // The SDC and spare inputs, read less often than the BSPD's (main.cpp)
+  void update_board_inputs(uint16_t sdc_no, uint16_t sdc_common,
+                           const uint16_t (&spare)[6]);
 
   void send_status_message();
   void send_pedal_raw_message(uint16_t raw_apps1, uint16_t raw_apps2,
@@ -198,6 +213,7 @@ public:
   void send_steering_raw_message(uint16_t raw_steering);
   void send_pedal_travel_message();
   void send_firmware_status_message();
+  void send_board_readings_messages();
   void send_traction_control_message();
   void send_pi_status_message();
   // The hub cars: what each motor was sent (vcu_motor_torque_commands)

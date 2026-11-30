@@ -205,6 +205,10 @@ bool VCU::set_state(state target_state) {
 
 void VCU::update_bspd(uint16_t raw_relay, uint16_t raw_brake,
                       uint16_t raw_current) {
+  board_inputs.bspd_relay = raw_relay;
+  board_inputs.bspd_brake = raw_brake;
+  board_inputs.bspd_current = raw_current;
+
   if (raw_relay > 800)
     bspd_ok_hs = false;
   else
@@ -219,6 +223,14 @@ void VCU::update_bspd(uint16_t raw_relay, uint16_t raw_brake,
     bspd_current_high = false;
   else
     bspd_current_high = true;
+}
+
+void VCU::update_board_inputs(uint16_t sdc_no, uint16_t sdc_common,
+                              const uint16_t (&spare)[6]) {
+  board_inputs.sdc_no = sdc_no;
+  board_inputs.sdc_common = sdc_common;
+  for (size_t i = 0; i < 6; i++)
+    board_inputs.spare[i] = spare[i];
 }
 
 void VCU::update_dash_buttons(const can_message &frame) {
@@ -521,6 +533,26 @@ void VCU::send_firmware_status_message() {
   m.firmware_is_dirty = FW_PROJECT_IS_DIRTY;
   m.firmware_on_main = FW_PROJECT_IS_MAIN_OR_MASTER;
   daq_can->send_controller_message(frame(out.board));
+}
+
+void VCU::send_board_readings_messages() {
+  const BoardInputs &b = board_inputs;
+  auto &one = out.board_safety.msg;
+  one.vcu_bspd_fault_high = b.bspd_relay;
+  one.vcu_bspd_hall_ok_high = b.bspd_current;
+  one.vcu_bspd_bse_ok_high = b.bspd_brake;
+  one.vcu_sdc_no = b.sdc_no;
+  one.vcu_sdc_common = b.sdc_common;
+  daq_can->send_controller_message(frame(out.board_safety));
+
+  auto &two = out.board_spare.msg;
+  two.vcu_ain_10 = b.spare[0];
+  two.vcu_ain_11 = b.spare[1];
+  two.vcu_ain_14 = b.spare[2];
+  two.vcu_ain_15 = b.spare[3];
+  two.vcu_ain_16 = b.spare[4];
+  two.vcu_ain_17 = b.spare[5];
+  daq_can->send_controller_message(frame(out.board_spare));
 }
 
 void VCU::send_power_tracking_message() {

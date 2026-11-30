@@ -133,13 +133,11 @@
 #define BSPD_BSE_SENSE A7  // Analog signal
 #define BSPD_HALL_SENSE A6 // Analog signal
 
-#ifdef VCU_REV4
-#define ISENSE_SDC 20 // Analog signal
-#define ISENSE_GLV 38 // Analog signal
-#define VSENSE_SDC 39 // Analog signal
-#define VSENSE_5V 40  // Analog signal
-#define VSENSE_GLV 41 // Analog signal
-#endif
+// Only reported (vcu_board_readings_one/two), nothing acts on them
+#define SDC_NO_SENSE A0     // Analog signal, J1.2
+#define SDC_COMMON_SENSE A1 // Analog signal, J1.3
+// The spare inputs, J1.10, 9, 23, 22, 31, 30
+#define SPARE_ANALOG_INPUTS {A10, A11, A14, A15, A16, A17}
 
 #define BUZZER 9   // Output
 #define LOWSIDE1 5 // Output

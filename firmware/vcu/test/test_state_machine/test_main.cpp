@@ -519,6 +519,37 @@ TEST_CASE("update_bspd maps relay, brake, and current senses without swapping") 
   CHECK(cur3);
 }
 
+TEST_CASE("the board's raw senses go out on DAQ once a second, each in its own field") {
+  Car car;
+  car.bspd_relay_raw = 101;
+  car.bspd_brake_raw = 102;
+  car.bspd_current_raw = 103;
+  const uint16_t spare[6] = {1, 2, 3, 4, 1022, 1023};
+  car.vcu.update_board_inputs(104, 105, spare);
+  car.run_for(3000);
+
+  CHECK(count_sent(car.daq(), ksu::can::vcu_board_readings_one::kId) == 3);
+  CHECK(count_sent(car.daq(), ksu::can::vcu_board_readings_two::kId) == 3);
+  CHECK(count_sent(car.inv(), ksu::can::vcu_board_readings_one::kId) == 0);
+
+  ksu::can::vcu_board_readings_one one;
+  REQUIRE(sim::last_sent(car.daq(), &one));
+  CHECK(one.vcu_bspd_fault_high == 101);
+  CHECK(one.vcu_bspd_bse_ok_high == 102);
+  CHECK(one.vcu_bspd_hall_ok_high == 103);
+  CHECK(one.vcu_sdc_no == 104);
+  CHECK(one.vcu_sdc_common == 105);
+
+  ksu::can::vcu_board_readings_two two;
+  REQUIRE(sim::last_sent(car.daq(), &two));
+  CHECK(two.vcu_ain_10 == 1);
+  CHECK(two.vcu_ain_11 == 2);
+  CHECK(two.vcu_ain_14 == 3);
+  CHECK(two.vcu_ain_15 == 4);
+  CHECK(two.vcu_ain_16 == 1022);
+  CHECK(two.vcu_ain_17 == 1023);
+}
+
 TEST_CASE("failed set_state with a live fault enters FAULT, keeps pumps, and records error_code") {
   Car car;
   car.run_for(10);
