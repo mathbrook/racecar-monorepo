@@ -3,10 +3,31 @@
 The goal: `nix run .#big-sim -- --autonomous` runs a driverless mission with nobody
 driving. An autonomy stack sees the track only through virtual sensors (a stereo camera,
 a LiDAR, the VectorNav, the wheel speeds), decides where to go, and drives the virtual
-car through the VCU's real firmware over CAN. CI checks the missions the way it checks
-autodrive's lap today.
+car through the VCU's real firmware over CAN. The missions are checked on a laptop with
+one command each; CI only builds, lints and smoke-tests (below).
 
-Nothing here exists yet. This is the plan, started 2026-11-30.
+This is the plan, started 2026-11-30. Progress is at the end.
+
+## What CI runs, and what it doesn't
+
+CI never runs a whole mission or anything rendered. Those run on a laptop:
+`nix run .#big-sim -- --mission NAME` exits with pass or fail, the same way `--laps` does.
+CI runs:
+
+- builds for x86 and aarch64 (the Pi and the Orin), with warnings as errors;
+- unit tests: the transport, the protos, the VCU's Driverless System Status and its
+  missions' logic (natively, as `firmware/vcu` is tested now), the stack's stages on
+  canned inputs;
+- linting: clang-format, and `buf lint` on the protos;
+- smoke tests that take seconds: the stack starts, a message round-trips through ZeroMQ
+  into an MCAP and back out through replay, and the sim reaches Ready, then Driving.
+
+## Use tools that exist
+
+We don't write a 3D renderer, a physics engine or a sensor simulator. If a tool doesn't
+work, we find a way to run it (a container, another machine over `tcp://`, another
+packaging) or we pick another existing tool. We don't replace it with our own. The glue
+that's ours: the plant's pose going into the renderer, the ZeroMQ bridge, the scorer.
 
 ## The rules: FSAE Driverless 2026
 
@@ -75,7 +96,7 @@ their signals so the VCU's state machine can be tested against them.
 ## Principles
 
 - **The plant stays the physics.** kmslap's double-track model is checked against kmslap
-  and lapped in CI. The sensor sim draws the world from the plant's pose; it never runs
+  and lapped. The sensor sim draws the world from the plant's pose; it never runs
   physics of its own. Gazebo's physics would be a second car that disagrees with the first.
 - **The stack sees only what the car would.** Sensor streams, and CAN: the VectorNav, the
   wheel speeds, the VCU's status. Ground truth (the car's true pose, where the cones really
@@ -150,18 +171,22 @@ The receiver looks the type up in the descriptor pool, logs it to MCAP and hands
 recorded pace. So a log from the car replays into the stack exactly as the sim feeds it.
 We take that shape:
 
-- `[type name, bytes]` frames; `ipc://` on one machine, `tcp://` between machines (the
-  sensor sim on a laptop's GPU, the stack in a VM or on the Jetson).
-- The protos live in `protocols/`, beside the CAN spec, built in Nix with their hashes
-  pinned like `proto.sha256`. Images and point clouds use Foxglove's schemas
+- `[topic, type name, bytes]` frames: we add the topic in front, so a subscriber's filter
+  picks topics, and two streams of one type (the left and right cameras) stay apart.
+  `ipc://` on one machine, `tcp://` between machines (the sensor sim on a laptop's GPU,
+  the stack in a VM or on the Jetson).
+- The protos live in `protocols/autonomy`, beside the CAN spec, compiled by the stack's
+  build and checked by `buf lint`. Images and point clouds use Foxglove's schemas
   (`foxglove.CompressedImage`, `foxglove.PointCloud`), so Foxglove shows them as they are.
 - Every message goes into the MCAP with its schema, as the logger does for CAN today.
   Replay is one tool for the sim's recordings and the car's.
 
 Where we differ from drivebrain:
 
-- PUB/SUB with `ZMQ_CONFLATE` for sensor streams instead of PUSH/PULL with a 10000-deep
-  queue: a late camera frame is worth less than the next one.
+- PUB/SUB with short queues (100) instead of PUSH/PULL with a 10000-deep queue, and a
+  receive that keeps only the newest message per topic: a late camera frame is worth less
+  than the next one. `ZMQ_CONFLATE` would do that, but it doesn't work with multipart
+  messages.
 - No singletons; endpoints come from configuration.
 - drivebrain has no license file, so we read it for ideas and copy no code.
 
@@ -207,21 +232,21 @@ are flags on these stubs, so the tests can check that each one ends in Emergency
 ## The clock
 
 Everything runs on the wall clock: the plant (`realtime_ns`), the SIL (`hal::millis`), the
-controller. Analytic sensors keep up with that easily. Rendered ones won't on CI's
-GPU-less runners. Before rendered sensors go into CI, the plant owns a sim clock and the
-SIL, the stack and the sensor sim step on it (lockstep), so a run that renders slowly is
-the same run, only slower.
+controller. The cone sensor keeps up with that easily. Gazebo's rendering may not, on a
+laptop without a good GPU. If it doesn't, the plant owns a sim clock and the SIL, the
+stack and Gazebo step on it (lockstep), so a run that renders slowly is the same run,
+only slower. Rendered runs never go into CI, so this is for laptops only.
 
 ## Steps
 
 0. **A spike.** Check that Gazebo (gz Harmonic) runs from Nix. It isn't in nixpkgs;
-   `nix-ros-overlay` packages it with the ROS vendor packages, but that's unverified. It
-   needs to render a camera image and a LiDAR scan of a track's cones headless, with
-   EGL, on a laptop and with software rendering on a CI runner. If that's too painful,
-   step 5 renders cones with our own small renderer instead.
+   `nix-ros-overlay` packages it as the ROS jazzy vendor packages (`gz-sim-vendor` and
+   the rest). It needs to render a camera image and a LiDAR scan of a track's cones
+   headless, with EGL, on a laptop. If Nix can't run it, Gazebo runs from OSRF's own
+   packages in a container and reaches the sim over `tcp://`; the stack never knows which.
 1. **The stack's skeleton** (`software/autonomy`, C++ like `software/daq`): the ZeroMQ
    transport, the protos, MCAP logging and replay, building for x86, the Pi and the Orin.
-   Check: unit tests, and a replay that round-trips.
+   Check: unit tests, and a smoke test where a replay round-trips.
 2. **The Driverless System, with perfect knowledge.**
    - The CAN messages above; the VCU's Driverless System Status and missions; the stub
      actuators and the remote stop in the plant.
@@ -230,34 +255,34 @@ the same run, only slower.
      within DD.4.4.1).
    - Autodrive's path follower moves out of the plant into the stack, fed the true pose
      and the known track, commanding over CAN.
-   - Checks in CI: each mission start to Finished (the EBS test, acceleration, skidpad,
-     autocross), and each injected fault to Emergency.
+   - Checks: `big-sim --mission NAME` takes each mission (the EBS test, acceleration,
+     skidpad, autocross) from start to Finished, and each injected fault to Emergency, on
+     a laptop. In CI: the status machine's unit tests, and a smoke test that the sim
+     reaches Ready, then Driving.
 3. **A cone sensor, and the stack's own state.**
    - The plant reports the cones in view, the way perception would: the field of view,
-     range, colour, noise, missed cones, stray ones.
+     range, colour, noise, missed cones, stray ones. It's a filter over the track's cone
+     list, not a renderer.
    - The stack estimates its own state from the VectorNav and the wheel speeds, maps the
-     cones, and plans as it goes. No true pose and no known track.
-   - Check: autocross on generated tracks, scored as the event: the time, cones, off
-     course, the stop. Plus the other missions.
-4. **An analytic LiDAR.**
-   - The plant casts the OS1's beam pattern against the cones and the ground: a real
-     point cloud, exact and cheap enough for CI.
-   - The stack finds cones in it.
-   - Check: the step 3 missions on LiDAR, cone recall against ground truth, and how long
-     each stage takes on the Pi.
-5. **Rendered sensors.**
-   - The lockstep clock comes first.
+     cones, and plans as it goes. No true pose and no known track. Existing libraries
+     do the estimation and mapping (an EKF, a factor graph like GTSAM) before any of ours.
+   - Check, on a laptop: autocross on generated tracks, scored as the event: the time,
+     cones, off course, the stop. Plus the other missions.
+4. **Rendered sensors, in Gazebo.**
    - Gazebo, posed from the plant every step, with the world generated from the track,
-     renders the ZED 2i pair and a GPU LiDAR, bridged to ZeroMQ.
+     renders the ZED 2i pair and the OS1 (its `gpu_lidar`), bridged to ZeroMQ.
+   - The lockstep clock, if the laptop can't render in real time.
+   - LiDAR cones: ground removal and clustering with PCL, not our own.
    - Camera cones: an FSOCO-trained detector, ONNX on the CPU in the sim, TensorRT on
      the Orin.
-   - Check: locally on a GPU; in CI under lockstep, nightly if it's slow.
-6. **The virtualized stack.** The stack runs in the `virtual` NixOS host (QEMU), from the
+   - Check, on a laptop: the step 3 missions on rendered sensors, cone recall against
+     ground truth, and how long each stage takes on the Pi (fed from recordings).
+5. **The virtualized stack.** The stack runs in the `virtual` NixOS host (QEMU), from the
    same module as `orin-nx` and `pi5`, so the sim runs what the car deploys. The sensors
    reach it over TCP. CAN into the VM needs a way through (cannelloni, or the vm-test's
    in-VM vcan).
-7. **The car.** The actuators, the remote stop, the DSMS, the status lights and the
-   sensors and their mounts, on the bench, then the car. Steps 2-6 fix the interfaces the
+6. **The car.** The actuators, the remote stop, the DSMS, the status lights and the
+   sensors and their mounts, on the bench, then the car. Steps 2-5 fix the interfaces the
    hardware has to meet.
 
 The big sim's own steps (`README.md`) carry on alongside. Its step 3 (device models) is
@@ -271,3 +296,23 @@ where the stub actuators live with the Cascadia and ACU models.
 - EUFS sim (Edinburgh) and AMZ's FSSIM: Formula Student Driverless simulators on Gazebo.
   Worth reading for the sensor models and the mission checks; check each one's license
   before taking anything.
+
+## Progress
+
+### 2026-11-30: step 1's skeleton, step 0 on the laptop
+
+- `software/autonomy`: the ZeroMQ transport (`[topic, type, bytes]`), MCAP recording and
+  replay, the stack (a heartbeat so far). The messages are in `protocols/autonomy`. 10 unit
+  tests and a 5 s smoke test (record, replay, record again, the same messages, decoded),
+  passing on x86 and on aarch64 (under QEMU). CI: `_autonomy.yml`, x86 and a native arm
+  runner, plus clang-format and `buf lint`.
+- Gazebo from `nix-ros-overlay` (jazzy's `gz-sim-vendor`, gz sim 8.15): **step 0 done on
+  the laptop.** `nix run ./sim/gazebo#spike` renders a world of cones headless with EGL:
+  the camera's frames show the blue and yellow cones, the LiDAR sends 1024 x 64 scans. The
+  GLX path (on the display) works too. What it took:
+  - Gazebo's own mesa, not the system's: the NixOS system's driver is built against glibc
+    2.44, Gazebo's closure is on 2.42, so the driver wouldn't load (no GLX config, no EGL,
+    a crash making the render window). `sim/gazebo/gz.nix` sets it, as nixGL would.
+  - `LD_LIBRARY_PATH` for gz-transport's `gz topic` helper, which has no RUNPATH.
+  - It builds from source the first time (about 30 min): ros.cachix.org didn't have it.
+  Not tried yet: WSL on the desktop, and an NVIDIA GPU.

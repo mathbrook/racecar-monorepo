@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package ksu.autonomy.v1;
+
+import "ksu/autonomy/v1/header.proto";
+
+// The cones of FSAE Driverless 2026 DD.1.1.
+enum ConeColor {
+  CONE_COLOR_UNSPECIFIED = 0;
+  // Small, the track's left edge
+  CONE_COLOR_BLUE = 1;
+  // Small, the track's right edge
+  CONE_COLOR_YELLOW = 2;
+  // Small, the entry and exit lanes
+  CONE_COLOR_ORANGE = 3;
+  // Large, around the start, finish and timing lines
+  CONE_COLOR_ORANGE_LARGE = 4;
+}
+
+message Cone {
+  // In header.frame_id, m
+  double x = 1;
+  double y = 2;
+  ConeColor color = 3;
+  // How sure the sender is that it's there and is this colour, 0 to 1 (1 for ground truth)
+  float confidence = 4;
+}
+
+// Cones: the track's (ground truth, for the scorer and Foxglove), a sensor's, or the map's.
+message ConeArray {
+  Header header = 1;
+  repeated Cone cones = 2;
+}

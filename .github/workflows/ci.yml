@@ -33,13 +33,14 @@ jobs:
       os: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.os == 'true' }}
       analysis: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.analysis == 'true' }}
       sim: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.sim == 'true' }}
+      autonomy: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.autonomy == 'true' }}
     steps:
       - uses: actions/checkout@v4
       # A project's filter lists everything it builds from, so a change runs
       # the projects downstream of it too: vcu takes the CAN codec and
       # firmware/common, daq the DBC and the SIL VCU, os the DBC and daq,
       # analysis the DBC and daq (the logger's schema for its simulated logs), sim
-      # the SIL VCU and daq together.
+      # the SIL VCU and daq together, autonomy its protos.
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -88,6 +89,11 @@ jobs:
               - 'firmware/common/**'
               - 'software/daq/**'
               - 'protocols/can/**'
+            autonomy:
+              - *ci
+              - '.github/workflows/_autonomy.yml'
+              - 'software/autonomy/**'
+              - 'protocols/autonomy/**'
 
   can:
     needs: changes
@@ -122,11 +128,16 @@ jobs:
     if: needs.changes.outputs.sim == 'true'
     uses: ./.github/workflows/_sim.yml
 
+  autonomy:
+    needs: changes
+    if: needs.changes.outputs.autonomy == 'true'
+    uses: ./.github/workflows/_autonomy.yml
+
   # Passes when every project that ran passed (skipped ones count as passing),
   # so branch protection can require just this.
   ci-ok:
     if: always()
-    needs: [changes, can, vcu, daq, os, analysis, sim]
+    needs: [changes, can, vcu, daq, os, analysis, sim, autonomy]
     runs-on: ubuntu-latest
     steps:
       - name: Every project that ran passed
