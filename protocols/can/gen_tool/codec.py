@@ -36,7 +36,8 @@ throw true try typedef typeid typename union unsigned using virtual void volatil
 xor xor_eq
 """.split())
 RESERVED_MEMBERS = {"encode", "decode", "get", "set", "exact", "get_bits", "kId", "kExtended", "kLength",
-                    "kName", "kBus", "kSignalCount", "kSignals"}
+                    "kName", "kBus", "kSignalCount", "kSignals", "kEveryMs",
+                    "kStaleAfterMs", "kCrcSignal", "kCounterSignal"}
 
 
 def ident(name: str) -> str:
@@ -121,7 +122,7 @@ def _decode_field(t: str, i: int) -> str:
     return f"{t}(detail::decode_integer({bits}, kSignals[{i}]))"
 
 
-def message_code(m, bus_of) -> tuple[str, str]:
+def message_code(m, bus_of, rt: dict | None = None) -> tuple[str, str]:
     """(the signal table, the struct) of one message."""
     name = ident(m.name)
     if name in RESERVED_MEMBERS:
@@ -155,6 +156,14 @@ def message_code(m, bus_of) -> tuple[str, str]:
     lines.append(f"  static constexpr const char *kBus = {bus_literal};")
     lines.append(f"  static constexpr size_t kSignalCount = {len(sigs)};")
     lines.append(f"  static constexpr const SignalDef *kSignals = {name}_signals;")
+    # The runtime's (ksu_can_core.hpp Tx/Rx): how often, how long it's good for, and its
+    # protection's signals (-1: none). 0 ms: not periodic / never stale
+    rt = rt or {}
+    index = {s.name: i for i, s in enumerate(sigs)}
+    lines.append(f"  static constexpr uint32_t kEveryMs = {rt.get('every_ms', 0)};")
+    lines.append(f"  static constexpr uint32_t kStaleAfterMs = {rt.get('stale_after_ms', 0)};")
+    lines.append(f"  static constexpr int kCrcSignal = {index[rt['crc8']] if rt.get('crc8') else -1};")
+    lines.append(f"  static constexpr int kCounterSignal = {index[rt['counter']] if rt.get('counter') else -1};")
     lines.append("")
     for s, f, t in zip(sigs, fields, types):
         unit = f" [{s.unit}]" if s.unit else ""
@@ -247,7 +256,7 @@ def message_code(m, bus_of) -> tuple[str, str]:
     return "\n".join(table), "\n".join(lines)
 
 
-def header(car: str, db, cars: dict) -> str:
+def header(car: str, db, cars: dict, rt: dict | None = None) -> str:
     def bus_of(m):
         return m.bus_name
     seen = {}
@@ -256,7 +265,8 @@ def header(car: str, db, cars: dict) -> str:
         if n in seen:
             raise ValueError(f"{m.name} and {seen[n]} are both {n} in C++")
         seen[n] = m.name
-    tables, structs = zip(*(message_code(m, bus_of) for m in db.messages)) if db.messages else ((), ())
+    rt = rt or {}
+    tables, structs = zip(*(message_code(m, bus_of, rt.get(m.name)) for m in db.messages)) if db.messages else ((), ())
     names = [ident(m.name) for m in db.messages]
     out = [
         "#pragma once",
@@ -343,7 +353,7 @@ def main():
         os.makedirs(os.path.join(args.out, car), exist_ok=True)
         path = os.path.join(args.out, car, "ksu_can.hpp")
         with open(path, "w") as f:
-            f.write(header(car, db, cars))
+            f.write(header(car, db, cars, spec.runtime(messages)))
         print(f"{car}: {len(db.messages)} messages -> {path}")
 
 

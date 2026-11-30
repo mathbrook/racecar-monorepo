@@ -43,6 +43,32 @@ def default_car(cars: dict) -> str:
     return defaults[0]
 
 
+def duration_ms(text: str | None) -> int:
+    """'10ms', '1s' -> milliseconds; 0 for none"""
+    if text is None:
+        return 0
+    if text.endswith("ms"):
+        return int(text[:-2])
+    if text.endswith("s"):
+        return int(text[:-1]) * 1000
+    raise ValueError(f"{text}: a duration is like 10ms or 1s")
+
+
+def runtime(messages: dict) -> dict:
+    """{message: {every_ms, stale_after_ms, crc8, counter}}: what the runtime does with each
+    of our messages (none of it is in a DBC). Checks the protected signals exist."""
+    out = {}
+    for name, m in messages.items():
+        protect = m.get("protect") or {}
+        for role in ("crc8", "counter"):
+            if role in protect and protect[role] not in m["signals"]:
+                raise ValueError(f"{name}: protect.{role} is {protect[role]}, which it doesn't have")
+        out[name] = {"every_ms": duration_ms(m.get("every")),
+                     "stale_after_ms": duration_ms(m.get("stale_after")),
+                     "crc8": protect.get("crc8"), "counter": protect.get("counter")}
+    return out
+
+
 def bits(spec: str) -> tuple[int, int]:
     """'start+length' -> (start, length)"""
     start, length = spec.split("+")

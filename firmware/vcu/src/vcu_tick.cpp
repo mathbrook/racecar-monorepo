@@ -93,29 +93,26 @@ void VCU::tick(uint32_t now) {
   if (regen_share > 0)
     torque_nm = -regen_share * drivetrain->max_regen_request();
 
-  if (timer_100hz.check(now)) {
+  // Each of ours when the spec's rate says it's due
+  if (out.pi_status.due(now))
     send_pi_status_message();
-    if (drivetrain->count() > 1)
-      send_motor_torque_message();
-  }
-
-  if (timer_status.check(now)) {
+  if (out.motor_torque.due(now) && drivetrain->count() > 1)
+    send_motor_torque_message();
+  if (out.status.due(now))
     send_status_message();
-  }
-
-  if (timer_1s.check(now)) {
+  if (out.board.due(now))
     send_firmware_status_message();
-  }
-
-  if (timer_20hz.check(now)) {
+  if (out.pedals_travel.due(now))
     send_pedal_travel_message();
+  if (out.pedal_readings.due(now))
     send_pedal_raw_message(pedals->get_apps1_raw(), pedals->get_apps2_raw(),
                            pedals->get_brake_raw());
+  if (out.steering.due(now))
     send_steering_raw_message(pedals->get_steering_raw());
-
+  if (out.power.due(now))
     send_power_tracking_message();
+  if (out.traction.due(now))
     send_traction_control_message();
-  }
 
   //
   //// Math Stage

@@ -402,6 +402,10 @@ and VM test, analysis), and the current car's DBCs byte-identical.
 3. **The runtime.** Add rates, staleness and protection. Convert the Pi link first: it
    uses everything and is hand-written three times. Then the rest of the VCU's send sites
    and its receive `switch`, a file at a time.
+   **Pi link and sends done 2026-11-29:** `every`, `stale_after` and `protect` in the spec;
+   the codec's `Tx` (schedule, counter, CRC) and `Rx` (CRC, counter, freshness). The Pi
+   link's frames are the codec's on both ends (the VCU's supervisor, daq's controller), and
+   each of the VCU's own messages is sent on its spec rate from a `Tx`.
 4. **Python and protobuf.** The fakes and tools move to the Python API. The protobuf
    output replaces `dbc_to_proto.py` with an identical schema.
 5. **Device models.** Fill in the device files' rates and timeouts from the vendors'

@@ -1,19 +1,13 @@
 #pragma once
 
-// The Pi's side of the VCU's supervisor (kms-vcu docs/pi-supervisor.md): the torque ceiling
-// it sends, pi_torque_command, and the VCU's view of it, vcu_pi_status, both on the DAQ bus.
+// The Pi's side of the VCU's supervisor (firmware/vcu/docs/pi-supervisor.md): the torque
+// ceiling it sends, pi_torque_command, and the VCU's view of it, vcu_pi_status, both on the DAQ
+// bus. The frames' layout, counter and CRC are protocols/can's codec's.
 
 #include <array>
 #include <cstdint>
-#include <span>
 
 namespace ksu_daq::control {
-
-// CRC-8 SAE J1850: poly 0x1D, init and final xor 0xFF
-uint8_t crc8_sae_j1850(std::span<const uint8_t> bytes);
-
-// The CRC the VCU checks: over the frame ID as 2 bytes little endian, then data bytes 0-6
-uint8_t pi_frame_crc(uint32_t id, std::span<const uint8_t, 7> data);
 
 uint32_t pi_torque_command_id();
 

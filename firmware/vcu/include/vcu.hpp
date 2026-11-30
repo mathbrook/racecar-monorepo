@@ -92,13 +92,24 @@ private:
   Freshness charge_limit_heard;
   double regen_share = 0;
 
-  Periodic timer_1s = Periodic(1000);      // Used for VCU firmware status message
-  Periodic timer_status = Periodic(100);   // Used for VCU status message (10 Hz)
+  // The inverters' frames: their rates are the vendor's (protocols/can devices)
   Periodic timer_10hz = Periodic(100);     // Used for inverter ping
   Periodic timer_10hz_2 = Periodic(100);   // Used for inverter current limit
-  Periodic timer_20hz = Periodic(50);      // Used for pedal/DAQ messages
   Periodic timer_200hz = Periodic(5);      // Used for inverter command message
-  Periodic timer_100hz = Periodic(10);     // Used for the Pi's status frame
+
+  // Ours, each on the schedule the spec gives it (protocols/can messages.yaml's
+  // every), and holding the message it sends
+  struct Outbox {
+    ksu::can::Tx<ksu::can::vcu_status> status;
+    ksu::can::Tx<ksu::can::vcu_board_data> board;
+    ksu::can::Tx<ksu::can::vcu_pedals_travel> pedals_travel;
+    ksu::can::Tx<ksu::can::vcu_pedal_readings> pedal_readings;
+    ksu::can::Tx<ksu::can::an1_steeringpot> steering;
+    ksu::can::Tx<ksu::can::vcu_lifetime_distance_and_ontime> power;
+    ksu::can::Tx<ksu::can::vcu_traction_control> traction;
+    ksu::can::Tx<ksu::can::vcu_pi_status> pi_status;
+    ksu::can::Tx<ksu::can::vcu_motor_torque_commands> motor_torque;
+  } out;
 
   state state_last_tick = STARTUP; // To spot transitions in tick()
   uint32_t state_entered_ms = 0;

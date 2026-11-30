@@ -2,6 +2,8 @@
 // crc8 and command(), on its DBC), and vcu_pi_status read back.
 #include "ksu_daq/control/pi_command.hpp"
 
+#include "ksu_can.hpp"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -12,7 +14,11 @@ using namespace ksu_daq::control;
 
 TEST(PiCommand, Crc8SaeJ1850CheckValue) {
   constexpr std::string_view check = "123456789";
-  EXPECT_EQ(crc8_sae_j1850({reinterpret_cast<const uint8_t*>(check.data()), check.size()}), 0x4B);
+  uint8_t crc = 0xFF;
+  for (const char c : check) {
+    crc = ksu::can::crc8_j1850_update(crc, static_cast<uint8_t>(c));
+  }
+  EXPECT_EQ(crc ^ 0xFF, 0x4B);
 }
 
 TEST(PiCommand, MatchesFakePi) {
@@ -31,6 +37,7 @@ TEST(PiCommand, MatchesFakePi) {
   EXPECT_EQ(pi_torque_command_id(), 0x010u);
   for (const auto& c : cases) {
     EXPECT_EQ(pi_torque_command(c.ceiling_nm, c.engage, c.counter), c.frame) << c.ceiling_nm;
+    EXPECT_TRUE(ksu::can::crc_ok<ksu::can::pi_torque_command>(c.frame.data(), 8));
   }
 }
 

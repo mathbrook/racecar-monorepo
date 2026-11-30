@@ -453,31 +453,40 @@ bool VCU::set_power_limit(uint32_t kw) {
   return true;
 }
 
+// One of ours as a frame, from its schedule (sealed if the spec protects it)
+template <class M> static can_message frame(ksu::can::Tx<M> &tx) {
+  can_message f;
+  f.id = M::kId;
+  f.is_extended = M::kExtended;
+  f.length = tx.encode(f.buf.byte);
+  return f;
+}
+
 void VCU::send_pedal_travel_message() {
-  ksu::can::vcu_pedals_travel m;
+  auto &m = out.pedals_travel.msg;
   m.vcu_apps1_travel = pedals->get_apps1_travel() * 100;
   m.vcu_apps2_travel = pedals->get_apps2_travel() * 100;
   m.vcu_bse_travel = pedals->get_brake_travel() * 100;
-  daq_can->send_controller_message(to_frame(m));
+  daq_can->send_controller_message(frame(out.pedals_travel));
 }
 
 void VCU::send_pedal_raw_message(uint16_t raw_apps1, uint16_t raw_apps2,
                                  uint16_t raw_brake) {
-  ksu::can::vcu_pedal_readings m;
+  auto &m = out.pedal_readings.msg;
   m.apps_1_raw = raw_apps1;
   m.apps_2_raw = raw_apps2;
   m.bse_raw = raw_brake;
-  daq_can->send_controller_message(to_frame(m));
+  daq_can->send_controller_message(frame(out.pedal_readings));
 }
 
 void VCU::send_steering_raw_message(uint16_t raw_steering) {
-  ksu::can::an1_steeringpot m;
+  auto &m = out.steering.msg;
   m.an1_uint12 = raw_steering;
-  daq_can->send_controller_message(to_frame(m));
+  daq_can->send_controller_message(frame(out.steering));
 }
 
 void VCU::send_status_message() {
-  ksu::can::vcu_status m;
+  auto &m = out.status.msg;
   m.vcu_accel_brake_implausible = pedals->get_apps_bse_fault_ok_low();
   m.vcu_accel_implausible = pedals->get_apps_fault_ok_low();
   m.vcu_brake_implausible = pedals->get_bse_fault_ok_low();
@@ -494,40 +503,40 @@ void VCU::send_status_message() {
       uint8_t(power_kw > 255 ? 255 : (power_kw > 0 ? power_kw : 0));
   m.vcu_statemachine_state = uint8_t(current_state);
 
-  const can_message out_msg = to_frame(m);
+  const can_message out_msg = frame(out.status);
   inv_can->send_controller_message(out_msg);
   acc_can->send_controller_message(out_msg);
   daq_can->send_controller_message(out_msg);
 }
 
 void VCU::send_firmware_status_message() {
-  ksu::can::vcu_board_data m;
+  auto &m = out.board.msg;
   m.board_on_time_seconds = hal::millis() / 1000;
   m.firmware_version = AUTO_VERSION;
   m.firmware_is_dirty = FW_PROJECT_IS_DIRTY;
   m.firmware_on_main = FW_PROJECT_IS_MAIN_OR_MASTER;
-  daq_can->send_controller_message(to_frame(m));
+  daq_can->send_controller_message(frame(out.board));
 }
 
 void VCU::send_power_tracking_message() {
-  ksu::can::vcu_lifetime_distance_and_ontime m;
+  auto &m = out.power.msg;
   m.vcu_lifetime_distance = drivetrain->distance_m();
   m.vcu_lifetime_ontime = accumulator->get_consumed_wh();
-  daq_can->send_controller_message(to_frame(m));
+  daq_can->send_controller_message(frame(out.power));
 }
 
 void VCU::send_pi_status_message() {
   // 0xFFFF (6553.5) is "no ceiling": keep a real one below it
   auto nm = [](double v) { return v < 0 ? 0 : v > 6553.4 ? 6553.4 : v; };
   const double ceiling = pi.ceiling();
-  ksu::can::vcu_pi_status m;
+  auto &m = out.pi_status.msg;
   m.vcu_pi_mode = uint8_t(pi.get_mode());
   m.vcu_pi_reason = uint8_t(pi.get_reason());
   m.vcu_pi_rejected_frames = pi.rejected_frames();
   m.vcu_pi_driver_torque = nm(driver_nm);
   m.vcu_pi_torque_sent = nm(torque_nm);
   m.vcu_pi_ceiling = ceiling < 0 ? 6553.5 : nm(ceiling);
-  daq_can->send_controller_message(to_frame(m));
+  daq_can->send_controller_message(frame(out.pi_status));
 }
 
 uint8_t VCU::hub_positions() const {
@@ -549,18 +558,18 @@ void VCU::send_motor_torque_message() {
       motor[p] = drivetrain->motor_torque(i);
   }
   // The codec saturates out of range values, and sends NaN as 0
-  ksu::can::vcu_motor_torque_commands m;
+  auto &m = out.motor_torque.msg;
   m.vcu_motor_torque_fl = motor[0];
   m.vcu_motor_torque_fr = motor[1];
   m.vcu_motor_torque_rl = motor[2];
   m.vcu_motor_torque_rr = motor[3];
-  daq_can->send_controller_message(to_frame(m));
+  daq_can->send_controller_message(frame(out.motor_torque));
 }
 
 void VCU::send_traction_control_message() {
   // The codec saturates out of range values, and sends NaN as 0
   const uint8_t reasons = traction.reasons();
-  ksu::can::vcu_traction_control m;
+  auto &m = out.traction.msg;
   m.vcu_tc_selected = traction.selected();
   m.vcu_tc_active = traction.active();
   m.vcu_tc_no_vectornav = reasons & TractionControl::TC_NO_VECTORNAV;
@@ -571,5 +580,5 @@ void VCU::send_traction_control_message() {
   m.vcu_tc_speed = traction.speed();
   m.vcu_tc_scale = traction.scale();
   m.vcu_tc_grip = traction.grip();
-  daq_can->send_controller_message(to_frame(m));
+  daq_can->send_controller_message(frame(out.traction));
 }

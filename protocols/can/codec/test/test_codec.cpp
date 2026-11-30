@@ -155,8 +155,71 @@ static void core() {
 
 }
 
+// The runtime, on the Pi's torque command (every car has it): protected, 10 ms, stale at 30
+static void runtime() {
+  using M = pi_torque_command;
+  static_assert(M::kEveryMs == 10 && M::kStaleAfterMs == 30, "the spec's timing");
+  static_assert(M::kCrcSignal >= 0 && M::kCounterSignal >= 0, "protected");
+
+  // CRC-8 SAE J1850's check value: "123456789" -> 0x4B
+  uint8_t c = 0xFF;
+  for (const char ch : std::string("123456789"))
+    c = crc8_j1850_update(c, uint8_t(ch));
+  CHECK(uint8_t(c ^ 0xFF) == 0x4B, "check value %02x", c ^ 0xFF);
+
+  // Sealed: counter in place, CRC over the ID and bytes 0-6 (byte 7 is the CRC)
+  Tx<M> tx;
+  tx.msg.pi_torque_ceiling = 123.4;
+  tx.msg.pi_engage = true;
+  tx.set_counter(9);
+  uint8_t d[8] = {};
+  CHECK(tx.encode(d) == 8, "length");
+  CHECK(d[0] == 0xD2 && d[1] == 0x04 && d[2] == 1 && d[6] == 9, "%s", hex(d, 8).c_str());
+  uint8_t want = 0xFF;
+  want = crc8_j1850_update(want, uint8_t(M::kId));
+  want = crc8_j1850_update(want, uint8_t(M::kId >> 8));
+  for (int i = 0; i < 7; i++)
+    want = crc8_j1850_update(want, d[i]);
+  CHECK(d[7] == uint8_t(want ^ 0xFF), "crc %02x, want %02x", d[7], want ^ 0xFF);
+  CHECK(unused_bits_clear<M>(d, 8), "unused bits");
+  uint8_t spare[8];
+  for (int i = 0; i < 8; i++)
+    spare[i] = d[i];
+  spare[3] = 0x01; // bytes 3-5 are no signal's
+  CHECK(!unused_bits_clear<M>(spare, 8), "a set unused bit");
+
+  // Received: in order, then each fault
+  Rx<M> rx;
+  CHECK(rx.on_frame(d, 8, 1000) == Rx<M>::OK && rx.msg.pi_torque_ceiling > 123.3, "first");
+  CHECK(rx.fresh(1030) && !rx.fresh(1031), "fresh for 30 ms");
+  auto next = [&](uint8_t counter) {
+    tx.set_counter(counter);
+    tx.encode(d);
+  };
+  next(9);
+  CHECK(rx.on_frame(d, 8, 1010) == Rx<M>::BAD_COUNTER, "the same counter again");
+  next(12);
+  CHECK(rx.on_frame(d, 8, 1020) == Rx<M>::OK, "two lost: fine");
+  next(0);
+  CHECK(rx.on_frame(d, 8, 1030) == Rx<M>::BAD_COUNTER, "three lost: too many");
+  next(1);
+  d[0] ^= 1;
+  CHECK(rx.on_frame(d, 8, 1040) == Rx<M>::BAD_CRC, "a flipped bit");
+  next(7);
+  CHECK(rx.on_frame(d, 8, 2000) == Rx<M>::OK, "after a silence, any counter");
+  CHECK(rx.on_frame(d, 6, 2010) == Rx<M>::SHORT, "short");
+
+  // Scheduled every 10 ms from when each was due
+  Tx<M> sched;
+  int sent = 0;
+  for (uint32_t t = 0; t < 100; t++)
+    sent += sched.due(t);
+  CHECK(sent == 10, "10 in 100 ms, got %d", sent);
+}
+
 int main(int argc, char **argv) {
   core();
+  runtime();
   for (int i = 1; i < argc; i++)
     replay(argv[i]);
   if (failures) {

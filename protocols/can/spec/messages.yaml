@@ -8,6 +8,10 @@
 #   length    bytes
 #   bus       the logical network (cars.toml maps it onto a physical bus)
 #   senders   the nodes that send it
+#   every     how often it's sent (10ms, 1s); stale_after: how long a receiver trusts it
+#   protect   {crc8: signal, counter: signal}: a rolling counter and a CRC-8 SAE J1850 over
+#             the ID (2 bytes, little-endian) and every other byte of the frame, filled
+#             in by the sender's codec and checked by the receiver's (ksu_can_core.hpp)
 #   signals   name: { bits: start+length, range: [min, max], scale, offset, signed,
 #             byte_order: big, unit, choices: {raw: name}, initial (default: range's
 #             min), multiplexer: true, mux: {by: multiplexer, ids: [...]}, doc }
@@ -299,6 +303,7 @@ messages:
     length: 7
     bus: inverter
     senders: [vcu]
+    every: 100ms
     doc: Vehicle Control Unit Status message
     signals:
       vcu_statemachine_state:
@@ -368,6 +373,7 @@ messages:
     length: 6
     bus: inverter
     senders: [vcu]
+    every: 50ms
     doc: VCU calculated pedal travels
     signals:
       vcu_apps1_travel:
@@ -393,6 +399,7 @@ messages:
     length: 6
     bus: inverter
     senders: [vcu]
+    every: 50ms
     doc: VCU raw analog pedal readings
     signals:
       apps_1_raw:
@@ -578,6 +585,7 @@ messages:
     length: 8
     bus: inverter
     senders: [vcu]
+    every: 50ms
     doc: The total ontime of the vcu and distance
     signals:
       vcu_lifetime_ontime:
@@ -771,6 +779,7 @@ messages:
     length: 6
     bus: daq
     senders: [an1_fm]
+    every: 50ms
     doc: Steering rack data
     signals:
       an1_uint12:
@@ -1514,6 +1523,7 @@ messages:
     length: 8
     bus: inverter
     senders: [vcu]
+    every: 1s
     doc: information on the running vcu firmware and system on-timer
     signals:
       firmware_version:
@@ -1566,6 +1576,7 @@ messages:
     length: 8
     bus: daq
     senders: [vcu]
+    every: 50ms
     doc: Traction control status, 20 Hz (kms-vcu docs/traction-control.md)
     signals:
       vcu_tc_selected:
@@ -1625,6 +1636,7 @@ messages:
     length: 8
     bus: daq
     senders: [vcu]
+    every: 10ms
     doc: The VCU's view of the Pi's torque ceiling, 100 Hz (kms-vcu docs/pi-supervisor.md)
     signals:
       vcu_pi_mode:
@@ -1665,6 +1677,9 @@ messages:
     length: 8
     bus: daq
     senders: [pi]
+    every: 10ms
+    stale_after: 30ms     # the VCU takes control back (PI_COMMAND_TIMEOUT_MS)
+    protect: {crc8: pi_checksum, counter: pi_counter}
     doc: The Pi's torque ceiling for the VCU, 100 Hz. Bytes 3-5 and unused bits must be 0 (kms-vcu docs/pi-supervisor.md)
     signals:
       pi_torque_ceiling:
@@ -1822,6 +1837,9 @@ messages:
     length: 8
     bus: daq
     senders: [pi]
+    every: 10ms
+    stale_after: 30ms
+    protect: {crc8: pi_motor_checksum, counter: pi_motor_counter}
     doc: 'Hub motor cars: the Pi''s torque for each hub motor (+ drive, - regen), 100 Hz. The VCU holds
       their sum to the driver''s request (FSAE EV.3.1.3) and each to its motor''s limits; counter, CRC
       and engage rules as pi_torque_command (kms-vcu docs/pi-supervisor.md). A motor the car doesn''t
@@ -1873,6 +1891,7 @@ messages:
     length: 8
     bus: daq
     senders: [vcu]
+    every: 10ms
     doc: 'Hub motor cars: the torque the VCU commands each hub motor (+ drive, - regen), 100 Hz'
     signals:
       vcu_motor_torque_fl:

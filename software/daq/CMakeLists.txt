@@ -40,9 +40,9 @@ add_library(ksu_daq_control STATIC ksu_daq_control/src/pi_command.cpp)
 target_include_directories(ksu_daq_control PUBLIC ksu_daq_control/include)
 target_link_libraries(ksu_daq_control PRIVATE ksu_can)
 
-set(KSU_VEHICLE "unknown" CACHE STRING "Vehicle this build is for (ksu-ms-dbc vehicles.json)")
+set(KSU_VEHICLE "unknown" CACHE STRING "Vehicle this build is for (protocols/can spec/cars.toml)")
 set(KSU_DAQ_REV "unknown" CACHE STRING "ksu_daq revision, recorded in each MCAP file")
-set(KSU_DBC_REV "unknown" CACHE STRING "ksu-ms-dbc revision, recorded in each MCAP file")
+set(KSU_DBC_REV "unknown" CACHE STRING "protocols/can revision, recorded in each MCAP file")
 
 add_executable(ksu_daq ksu_daq_app/main.cpp)
 target_link_libraries(ksu_daq PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_logging ksu_can)
@@ -103,6 +103,7 @@ if(BUILD_TESTING)
 
   add_executable(pi_command_test tests/pi_command_test.cpp)
   target_link_libraries(pi_command_test PRIVATE ksu_daq_control GTest::gtest_main)
+  target_include_directories(pi_command_test PRIVATE ${KSU_CAN_DIR}/include)
   gtest_discover_tests(pi_command_test)
 
   add_executable(plant_test tests/plant_test.cpp)

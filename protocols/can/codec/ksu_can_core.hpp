@@ -247,4 +247,169 @@ inline bool present(const MessageDef &m, const SignalDef &s, const uint8_t *data
   return false;
 }
 
+
+// --- The runtime: protection, freshness, schedules (protocols/DESIGN.md step 3) --------
+//
+// What the spec says about a message beyond its bits (messages.yaml's every, stale_after,
+// protect), as each message struct's kEveryMs, kStaleAfterMs, kCrcSignal and kCounterSignal.
+
+// CRC-8 SAE J1850 (AUTOSAR's CRC8): poly 0x1D, init 0xFF, final xor 0xFF
+constexpr uint8_t crc8_j1850_update(uint8_t crc, uint8_t byte) {
+  crc ^= byte;
+  for (int i = 0; i < 8; i++)
+    crc = uint8_t(crc & 0x80 ? (crc << 1) ^ 0x1D : crc << 1);
+  return crc;
+}
+
+namespace detail {
+
+// Whether frame byte b holds any of signal s's bits
+inline bool in_signal(uint16_t b, const SignalDef &s) {
+  for (uint8_t i = 0; i < s.length; i++)
+    if (position(s, i).byte == b)
+      return true;
+  return false;
+}
+
+} // namespace detail
+
+// A protected message's CRC: over its ID (2 bytes, little-endian, so a frame can't pass
+// under another ID) and every byte of the frame but the CRC's own
+template <class M> uint8_t frame_crc(const uint8_t *data) {
+  static_assert(M::kCrcSignal >= 0, "only a protected message has a CRC");
+  const SignalDef &crc = M::kSignals[M::kCrcSignal];
+  uint8_t c = 0xFF;
+  c = crc8_j1850_update(c, uint8_t(M::kId));
+  c = crc8_j1850_update(c, uint8_t(M::kId >> 8));
+  for (uint16_t b = 0; b < M::kLength; b++)
+    if (!detail::in_signal(b, crc))
+      c = crc8_j1850_update(c, data[b]);
+  return uint8_t(c ^ 0xFF);
+}
+
+// Fill in an encoded protected frame's counter, then its CRC
+template <class M> void seal(uint8_t *data, uint8_t counter) {
+  static_assert(M::kCrcSignal >= 0 && M::kCounterSignal >= 0, "only a protected message is sealed");
+  const SignalDef &n = M::kSignals[M::kCounterSignal];
+  detail::set_raw(data, n, counter & detail::mask(n.length));
+  detail::set_raw(data, M::kSignals[M::kCrcSignal], frame_crc<M>(data));
+}
+
+template <class M> bool crc_ok(const uint8_t *data, uint8_t len) {
+  return len >= M::kLength &&
+         detail::get_raw(data, len, M::kSignals[M::kCrcSignal]) == frame_crc<M>(data);
+}
+
+template <class M> uint8_t counter_of(const uint8_t *data, uint8_t len) {
+  return uint8_t(detail::get_raw(data, len, M::kSignals[M::kCounterSignal]));
+}
+
+// Every bit of the frame outside its signals (any multiplexer value's) is 0
+template <class M> bool unused_bits_clear(const uint8_t *data, uint8_t len) {
+  if (len < M::kLength)
+    return false;
+  uint8_t used[8] = {};
+  for (size_t s = 0; s < M::kSignalCount; s++)
+    for (uint8_t i = 0; i < M::kSignals[s].length; i++) {
+      const detail::BitPos p = detail::position(M::kSignals[s], i);
+      used[p.byte] = uint8_t(used[p.byte] | (1u << p.bit));
+    }
+  for (uint8_t b = 0; b < M::kLength; b++)
+    if (data[b] & uint8_t(~used[b]))
+      return false;
+  return true;
+}
+
+// Sending message M: its schedule (kEveryMs) and, if protected, its counter
+template <class M> class Tx {
+public:
+  M msg; // set its fields; encode() sends what's here
+
+  // Whether one is due at now_ms. Each one is due a period after the last was due, not after
+  // it was sent, so the rate doesn't drift; after a long gap it starts again from now
+  bool due(uint32_t now_ms) {
+    static_assert(M::kEveryMs > 0, "a message without `every` isn't on a schedule");
+    if (!started_) {
+      started_ = true;
+      next_ms_ = now_ms;
+    }
+    if (int32_t(now_ms - next_ms_) < 0)
+      return false;
+    next_ms_ += M::kEveryMs;
+    if (int32_t(now_ms - next_ms_) >= 0)
+      next_ms_ = now_ms + M::kEveryMs;
+    return true;
+  }
+
+  // The frame, sealed if the message is protected (the counter moving on each time). Returns
+  // its length
+  uint8_t encode(uint8_t *data) {
+    const uint8_t n = msg.encode(data);
+    if constexpr (M::kCrcSignal >= 0 && M::kCounterSignal >= 0) {
+      seal<M>(data, counter_);
+      counter_ = uint8_t((counter_ + 1) & detail::mask(M::kSignals[M::kCounterSignal].length));
+    }
+    return n;
+  }
+
+  // The next frame's counter: a sender that restarts starts it where it likes
+  void set_counter(uint8_t c) { counter_ = c; }
+
+private:
+  bool started_ = false;
+  uint32_t next_ms_ = 0;
+  uint8_t counter_ = 0;
+};
+
+// Receiving message M: the last good one, whether it's fresh (kStaleAfterMs), and, if it's
+// protected, its CRC and counter checked
+template <class M> class Rx {
+public:
+  enum Status : uint8_t {
+    OK,
+    SHORT,       // fewer bytes than the message has
+    BAD_CRC,     // protected, and the CRC doesn't match
+    BAD_COUNTER, // protected, and the counter didn't move on by 1 to max_lost + 1
+  };
+  // Frames a protected message may lose in a row before its counter is a fault
+  static constexpr uint8_t kMaxLost = 2;
+
+  M msg;            // the last good one
+  Status last = OK; // what the last frame was
+
+  // A frame of M's ID. On anything but OK, msg stays as it was. After a silence (stale)
+  // the counter starts afresh: the sender may have restarted
+  Status on_frame(const uint8_t *data, uint8_t len, uint32_t now_ms) {
+    if (len < M::kLength)
+      return last = SHORT;
+    if constexpr (M::kCrcSignal >= 0 && M::kCounterSignal >= 0) {
+      if (!crc_ok<M>(data, len))
+        return last = BAD_CRC;
+      const uint8_t c = counter_of<M>(data, len);
+      const uint8_t mask = uint8_t(detail::mask(M::kSignals[M::kCounterSignal].length));
+      const uint8_t ahead = uint8_t((c - counter_) & mask);
+      const bool ok = !heard_ || !fresh(now_ms) || (ahead >= 1 && ahead <= kMaxLost + 1);
+      counter_ = c; // either way, the next is judged from here
+      if (!ok)
+        return last = BAD_COUNTER;
+    }
+    msg.decode(data, len);
+    heard_ = true;
+    heard_ms_ = now_ms;
+    return last = OK;
+  }
+
+  bool heard() const { return heard_; }
+  uint32_t heard_ms() const { return heard_ms_; }
+  // A good one within kStaleAfterMs (any good one, for a message without stale_after)
+  bool fresh(uint32_t now_ms) const {
+    return heard_ && (M::kStaleAfterMs == 0 || now_ms - heard_ms_ <= M::kStaleAfterMs);
+  }
+
+private:
+  bool heard_ = false;
+  uint32_t heard_ms_ = 0;
+  uint8_t counter_ = 0;
+};
+
 } // namespace ksu::can

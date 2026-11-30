@@ -4,59 +4,175 @@
   "title": "Our CAN messages (protocols/can/spec/messages.yaml)",
   "description": "Editors with a YAML language server pick this up from the modeline at the top of messages.yaml. gen_tool/tests check the file against it.",
   "type": "object",
-  "required": ["messages"],
+  "required": [
+    "messages"
+  ],
   "additionalProperties": false,
   "properties": {
     "messages": {
       "type": "object",
-      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-      "additionalProperties": { "$ref": "#/$defs/message" }
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/message"
+      }
     }
   },
   "$defs": {
     "message": {
       "type": "object",
-      "required": ["id", "length", "signals"],
+      "required": [
+        "id",
+        "length",
+        "signals"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "integer", "minimum": 0, "maximum": 536870911, "description": "Frame ID; over 0x7FF is extended" },
-        "extended": { "type": "boolean", "description": "An extended frame though the ID would fit 11 bits" },
-        "length": { "type": "integer", "minimum": 0, "maximum": 8, "description": "Bytes" },
-        "bus": { "type": "string", "description": "The logical network (cars.toml's networks)" },
-        "senders": { "type": "array", "items": { "type": "string" } },
-        "doc": { "type": "string" },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 536870911,
+          "description": "Frame ID; over 0x7FF is extended"
+        },
+        "extended": {
+          "type": "boolean",
+          "description": "An extended frame though the ID would fit 11 bits"
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8,
+          "description": "Bytes"
+        },
+        "bus": {
+          "type": "string",
+          "description": "The logical network (cars.toml's networks)"
+        },
+        "senders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "doc": {
+          "type": "string"
+        },
         "signals": {
           "type": "object",
-          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-          "additionalProperties": { "$ref": "#/$defs/signal" }
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/signal"
+          }
+        },
+        "every": {
+          "type": "string",
+          "pattern": "^[0-9]+(ms|s)$",
+          "description": "How often it's sent: 10ms, 1s"
+        },
+        "stale_after": {
+          "type": "string",
+          "pattern": "^[0-9]+(ms|s)$",
+          "description": "How long a receiver trusts the last one"
+        },
+        "protect": {
+          "type": "object",
+          "required": [
+            "crc8",
+            "counter"
+          ],
+          "additionalProperties": false,
+          "description": "A rolling counter and CRC-8 SAE J1850, in these signals",
+          "properties": {
+            "crc8": {
+              "type": "string"
+            },
+            "counter": {
+              "type": "string"
+            }
+          }
         }
       }
     },
     "signal": {
       "type": "object",
-      "required": ["bits", "range"],
+      "required": [
+        "bits",
+        "range"
+      ],
       "additionalProperties": false,
       "properties": {
-        "bits": { "type": "string", "pattern": "^[0-9]+\\+[0-9]+$", "description": "start+length, DBC numbering" },
-        "byte_order": { "enum": ["big"], "description": "Leave out for little-endian" },
-        "signed": { "type": "boolean" },
-        "scale": { "type": "number" },
-        "offset": { "type": "number" },
-        "range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[min, max] in physical units" },
-        "initial": { "type": "number", "description": "Default: the range's min" },
-        "unit": { "type": "string" },
-        "choices": { "type": "object", "additionalProperties": { "type": "string" }, "description": "raw value: name" },
-        "multiplexer": { "const": true },
+        "bits": {
+          "type": "string",
+          "pattern": "^[0-9]+\\+[0-9]+$",
+          "description": "start+length, DBC numbering"
+        },
+        "byte_order": {
+          "enum": [
+            "big"
+          ],
+          "description": "Leave out for little-endian"
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "scale": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "range": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[min, max] in physical units"
+        },
+        "initial": {
+          "type": "number",
+          "description": "Default: the range's min"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "raw value: name"
+        },
+        "multiplexer": {
+          "const": true
+        },
         "mux": {
           "type": "object",
-          "required": ["by", "ids"],
+          "required": [
+            "by",
+            "ids"
+          ],
           "additionalProperties": false,
           "properties": {
-            "by": { "type": "string", "description": "The multiplexer signal" },
-            "ids": { "type": "array", "items": { "type": "integer" } }
+            "by": {
+              "type": "string",
+              "description": "The multiplexer signal"
+            },
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
           }
         },
-        "doc": { "type": "string" }
+        "doc": {
+          "type": "string"
+        }
       }
     }
   }

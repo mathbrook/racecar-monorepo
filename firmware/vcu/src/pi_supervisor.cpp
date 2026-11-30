@@ -4,48 +4,39 @@
 
 namespace pi_frame {
 
+// The frames are protocols/can's (pi_torque_command, pi_motor_torque_command):
+// their layout, counter and CRC come from its codec, so the VCU, the Pi
+// (software/daq) and the tools can't disagree about them
+
 uint8_t crc8(uint32_t id, const uint8_t *data, size_t len) {
-  // SAE J1850: poly 0x1D, init 0xFF, final xor 0xFF (AUTOSAR's CRC8). The
-  // ID goes in so a frame meant for another ID can't pass
   uint8_t crc = 0xFF;
-  auto feed = [&crc](uint8_t byte) {
-    crc ^= byte;
-    for (int i = 0; i < 8; i++)
-      crc = uint8_t(crc & 0x80 ? (crc << 1) ^ 0x1D : crc << 1);
-  };
-  feed(uint8_t(id));
-  feed(uint8_t(id >> 8));
+  crc = ksu::can::crc8_j1850_update(crc, uint8_t(id));
+  crc = ksu::can::crc8_j1850_update(crc, uint8_t(id >> 8));
   for (size_t i = 0; i < len; i++)
-    feed(data[i]);
+    crc = ksu::can::crc8_j1850_update(crc, data[i]);
   return uint8_t(crc ^ 0xFF);
 }
 
 void encode(uint8_t out[8], double ceiling_nm, bool engage, uint8_t counter) {
-  const double raw = ceiling_nm * 10 + 0.5;
-  const uint16_t c = raw <= 0 ? 0 : raw >= 65535 ? 65535 : uint16_t(raw);
-  out[0] = uint8_t(c);
-  out[1] = uint8_t(c >> 8);
-  out[2] = engage ? 1 : 0;
-  out[3] = out[4] = out[5] = 0;
-  out[6] = counter & 0x0F;
-  out[7] = crc8(ksu::can::pi_torque_command::kId, out, 7);
+  using M = ksu::can::pi_torque_command;
+  M m;
+  m.pi_torque_ceiling = ceiling_nm;
+  m.pi_engage = engage;
+  m.encode(out);
+  ksu::can::seal<M>(out, counter);
 }
 
 void encode_motors(uint8_t out[8], const double motor_nm[MOTORS], bool engage,
                    uint8_t counter) {
-  uint64_t bits = 0;
-  for (size_t p = 0; p < MOTORS; p++) {
-    const double raw = motor_nm[p] / MOTOR_NM_PER_BIT;
-    const int16_t r = raw >= 2047    ? 2047
-                      : raw <= -2048 ? -2048
-                                     : int16_t(raw < 0 ? raw - 0.5 : raw + 0.5);
-    bits |= uint64_t(uint16_t(r) & 0xFFF) << (12 * p);
-  }
-  bits |= uint64_t(engage ? 1 : 0) << 48;
-  bits |= uint64_t(counter & 0x0F) << 52;
-  for (int i = 0; i < 7; i++)
-    out[i] = uint8_t(bits >> (8 * i));
-  out[7] = crc8(ksu::can::pi_motor_torque_command::kId, out, 7);
+  using M = ksu::can::pi_motor_torque_command;
+  M m;
+  m.pi_motor_torque_fl = motor_nm[0];
+  m.pi_motor_torque_fr = motor_nm[1];
+  m.pi_motor_torque_rl = motor_nm[2];
+  m.pi_motor_torque_rr = motor_nm[3];
+  m.pi_motor_engage = engage;
+  m.encode(out);
+  ksu::can::seal<M>(out, counter);
 }
 
 } // namespace pi_frame
@@ -100,48 +91,45 @@ bool PiSupervisor::accept(command c, bool values_ok, uint8_t counter,
 }
 
 void PiSupervisor::on_frame(const uint8_t *d, uint8_t len, uint32_t now_ms) {
-  if (len != 8)
+  using M = ksu::can::pi_torque_command;
+  if (len != M::kLength)
     return reject(PI_BAD_VALUE);
-  if (pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7) != d[7])
+  if (!ksu::can::crc_ok<M>(d, len))
     return reject(PI_BAD_CHECKSUM);
 
-  const uint16_t raw = uint16_t(d[0] | d[1] << 8);
-  const bool values_ok = !((d[2] & ~1u) || d[3] || d[4] || d[5] ||
-                           (d[6] & 0xF0) || raw * 0.1 > full_scale);
-  if (!accept(CEILING, values_ok, d[6] & 0x0F, now_ms))
+  M m;
+  m.decode(d, len);
+  const bool values_ok =
+      ksu::can::unused_bits_clear<M>(d, len) && m.pi_torque_ceiling <= full_scale;
+  if (!accept(CEILING, values_ok, m.pi_counter, now_ms))
     return;
-  pi_ceiling = raw * 0.1;
-  engage = d[2] & 1;
+  pi_ceiling = m.pi_torque_ceiling;
+  engage = m.pi_engage;
 }
 
 void PiSupervisor::on_motor_frame(const uint8_t *d, uint8_t len,
                                   uint32_t now_ms, uint8_t positions) {
+  using M = ksu::can::pi_motor_torque_command;
   // Not a car with hub motors: nothing it could mean
-  if (len != 8 || !positions)
+  if (len != M::kLength || !positions)
     return reject(PI_BAD_VALUE);
-  if (pi_frame::crc8(ksu::can::pi_motor_torque_command::kId, d, 7) != d[7])
+  if (!ksu::can::crc_ok<M>(d, len))
     return reject(PI_BAD_CHECKSUM);
 
-  uint64_t bits = 0;
-  for (int i = 0; i < 7; i++)
-    bits |= uint64_t(d[i]) << (8 * i);
-  bool values_ok = ((bits >> 49) & 0x7) == 0;
-  double nm[pi_frame::MOTORS];
-  for (size_t p = 0; p < pi_frame::MOTORS; p++) {
-    // 12 bits, signed
-    int16_t raw = int16_t((bits >> (12 * p)) & 0xFFF);
-    if (raw & 0x800)
-      raw = int16_t(raw - 0x1000);
-    // A motor the car doesn't have gets nothing
-    if (!(positions & (1u << p)) && raw != 0)
+  M m;
+  m.decode(d, len);
+  bool values_ok = ksu::can::unused_bits_clear<M>(d, len);
+  const double nm[pi_frame::MOTORS] = {m.pi_motor_torque_fl, m.pi_motor_torque_fr,
+                                       m.pi_motor_torque_rl, m.pi_motor_torque_rr};
+  // A motor the car doesn't have gets nothing
+  for (size_t p = 0; p < pi_frame::MOTORS; p++)
+    if (!(positions & (1u << p)) && nm[p] != 0)
       values_ok = false;
-    nm[p] = raw * pi_frame::MOTOR_NM_PER_BIT;
-  }
-  if (!accept(MOTORS, values_ok, uint8_t((bits >> 52) & 0x0F), now_ms))
+  if (!accept(MOTORS, values_ok, m.pi_motor_counter, now_ms))
     return;
   for (size_t p = 0; p < pi_frame::MOTORS; p++)
     motor[p] = nm[p];
-  engage = (bits >> 48) & 1;
+  engage = m.pi_motor_engage;
 }
 
 bool PiSupervisor::healthy(uint32_t now_ms) const {
