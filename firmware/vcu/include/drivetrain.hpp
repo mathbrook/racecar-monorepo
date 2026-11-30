@@ -116,7 +116,7 @@ public:
   Inverter *rear_axle();
   // The odometer: the first drive's
   void calculate_distance(uint32_t now_ms);
-  uint32_t distance_m();
+  double distance_m();
 
   size_t count() const { return n; }
   Inverter &inverter(size_t i) { return *inverters[i]; }

@@ -558,8 +558,47 @@ void VCU::send_board_readings_messages() {
 void VCU::send_power_tracking_message() {
   auto &m = out.power.msg;
   m.vcu_lifetime_distance = drivetrain->distance_m();
-  m.vcu_lifetime_ontime = accumulator->get_consumed_wh();
+  m.vcu_lifetime_ontime = hal::millis() / 1000;
   daq_can->send_controller_message(frame(out.power));
+}
+
+// km/kWh is m/Wh. Under 0.01 Wh (36 W for a second) there's no efficiency to
+// speak of: regen, or standing still
+static double km_per_kwh(double m, double wh) { return wh > 0.01 ? m / wh : 0; }
+
+void VCU::send_distance_tracker_message() {
+  const double m_now = drivetrain->distance_m();
+  const double wh_now = accumulator->get_consumed_wh();
+  auto &m = out.distance.msg;
+  m.vcu_motor_energy_wh = wh_now;
+  m.vcu_motor_distance_meters = m_now;
+  m.vcu_motor_efficiency_kmkwh = km_per_kwh(m_now, wh_now);
+  m.vcu_motor_efficiency_instantaneous =
+      km_per_kwh(m_now - distance_sent_m, wh_now - energy_sent_wh);
+  distance_sent_m = m_now;
+  energy_sent_wh = wh_now;
+  daq_can->send_controller_message(frame(out.distance));
+}
+
+void VCU::send_pedal_settings_messages() {
+  const Pedals::Calibration &c = pedals->calibration();
+  auto &m = out.pedal_settings.msg;
+  m.vcu_apps1_start = c.apps1_start;
+  m.vcu_apps1_end = c.apps1_end;
+  m.vcu_apps1_high_fault = c.apps1_high_fault;
+  m.vcu_apps2_start = c.apps2_start;
+  m.vcu_apps2_end = c.apps2_end;
+  m.vcu_apps2_high_fault = c.apps2_high_fault;
+  m.vcu_brake_start = c.brake_start;
+  m.vcu_brake_end = c.brake_end;
+  m.vcu_bse_high_fault = c.bse_high_fault;
+  m.vcu_apps_low_fault = c.apps_low_fault;
+  m.vcu_bse_low_fault = c.bse_low_fault;
+  // The group picks which of them a frame carries
+  for (uint8_t group = 0; group < 4; group++) {
+    m.vcu_pedal_settings_group = group;
+    daq_can->send_controller_message(frame(out.pedal_settings));
+  }
 }
 
 void VCU::send_pi_status_message() {

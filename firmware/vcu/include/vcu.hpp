@@ -93,6 +93,9 @@ private:
   bool bspd_current_high = false;
   // The board's analog senses as read, for vcu_board_readings_one/two
   BoardInputs board_inputs;
+  // Distance and energy at the last vcu_distance_tracker_motor, for the
+  // efficiency over the last second
+  double distance_sent_m = 0, energy_sent_wh = 0;
 
   bool tc_button_was_down = false;
   double driver_nm = 0; // the pedal map's request this pass
@@ -119,6 +122,8 @@ private:
     ksu::can::Tx<ksu::can::vcu_board_data> board;
     ksu::can::Tx<ksu::can::vcu_board_readings_one> board_safety;
     ksu::can::Tx<ksu::can::vcu_board_readings_two> board_spare;
+    ksu::can::Tx<ksu::can::vcu_distance_tracker_motor> distance;
+    ksu::can::Tx<ksu::can::vcu_pedal_threshold_settings> pedal_settings;
     ksu::can::Tx<ksu::can::vcu_pedals_travel> pedals_travel;
     ksu::can::Tx<ksu::can::vcu_pedal_readings> pedal_readings;
     ksu::can::Tx<ksu::can::an1_steeringpot> steering;
@@ -222,4 +227,7 @@ public:
   uint8_t hub_positions() const;
 
   void send_power_tracking_message();
+  void send_distance_tracker_message();
+  // All four groups of vcu_pedal_threshold_settings
+  void send_pedal_settings_messages();
 };

@@ -15,8 +15,8 @@ void Inverter::regulate_power(uint32_t now_ms) {
 void Inverter::calculate_motor_distance_M(uint32_t time_msec) {
   uint32_t time_elaped_msec = time_msec - time_last_msec;
 
-  // Lifetime distance is an odometer, so reversing counts too. A negative
-  // total would also be UB when get_motor_distance_M casts it to uint32_t
+  // Lifetime distance is an odometer, so reversing counts too, and it only
+  // goes up (the messages that carry it are unsigned)
   double velocity_Msec =
       (std::abs(double(motor_rpm)) / 60 / gear_ratio) * WHEEL_CIRCUMFRANCE_M;
 

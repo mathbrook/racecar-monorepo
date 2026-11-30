@@ -496,26 +496,35 @@ messages:
   vcu_distance_tracker_motor:
     id: 0xC8
     length: 8
-    bus: inverter
+    bus: daq
     senders: [vcu]
-    doc: distance tracking data using motor as speed
+    every: 1s
+    doc: 'Energy and distance since power-up, the distance from the motor''s speed and the energy from
+      the pack''s current and voltage (net: regen takes it back off)'
     signals:
       vcu_motor_energy_wh:
         bits: 0+16
         scale: 0.1
         range: [0.0, 6553.5]
-        unit: watt-hours
+        unit: Wh
+        doc: The pack's net energy out since power-up
       vcu_motor_efficiency_instantaneous:
         bits: 16+16
         scale: 0.001
         range: [0.0, 65.535]
+        unit: km/kWh
+        doc: Over the last second; 0 when the pack gave out next to nothing (regen, standing still)
       vcu_motor_distance_meters:
         bits: 32+16
         range: [0, 65535]
+        unit: m
+        doc: Since power-up, from the motor's speed
       vcu_motor_efficiency_kmkwh:
         bits: 48+16
         scale: 0.001
         range: [0.0, 65.535]
+        unit: km/kWh
+        doc: Since power-up; 0 until the pack has given out something
   vcu_set_parameter:
     id: 0xC9
     length: 5
@@ -535,81 +544,86 @@ messages:
   vcu_pedal_threshold_settings:
     id: 0xCA
     length: 7
-    bus: inverter
+    bus: daq
     senders: [vcu]
-    doc: A multiplexed signal that handles the pedal encoder settings
+    every: 1s
+    doc: 'The pedal calibration the VCU is using, raw counts (firmware/vcu pedal_handeler.hpp): travel
+      runs 0 to 1 from start to end, outside low_fault to high_fault is a broken sensor. All four groups
+      once a second'
     signals:
-      vcu_pedals_settings_MUX:
+      vcu_pedal_settings_group:
         bits: 0+8
-        range: [0, 255]
+        range: [0, 3]
         multiplexer: true
-        doc: mux signal for VCU pedal threshold information message
-      vcu_brake_active_threshold:
+        doc: 0 APPS1, 1 APPS2, 2 the brake, 3 the low faults
+      vcu_apps1_start:
         bits: 8+16
         range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [0]
-      vcu_apps1_end_threshold:
+        mux: {by: vcu_pedal_settings_group, ids: [0]}
+        doc: APPS1 at no travel
+      vcu_apps1_end:
+        bits: 24+16
+        range: [0, 65535]
+        mux: {by: vcu_pedal_settings_group, ids: [0]}
+        doc: APPS1 at full travel
+      vcu_apps1_high_fault:
+        bits: 40+16
+        range: [0, 65535]
+        mux: {by: vcu_pedal_settings_group, ids: [0]}
+        doc: APPS1 over this is a fault (shorted)
+      vcu_apps2_start:
         bits: 8+16
         range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [1]
-      vcu_apps2_start_threshold:
+        mux: {by: vcu_pedal_settings_group, ids: [1]}
+        doc: APPS2 at no travel
+      vcu_apps2_end:
+        bits: 24+16
+        range: [0, 65535]
+        mux: {by: vcu_pedal_settings_group, ids: [1]}
+        doc: APPS2 at full travel
+      vcu_apps2_high_fault:
+        bits: 40+16
+        range: [0, 65535]
+        mux: {by: vcu_pedal_settings_group, ids: [1]}
+        doc: APPS2 over this is a fault (shorted)
+      vcu_brake_start:
         bits: 8+16
         range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [2]
-      vcu_apps1_uv_threshold:
+        mux: {by: vcu_pedal_settings_group, ids: [2]}
+        doc: The brake at no travel
+      vcu_brake_end:
         bits: 24+16
         range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [0]
-      vcu_apps1_ov_threshold:
+        mux: {by: vcu_pedal_settings_group, ids: [2]}
+        doc: The brake at full travel
+      vcu_bse_high_fault:
+        bits: 40+16
+        range: [0, 65535]
+        mux: {by: vcu_pedal_settings_group, ids: [2]}
+        doc: The brake over this is a fault (shorted)
+      vcu_apps_low_fault:
+        bits: 8+16
+        range: [0, 65535]
+        mux: {by: vcu_pedal_settings_group, ids: [3]}
+        doc: Either APPS under this is a fault (open)
+      vcu_bse_low_fault:
         bits: 24+16
         range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [1]
-      vcu_apps2_end_threshold:
-        bits: 24+16
-        range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [2]
-      vcu_apps1_start_threshold:
-        bits: 40+16
-        range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [0]
-      vcu_apps2_uv_threshold:
-        bits: 40+16
-        range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [1]
-      vcu_apps2_ov_threshold:
-        bits: 40+16
-        range: [0, 65535]
-        mux:
-          by: vcu_pedals_settings_MUX
-          ids: [2]
+        mux: {by: vcu_pedal_settings_group, ids: [3]}
+        doc: The brake under this is a fault (open)
   vcu_lifetime_distance_and_ontime:
     id: 0xCB
     length: 8
     bus: daq
     senders: [vcu]
     every: 50ms
-    doc: The total ontime of the vcu and distance
+    doc: The VCU's time on and the motor's distance, both since power-up
     signals:
       vcu_lifetime_ontime:
         bits: 0+32
         range: [0, 4294967295]
         unit: seconds
+        doc: It carried the pack's energy (Wh) until 2026-11-30, in logs from before then
       vcu_lifetime_distance:
         bits: 32+32
         range: [0, 4294967295]

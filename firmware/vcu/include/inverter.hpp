@@ -61,7 +61,7 @@ public:
   inline int16_t get_motor_rpm() { return motor_rpm; }
   inline double get_bus_current() { return bus_current; }
   inline double get_motor_torque() { return motor_torque; }
-  inline uint32_t get_motor_distance_M() { return distance_M; }
+  inline double get_motor_distance_M() { return distance_M; }
   uint16_t get_instant_current_limit(float voltage) {
     // No pack voltage yet (or garbage): allow no discharge current rather than
     // dividing by zero. Float->int of inf/NaN is UB, and on the Teensy it

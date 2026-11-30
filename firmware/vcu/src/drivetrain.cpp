@@ -399,6 +399,6 @@ void Drivetrain::calculate_distance(uint32_t now_ms) {
     inverters[0]->calculate_motor_distance_M(now_ms);
 }
 
-uint32_t Drivetrain::distance_m() {
+double Drivetrain::distance_m() {
   return n ? inverters[0]->get_motor_distance_M() : 0;
 }

@@ -114,6 +114,10 @@ void VCU::tick(uint32_t now) {
     send_steering_raw_message(pedals->get_steering_raw());
   if (out.power.due(now))
     send_power_tracking_message();
+  if (out.distance.due(now))
+    send_distance_tracker_message();
+  if (out.pedal_settings.due(now))
+    send_pedal_settings_messages();
   if (out.traction.due(now))
     send_traction_control_message();
 

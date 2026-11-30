@@ -361,7 +361,7 @@ TEST_CASE("energy consumed integrates pack power over time") {
   // 36 s at 40 kW = 400 Wh
   uint32_t t0 = sim::now();
   car.accumulator.calculate_energy_consumed_wh(t0);
-  uint32_t before = car.accumulator.get_consumed_wh();
+  double before = car.accumulator.get_consumed_wh();
   car.accumulator.calculate_energy_consumed_wh(t0 + 36000);
   CHECK(car.accumulator.get_consumed_wh() - before == doctest::Approx(400).epsilon(0.01));
 }

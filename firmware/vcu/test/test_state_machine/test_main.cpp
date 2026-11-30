@@ -550,6 +550,67 @@ TEST_CASE("the board's raw senses go out on DAQ once a second, each in its own f
   CHECK(two.vcu_ain_17 == 1023);
 }
 
+TEST_CASE("vcu_lifetime_distance_and_ontime's on-time is seconds, not the pack's energy") {
+  Car car;
+  car.pack_power(400, 100); // 40 kW: 11 Wh a second, if it went in
+  car.run_for(3500); // the last one out at 3.45 s, every 50 ms
+  ksu::can::vcu_lifetime_distance_and_ontime m;
+  REQUIRE(sim::last_sent(car.daq(), &m));
+  CHECK(m.vcu_lifetime_ontime == 3);
+}
+
+TEST_CASE("the distance tracker: energy, distance and km/kWh, overall and over the last second") {
+  Car car;
+  // 10 m/s at the wheel, on 10 kW out of the pack: 3.6 km/kWh
+  const double rpm = 10.0 / WHEEL_CIRCUMFRANCE_M * GEAR_RATIO * 60;
+  car.inverter_motor_rpm(int16_t(std::round(rpm)));
+  car.pack_power(400, 25);
+  car.run_for(5000);
+
+  CHECK(count_sent(car.daq(), ksu::can::vcu_distance_tracker_motor::kId) == 5);
+  CHECK(count_sent(car.inv(), ksu::can::vcu_distance_tracker_motor::kId) == 0);
+  ksu::can::vcu_distance_tracker_motor m;
+  REQUIRE(sim::last_sent(car.daq(), &m));
+  // At 0, 1, 2, 3 and 4 s: the last is 4 s in
+  CHECK(m.vcu_motor_distance_meters == doctest::Approx(40).epsilon(0.05));
+  CHECK(m.vcu_motor_energy_wh == doctest::Approx(10000 * 4 / 3600.0).epsilon(0.05));
+  CHECK(m.vcu_motor_efficiency_kmkwh == doctest::Approx(3.6).epsilon(0.05));
+  CHECK(m.vcu_motor_efficiency_instantaneous == doctest::Approx(3.6).epsilon(0.05));
+
+  SUBCASE("rolling on nothing from the pack (or regen) is no efficiency, not infinite") {
+    car.pack_power(400, 0);
+    car.run_for(2000);
+    REQUIRE(sim::last_sent(car.daq(), &m));
+    CHECK(m.vcu_motor_efficiency_instantaneous == 0);
+    CHECK(m.vcu_motor_efficiency_kmkwh > 3.6); // still going, on what it used
+  }
+}
+
+TEST_CASE("the pedal calibration goes out, all four groups once a second") {
+  Car car;
+  car.run_for(2000);
+  const std::vector<can_message> sent =
+      car.daq().sent(ksu::can::vcu_pedal_threshold_settings::kId);
+  REQUIRE(sent.size() == 8);
+
+  ksu::can::vcu_pedal_threshold_settings g[4];
+  for (size_t i = 0; i < 4; i++) {
+    REQUIRE(from_frame(sent[4 + i], g[i]));
+    CHECK(g[i].vcu_pedal_settings_group == i);
+  }
+  CHECK(g[0].vcu_apps1_start == START_ACCELERATOR_PEDAL_1);
+  CHECK(g[0].vcu_apps1_end == END_ACCELERATOR_PEDAL_1);
+  CHECK(g[0].vcu_apps1_high_fault == MAX_ACCELERATOR_PEDAL_1);
+  CHECK(g[1].vcu_apps2_start == START_ACCELERATOR_PEDAL_2);
+  CHECK(g[1].vcu_apps2_end == END_ACCELERATOR_PEDAL_2);
+  CHECK(g[1].vcu_apps2_high_fault == MAX_ACCELERATOR_PEDAL_2);
+  CHECK(g[2].vcu_brake_start == START_BRAKE_PEDAL);
+  CHECK(g[2].vcu_brake_end == END_BRAKE_PEDAL);
+  CHECK(g[2].vcu_bse_high_fault == MAX_BRAKE_PEDAL);
+  CHECK(g[3].vcu_apps_low_fault == MIN_APPS_PEDAL);
+  CHECK(g[3].vcu_bse_low_fault == MIN_BRAKE_PEDAL);
+}
+
 TEST_CASE("failed set_state with a live fault enters FAULT, keeps pumps, and records error_code") {
   Car car;
   car.run_for(10);

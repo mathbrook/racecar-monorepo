@@ -60,12 +60,27 @@ public:
   static constexpr double BRAKE_ACTUATED_TRAVEL = 0.10;
 
 public:
+  // The constructor's raw counts, as given (vcu_pedal_threshold_settings)
+  struct Calibration {
+    uint16_t bse_low_fault, brake_start, brake_end, bse_high_fault;
+    uint16_t apps_low_fault;
+    uint16_t apps1_start, apps1_end, apps1_high_fault;
+    uint16_t apps2_start, apps2_end, apps2_high_fault;
+  };
+
+private:
+  Calibration cal;
+
+public:
   // Each sensor: a fault below `low_fault` or above `high_fault` (open or
   // shorted), travel 0..1 from `start` to `end`
   Pedals(uint16_t bse_low_fault, uint16_t brake_start, uint16_t brake_end,
          uint16_t bse_high_fault, uint16_t apps_low_fault, uint16_t apps1_start,
          uint16_t apps1_end, uint16_t apps1_high_fault, uint16_t apps2_start,
-         uint16_t apps2_end, uint16_t apps2_high_fault) {
+         uint16_t apps2_end, uint16_t apps2_high_fault)
+      : cal{bse_low_fault,  brake_start, brake_end,        bse_high_fault,
+            apps_low_fault, apps1_start, apps1_end,        apps1_high_fault,
+            apps2_start,    apps2_end,   apps2_high_fault} {
 
     this->brake_ratio = 1 / float(brake_end - brake_start);
     this->brake_start = brake_start;
@@ -173,6 +188,7 @@ public:
   inline bool get_apps_fault_ok_low() { return apps_fault || apps_disagree; }
   inline bool get_apps_bse_fault_ok_low() { return apps_bse_fault; }
 
+  inline const Calibration &calibration() const { return cal; }
   inline uint16_t get_apps1_raw() { return raw_apps1; }
   inline uint16_t get_apps2_raw() { return raw_apps2; }
   inline uint16_t get_brake_raw() { return raw_brake; }
