@@ -119,7 +119,8 @@
           "type": "boolean"
         },
         "scale": {
-          "type": "number"
+          "type": "number",
+          "not": { "const": 0 }
         },
         "offset": {
           "type": "number"

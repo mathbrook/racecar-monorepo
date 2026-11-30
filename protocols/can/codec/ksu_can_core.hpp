@@ -102,11 +102,14 @@ inline void set_raw(uint8_t *data, const SignalDef &s, uint64_t raw) {
 // The field's raw range, as signed values (for a 64-bit unsigned field, hi doesn't fit:
 // the unsigned paths below handle it)
 inline int64_t raw_min(const SignalDef &s) {
-  return s.is_signed ? -(int64_t(1) << (s.length - 1)) : 0;
+  if (!s.is_signed)
+    return 0;
+  // 1 << 63 overflows an int64_t
+  return s.length >= 64 ? INT64_MIN : -(int64_t(1) << (s.length - 1));
 }
 inline int64_t raw_max(const SignalDef &s) {
   if (s.is_signed)
-    return (int64_t(1) << (s.length - 1)) - 1;
+    return s.length >= 64 ? INT64_MAX : (int64_t(1) << (s.length - 1)) - 1;
   return s.length >= 63 ? INT64_MAX : (int64_t(1) << s.length) - 1;
 }
 
@@ -304,16 +307,29 @@ template <class M> uint8_t counter_of(const uint8_t *data, uint8_t len) {
   return uint8_t(detail::get_raw(data, len, M::kSignals[M::kCounterSignal]));
 }
 
-// Every bit of the frame outside its signals (any multiplexer value's) is 0
+// Every bit of the frame outside its signals is 0: the signals that are in it (for a
+// multiplexed message, those of the multiplexer's value in this frame)
 template <class M> bool unused_bits_clear(const uint8_t *data, uint8_t len) {
   if (len < M::kLength)
     return false;
-  uint8_t used[8] = {};
+  int mux = -1;
   for (size_t s = 0; s < M::kSignalCount; s++)
-    for (uint8_t i = 0; i < M::kSignals[s].length; i++) {
-      const detail::BitPos p = detail::position(M::kSignals[s], i);
+    if (M::kSignals[s].multiplexer)
+      mux = int(s);
+  const int64_t mux_value = mux >= 0 ? int64_t(detail::get_raw(data, len, M::kSignals[mux])) : 0;
+  uint8_t used[M::kLength > 0 ? M::kLength : 1] = {};
+  for (size_t s = 0; s < M::kSignalCount; s++) {
+    const SignalDef &sig = M::kSignals[s];
+    bool present = sig.mux_id_count == 0 || mux < 0;
+    for (uint8_t k = 0; k < sig.mux_id_count && !present; k++)
+      present = sig.mux_ids[k] == mux_value;
+    if (!present)
+      continue;
+    for (uint8_t i = 0; i < sig.length; i++) {
+      const detail::BitPos p = detail::position(sig, i);
       used[p.byte] = uint8_t(used[p.byte] | (1u << p.bit));
     }
+  }
   for (uint8_t b = 0; b < M::kLength; b++)
     if (data[b] & uint8_t(~used[b]))
       return false;

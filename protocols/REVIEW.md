@@ -3,6 +3,25 @@
 Date: 2026-11-29  
 Scope: [DESIGN.md](DESIGN.md) and the Steps 1–4 implementation under `protocols/can/`, plus VCU and DAQ consumer integration (`firmware/vcu/src/pi_supervisor.cpp`, `firmware/vcu/src/vcu.cpp`, `software/daq/ksu_daq_control/src/pi_command.cpp`).
 
+## Status
+
+Updated as items are resolved; the review below is as written.
+
+| Item | Status |
+|---|---|
+| 4.1 Python `SyntaxError` | Fixed before it was committed (`53ed2a6`) |
+| Hygiene: staged `egg-info/`, empty `codec.new` | Fixed: never committed, now ignored; `codec.new` removed |
+| 4.2 `uint64_t` wraps, drops offset | Fixed: only a whole 64-bit unsigned field is `uint64_t`; wider fields are `int64_t` (saturating, with offset) |
+| 4.3 64-bit signed UB | Fixed: `raw_min`/`raw_max` special-case 64 bits |
+| 4.4 Three multiplexer rules | Fixed by constraint: `spec.check` requires a multiplexer to be raw (unsigned, scale 1, offset 0), so the three agree; unused bits follow the active group in C++ and Python |
+| 4.6 Python rounding, time going back, `scale: 0`, missing vectors | Fixed: exact half-away rounding; not fresh before the last heard; `scale: 0` rejected (schema and `spec.check`); vectors gain rounding (halfway, either side, NaN, ±Inf) and sealed-frame lines, replayed by C++, the VCU, daq and Python |
+| 1.6 CRC/counter geometry unchecked | Fixed: `spec.runtime` requires a whole-byte 8-bit raw CRC and a 1-8 bit raw counter, unmultiplexed |
+| 1.7 `used[8]`, union of mux groups | Fixed: sized to the frame, active group only; replay buffers 64 bytes |
+| 4.5 `vectornav_state` 0+16 big-endian | Open: the only big-endian signal of ours, from `can_descriptor.json`; needs the AN1 / evelogger firmware or a capture |
+| 1.1-1.5 `Rx` E2E | Open: next (settling, latched faults, exact length, spec-driven profile, `PiSupervisor` on it), with stateful E2E vectors |
+| 3.x buses and gatewaying | Open |
+| 2.x DESIGN.md, 5.x | Open: before step 7 |
+
 ## Summary
 
 Moving off the split `dbcc` / `cantools` pipelines toward a single specification, one codec core, and shared cross-language test vectors is the right direction. However, scrutinizing the protocol layer reveals **serious E2E safety holes**, **self-contradictory wire-evolution rules in `DESIGN.md`**, **unmodeled gateway/bus topology**, and **concrete bugs already present in the C++ and Python codecs**.

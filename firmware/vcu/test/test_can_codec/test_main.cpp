@@ -1,6 +1,7 @@
 // The CAN codec (protocols/can) as the VCU's build compiles it, against the
 // car's test vectors: values to bytes and bytes to values, as cantools has
-// them (protocols/can/gen_tool/vectors.py). protocols/can replays them too;
+// them, the codec's rounding and saturation, and sealed protected frames
+// (protocols/can/gen_tool/vectors.py). protocols/can replays them too;
 // this is the VCU's flags and compiler agreeing.
 #include <sim_test_main.hpp>
 
@@ -44,6 +45,9 @@ TEST_CASE("the codec encodes and decodes the car's vectors as cantools does") {
     std::istringstream words(line);
     std::string kind, name, want, pair;
     words >> kind >> name >> want;
+    unsigned counter = 0; // S: sealed with this counter (a protected message)
+    if (kind == "S")
+      words >> counter;
     std::vector<std::pair<std::string, std::string>> values;
     while (words >> pair) {
       const size_t eq = pair.find('=');
@@ -57,8 +61,11 @@ TEST_CASE("the codec encodes and decodes the car's vectors as cantools does") {
         REQUIRE(i >= 0);
         REQUIRE(msg.set(size_t(i), text.c_str()));
       }
-      uint8_t data[8] = {};
+      uint8_t data[64] = {}; // CAN FD's longest frame
       const uint8_t n = msg.encode(data);
+      if constexpr (M::kCrcSignal >= 0 && M::kCounterSignal >= 0)
+        if (kind == "S")
+          ksu::can::seal<M>(data, uint8_t(counter));
       CHECK(hex(data, n) == want);
       if (kind != "R")
         return;

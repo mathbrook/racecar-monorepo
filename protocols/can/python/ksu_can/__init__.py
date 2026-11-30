@@ -47,8 +47,13 @@ def crc8_j1850(data: bytes, crc: int = 0xFF) -> int:
 
 
 def _round(x: float) -> float:
-    """To nearest, halves away from 0 (C's round), not Python's to even"""
-    return math.copysign(math.floor(abs(x) + 0.5), x)
+    """To nearest, halves away from 0 (C's round), not Python's to even. Not floor(|x| + 0.5):
+    that addition rounds, so 0.49999999999999994 would come out 1"""
+    a = abs(x)
+    if math.isinf(a) or a >= 2.0 ** 52:  # already whole
+        return x
+    f = math.floor(a)
+    return math.copysign(f + 1 if a - f >= 0.5 else f, x)  # a - f is exact
 
 
 def _positions(s) -> list[tuple[int, int]]:
@@ -183,11 +188,15 @@ class Message:
         return self._get_raw(data, self.counter_signal)
 
     def unused_bits_clear(self, data: bytes) -> bool:
-        """Every bit outside the message's signals (any multiplexer value's) is 0"""
+        """Every bit outside the signals in this frame (for a multiplexed message, those of its
+        multiplexer's value) is 0"""
         if len(data) < self.length:
             return False
+        mux_value = self._get_raw(data, self._mux.name) if self._mux else None
         used = [0] * self.length
         for s in self.signals.values():
+            if not self._present(s, mux_value):
+                continue
             for byte, bit in _positions(s):
                 used[byte] |= 1 << bit
         return all(data[b] & ~used[b] & 0xFF == 0 for b in range(self.length))
@@ -293,7 +302,8 @@ class Rx:
     def fresh(self, now_ms: int) -> bool:
         """A good one within stale_after (any good one, for a message without it)"""
         stale = self.message.stale_after_ms
-        return self.heard and (not stale or now_ms - self.heard_ms <= stale)
+        # Before the last one heard (a clock gone back) isn't fresh, as in C++'s unsigned sum
+        return self.heard and 0 <= now_ms - self.heard_ms and (not stale or now_ms - self.heard_ms <= stale)
 
     def on_frame(self, data: bytes, now_ms: int) -> Status:
         """A frame of the message's ID. On anything but OK, values stay as they were. After

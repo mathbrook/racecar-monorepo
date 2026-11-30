@@ -39,9 +39,17 @@ def test_vectors(car):
         if not line or line.startswith("#"):
             continue
         kind, name, data_hex, *pairs = line.split()
+        counter = int(pairs.pop(0)) if kind == "S" else None
         values = {k: parse(v) for k, v in (p.split("=", 1) for p in pairs)}
         m = c[name]
-        assert m.encode(values).hex() == data_hex, line
+        data = m.encode(values)
+        if kind == "S":
+            # Sealed: counter and CRC in place, and any one byte changed fails the CRC
+            data = m.seal(data, counter)
+            assert m.crc_ok(data), line
+            for b in range(len(data)):
+                assert not m.crc_ok(data[:b] + bytes([data[b] ^ 0x10]) + data[b + 1:]), f"{line}: byte {b}"
+        assert data.hex() == data_hex, line
         if kind == "R":
             back = m.decode(bytes.fromhex(data_hex))
             for k, v in values.items():
@@ -131,3 +139,38 @@ def test_choices(car):
     assert m.decode(data)["vcu_pi_mode"] == 1
     named = m.decode(data, choices=True)
     assert named["vcu_pi_mode"] == "pi" and named["vcu_pi_reason"] == "silent"
+
+
+def test_rounding_is_cs():
+    from ksu_can import _round
+
+    assert _round(0.49999999999999994) == 0 and _round(-0.49999999999999994) == 0
+    assert _round(0.5) == 1 and _round(-0.5) == -1 and _round(2.5) == 3
+    assert _round(4503599627370497.0) == 4503599627370497.0  # 2^52 + 1, whole already
+
+
+def test_not_fresh_before_heard(car):
+    rx = Rx(car["pi_torque_command"])
+    tx = Tx(car["pi_torque_command"])
+    rx.on_frame(tx.encode(), 1000)
+    assert not rx.fresh(999)
+
+
+
+MUXED_DBC = '''VERSION ""
+BO_ 100 m: 8 Vector__XXX
+ SG_ g M : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ a m0 : 8|16@1+ (1,0) [0|65535] "" Vector__XXX
+ SG_ b m1 : 8|8@1+ (1,0) [0|255] "" Vector__XXX
+'''
+
+
+def test_unused_bits_follow_the_multiplexer():
+    """Group 0 uses bytes 1-2, group 1 only byte 1: byte 2 is unused in group 1's frames
+    (as in C++: test_codec.cpp's core())"""
+    import cantools
+
+    m = ksu_can.Car(cantools.database.load_string(MUXED_DBC), {})["m"]
+    assert m.unused_bits_clear(bytes([0, 0x34, 0x12, 0, 0, 0, 0, 0]))
+    assert not m.unused_bits_clear(bytes([1, 0x34, 0x12, 0, 0, 0, 0, 0]))
+    assert m.unused_bits_clear(bytes([1, 0x34, 0, 0, 0, 0, 0, 0]))

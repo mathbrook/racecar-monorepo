@@ -267,3 +267,43 @@ def test_protos_are_as_recorded(dbs, name):
         recorded = dict(line.split()[::-1] for line in f if line.strip())
     text = proto.schema(dbs[name]).encode()
     assert hashlib.sha256(text).hexdigest() == recorded[f"{name}.proto"], name
+
+
+def _protected(crc: dict, counter: dict) -> dict:
+    return {"m": {"signals": {"v": {"bits": "0+16", "range": [0, 65535]}, "n": counter, "c": crc},
+                  "protect": {"crc8": "c", "counter": "n"}}}
+
+
+GOOD_CRC = {"bits": "56+8", "range": [0, 255]}
+GOOD_COUNTER = {"bits": "48+4", "range": [0, 15]}
+
+
+@pytest.mark.parametrize("crc, counter", [
+    ({"bits": "52+8", "range": [0, 255]}, GOOD_COUNTER),                # not one whole byte
+    ({"bits": "56+4", "range": [0, 15]}, GOOD_COUNTER),                 # not 8 bits
+    ({**GOOD_CRC, "signed": True, "range": [-128, 127]}, GOOD_COUNTER),
+    (GOOD_CRC, {"bits": "48+12", "range": [0, 4095]}),                  # a counter of 12 bits
+    (GOOD_CRC, {**GOOD_COUNTER, "scale": 2, "range": [0, 30]}),
+])
+def test_protection_must_be_raw_and_whole(crc, counter):
+    """The CRC covers every byte but its own, so it has to be a byte of its own"""
+    with pytest.raises(ValueError):
+        spec.runtime(_protected(crc, counter))
+
+
+def test_protection_accepts_the_pi_layout():
+    assert spec.runtime(_protected(GOOD_CRC, GOOD_COUNTER))["m"]["crc8"] == "c"
+    big = {**GOOD_CRC, "bits": "63+8", "byte_order": "big"}  # byte 7, Motorola
+    assert spec.runtime(_protected(big, GOOD_COUNTER))["m"]["counter"] == "n"
+
+
+def test_scale_zero_and_raw_multiplexers():
+    a = cantools.db.Signal("a", 0, 8)
+    a.scale = 0
+    zero = cantools.db.Message(frame_id=1, name="z", length=8, signals=[a])
+    with pytest.raises(ValueError):
+        spec.check(zero)
+    mux = cantools.db.Signal("g", 0, 4, is_multiplexer=True)
+    mux.offset = 1
+    with pytest.raises(ValueError):
+        spec.check(cantools.db.Message(frame_id=1, name="x", length=8, signals=[mux]))

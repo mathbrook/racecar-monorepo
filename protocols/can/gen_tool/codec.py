@@ -68,11 +68,15 @@ def field_type(s) -> str:
         return "uint64_t"
     lo = (-(2 ** (s.length - 1)) if s.is_signed else 0) + int(s.offset)
     hi = ((2 ** (s.length - 1) - 1) if s.is_signed else 2 ** s.length - 1) + int(s.offset)
-    for bits in (8, 16, 32, 64):
+    for bits in (8, 16, 32):
         if lo >= 0 and hi < 2 ** bits:
             return f"uint{bits}_t"
         if -(2 ** (bits - 1)) <= lo and hi < 2 ** (bits - 1):
             return f"int{bits}_t"
+    # Wider: int64_t, whose encode saturates and applies the offset. uint64_t is only the
+    # whole 64-bit field above (encode_unsigned64 does neither)
+    if -(2 ** 63) <= lo and hi < 2 ** 63:
+        return "int64_t"
     raise ValueError(f"{s.name}: [{lo}, {hi}] fits no integer type")
 
 

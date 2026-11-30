@@ -63,10 +63,31 @@ def runtime(messages: dict) -> dict:
         for role in ("crc8", "counter"):
             if role in protect and protect[role] not in m["signals"]:
                 raise ValueError(f"{name}: protect.{role} is {protect[role]}, which it doesn't have")
+        if bool(protect.get("crc8")) != bool(protect.get("counter")):
+            raise ValueError(f"{name}: protect has a crc8 and a counter, or neither")
+        if protect:
+            _check_protection(name, m["signals"], protect)
         out[name] = {"every_ms": duration_ms(m.get("every")),
                      "stale_after_ms": duration_ms(m.get("stale_after")),
                      "crc8": protect.get("crc8"), "counter": protect.get("counter")}
     return out
+
+
+def _check_protection(name: str, signals: dict, protect: dict):
+    """The CRC is a whole byte of its own (so the bytes it covers are every other byte), the
+    counter 1-8 bits; both raw (unsigned, scale 1, offset 0) and in every frame"""
+    for role, widths in (("crc8", (8,)), ("counter", range(1, 9))):
+        s = signals[protect[role]]
+        start, length = bits(s["bits"])
+        what = f"{name}: protect.{role} ({protect[role]})"
+        if length not in widths:
+            raise ValueError(f"{what} is {length} bits")
+        if s.get("signed") or s.get("scale", 1) != 1 or s.get("offset", 0) != 0:
+            raise ValueError(f"{what} isn't raw: unsigned, scale 1, offset 0")
+        if s.get("mux") or s.get("multiplexer"):
+            raise ValueError(f"{what} is multiplexed")
+        if role == "crc8" and start % 8 != (7 if s.get("byte_order") == "big" else 0):
+            raise ValueError(f"{what} isn't one whole byte")
 
 
 def bits(spec: str) -> tuple[int, int]:
@@ -215,4 +236,16 @@ def build(car: str, cars: dict | None = None, messages: dict | None = None) -> c
     for m in db.messages:                              # logical networks onto the physical buses
         if m.bus_name in cars["networks"]:
             m.bus_name = cars["networks"][m.bus_name]
+        check(m)
     return db
+
+
+def check(m):
+    """What every implementation of the codec relies on, ours or a vendor's: no signal has
+    scale 0, and a multiplexer is its raw value (unsigned, scale 1, offset 0), so mux ids
+    mean the same in the C++ core, the generated structs and Python."""
+    for s in m.signals:
+        if s.scale == 0:
+            raise ValueError(f"{m.name}.{s.name}: scale 0")
+        if s.is_multiplexer and (s.is_signed or s.scale != 1 or s.offset != 0):
+            raise ValueError(f"{m.name}.{s.name}: a multiplexer is unsigned, scale 1, offset 0")

@@ -1,5 +1,6 @@
 // The C++ codec against the test vectors (gen_tool/vectors.py: cantools' bytes for given
-// values), and the core's own rules. Built once per car with that car's ksu_can.hpp:
+// values, the codec's rounding and saturation, and sealed protected frames), and the core's
+// own rules. Built once per car with that car's ksu_can.hpp:
 //
 //   test_codec <vectors.txt>
 //
@@ -8,6 +9,7 @@
 
 #include "ksu_can.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -66,6 +68,9 @@ static void replay(const std::string &path) {
     std::istringstream words(line);
     std::string kind, name, data_hex, pair;
     words >> kind >> name >> data_hex;
+    unsigned counter = 0; // S: the counter it's sealed with
+    if (kind == "S")
+      words >> counter;
     std::vector<std::pair<std::string, std::string>> values;
     while (words >> pair) {
       const size_t eq = pair.find('=');
@@ -82,8 +87,22 @@ static void replay(const std::string &path) {
           CHECK(msg.set(size_t(i), text.c_str()), "%s.%s = %s", name.c_str(),
                 sig.c_str(), text.c_str());
       }
-      uint8_t got[8] = {};
+      uint8_t got[64] = {}; // CAN FD's longest frame
       const uint8_t n = msg.encode(got);
+      if (kind == "S") {
+        // Sealed: the counter and CRC in place, and any one bit changed fails the CRC
+        if constexpr (M::kCrcSignal >= 0 && M::kCounterSignal >= 0) {
+          seal<M>(got, uint8_t(counter));
+          CHECK(crc_ok<M>(got, n), "%s: its own seal fails", name.c_str());
+          for (uint8_t b = 0; b < n; b++) {
+            got[b] ^= 0x10;
+            CHECK(!crc_ok<M>(got, n), "%s: byte %u changed, CRC still ok", name.c_str(), b);
+            got[b] ^= 0x10;
+          }
+        } else {
+          CHECK(false, "%s: S vector for an unprotected message", name.c_str());
+        }
+      }
       CHECK(n == want.size() && hex(got, n) == data_hex, "%s: encode %s, want %s (%s)",
             name.c_str(), hex(got, n).c_str(), data_hex.c_str(), line.c_str());
       if (kind != "R")
@@ -113,6 +132,19 @@ static void replay(const std::string &path) {
   CHECK(lines > 0, "no vectors in %s", path.c_str());
   std::printf("%s (%s): %zu vectors\n", path.c_str(), kCar, lines);
 }
+
+// A hand-made multiplexed message whose groups differ (no car has one yet)
+inline constexpr int32_t kGroup0[] = {0}, kGroup1[] = {1};
+inline constexpr SignalDef kMuxedSignals[] = {
+    {"g", 0, 8, false, false, 1.0, 0.0, 0, 255, true, nullptr, 0},
+    {"a", 8, 16, false, false, 1.0, 0.0, 0, 65535, false, kGroup0, 1},
+    {"b", 8, 8, false, false, 1.0, 0.0, 0, 255, false, kGroup1, 1},
+};
+struct Muxed {
+  static constexpr uint8_t kLength = 8;
+  static constexpr size_t kSignalCount = 3;
+  static constexpr const SignalDef *kSignals = kMuxedSignals;
+};
 
 // The core's rules, on hand-made signals
 static void core() {
@@ -153,6 +185,21 @@ static void core() {
   detail::set_raw(h, w, detail::encode_unsigned64(0xFEDCBA9876543210ull, w));
   CHECK(detail::get_raw(h, 8, w) == 0xFEDCBA9876543210ull, "64-bit raw");
 
+  // Signed 64-bit: the whole range, and saturation at it (no shift overflow)
+  const SignalDef s64{"s64", 0, 64, false, true, 1.0, 0.0, 0, 0, false, nullptr, 0};
+  CHECK(detail::raw_min(s64) == INT64_MIN && detail::raw_max(s64) == INT64_MAX, "s64 range");
+  CHECK(detail::encode_physical(-1e300, s64) == uint64_t(INT64_MIN), "s64 saturates low");
+
+  // A wide integer field with an offset (int64_t in generated code): offset applied, saturated
+  const SignalDef u40{"u40", 0, 40, false, false, 1.0, 100.0, 0, 0, false, nullptr, 0};
+  CHECK(detail::encode_integer(100, u40) == 0, "u40 offset");
+  CHECK(detail::encode_integer(int64_t(1) << 50, u40) == detail::mask(40), "u40 saturates");
+  CHECK(detail::decode_integer(5, u40) == 105, "u40 decodes with its offset");
+
+  // Unused bits follow the multiplexer: group 0 uses bytes 1-2, group 1 only byte 1
+  CHECK(unused_bits_clear<Muxed>(std::array<uint8_t, 8>{0, 0x34, 0x12}.data(), 8), "group 0");
+  CHECK(!unused_bits_clear<Muxed>(std::array<uint8_t, 8>{1, 0x34, 0x12}.data(), 8), "group 1, byte 2");
+  CHECK(unused_bits_clear<Muxed>(std::array<uint8_t, 8>{1, 0x34}.data(), 8), "group 1");
 }
 
 // The runtime, on the Pi's torque command (every car has it): protected, 10 ms, stale at 30
