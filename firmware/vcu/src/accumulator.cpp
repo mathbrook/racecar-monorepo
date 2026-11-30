@@ -5,18 +5,13 @@ Accumulator::Accumulator(canMan *can) {
   this->can = can;
 }
 
-void Accumulator::update_acu_status(const can_message &frame) {
-  ksu::can::acu_shutdown_status m;
-  if (!from_frame(frame, m))
-    return;
+void Accumulator::update_acu_status(const ksu::can::acu_shutdown_status &m) {
   imd_ok_hs = m.acu_imd_relay_state;
   bms_ok_hs = m.acu_bms_relay_state;
 }
 
-void Accumulator::update_precharge_status(const can_message &frame) {
-  ksu::can::precharge_status m;
-  if (from_frame(frame, m))
-    precharge_state = m.precharge_state;
+void Accumulator::update_precharge_status(const ksu::can::precharge_status &m) {
+  precharge_state = m.precharge_state;
 }
 
 void Accumulator::update_pack_power(const can_message &frame) {

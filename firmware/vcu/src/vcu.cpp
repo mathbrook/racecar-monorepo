@@ -29,8 +29,7 @@ bool VCU::try_ts_enabled() {
 }
 
 bool VCU::safety_data_fresh() {
-  return acu_status_heard.fresh(now_ms, SAFETY_DATA_TIMEOUT_MS) &&
-         precharge_heard.fresh(now_ms, SAFETY_DATA_TIMEOUT_MS) &&
+  return in.acu.fresh(now_ms) && in.precharge.fresh(now_ms) &&
          drivetrain->all_heard(now_ms, SAFETY_DATA_TIMEOUT_MS);
 }
 
@@ -42,8 +41,7 @@ bool VCU::ts_safe() {
 
 uint8_t VCU::fault_code() {
   uint8_t code = 0;
-  if (!acu_status_heard.fresh(now_ms, SAFETY_DATA_TIMEOUT_MS) ||
-      !precharge_heard.fresh(now_ms, SAFETY_DATA_TIMEOUT_MS))
+  if (!in.acu.fresh(now_ms) || !in.precharge.fresh(now_ms))
     code |= FAULT_ACU_SILENT;
   if (!drivetrain->all_heard(now_ms, SAFETY_DATA_TIMEOUT_MS))
     code |= FAULT_INVERTER_SILENT;
@@ -272,6 +270,14 @@ void VCU::set_parameter(const can_message &frame) {
   }
 }
 
+// A frame of one of ours into its Rx: whether it was good (an ID match, at
+// least its length, and its CRC and counter if it's protected)
+template <class M>
+static bool receive(ksu::can::Rx<M> &rx, const can_message &f, uint32_t now) {
+  return f.id == M::kId && f.is_extended == M::kExtended &&
+         rx.on_frame(f.buf.byte, f.length, now) == ksu::can::Rx<M>::OK;
+}
+
 //
 //// CAN stage
 //
@@ -286,13 +292,13 @@ void VCU::update_acc_can() {
 
     switch (msg_in.id) {
     case ksu::can::acu_shutdown_status::kId:
-      acu_status_heard.heard(now_ms);
-      accumulator->update_acu_status(msg_in);
+      if (receive(in.acu, msg_in, now_ms))
+        accumulator->update_acu_status(in.acu.msg);
       break;
 
     case ksu::can::precharge_status::kId:
-      precharge_heard.heard(now_ms);
-      accumulator->update_precharge_status(msg_in);
+      if (receive(in.precharge, msg_in, now_ms))
+        accumulator->update_precharge_status(in.precharge.msg);
       break;
 
     case ksu::can::MSGID_0X6B1::kId:
@@ -379,13 +385,12 @@ void VCU::update_vehicle_sensors(const can_message &msg) {
   namespace can = ksu::can;
   switch (msg.id) {
   case can::vectornav_velocity::kId: {
-    can::vectornav_velocity m;
-    if (!from_frame(msg, m))
+    if (!receive(in.vn_velocity, msg, now_ms))
       break;
+    const auto &m = in.vn_velocity.msg;
     const double north = m.vn_v_n, east = m.vn_v_e;
     traction.vectornav_velocity(float(north), float(east), now_ms);
     vn_speed = std::sqrt(north * north + east * east);
-    vn_heard.heard(now_ms);
     break;
   }
   case can::vectornav_acceleration::kId: {

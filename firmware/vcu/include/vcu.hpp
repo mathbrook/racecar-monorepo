@@ -63,11 +63,17 @@ class VCU {
 private:
   state current_state = STARTUP;
 
-  // The ACU's and inverter's status, as of when it was last heard: ts_safe()
-  // only trusts it while it keeps arriving (SAFETY_DATA_TIMEOUT_MS)
   uint32_t now_ms = 0;
-  Freshness acu_status_heard;
-  Freshness precharge_heard;
+  // Ours that it listens for, each fresh for the spec's stale_after
+  // (protocols/can messages.yaml). ts_safe() only trusts the ACU's and
+  // precharge's status while they keep arriving; the inverters' is the
+  // drivetrain's (SAFETY_DATA_TIMEOUT_MS, the vendor's frames)
+  struct Inbox {
+    ksu::can::Rx<ksu::can::acu_shutdown_status> acu;
+    ksu::can::Rx<ksu::can::precharge_status> precharge;
+    // VectorNav's speed, for the split by axle load and regen
+    ksu::can::Rx<ksu::can::vectornav_velocity> vn_velocity;
+  } in;
   uint8_t torque_mode = 0; // Legacy
 
   uint16_t error_code = 0; // Bitmask (FAULT_* | ERR_*) of the last failed transition/dropout
@@ -81,7 +87,6 @@ private:
   bool tc_button_was_down = false;
   double driver_nm = 0; // the pedal map's request this pass
   // VectorNav's speed and forward acceleration, for the split by axle load
-  Freshness vn_heard;
   double vn_speed = 0, vn_accel = 0;
   double torque_nm = 0; // after traction control and the Pi's ceiling
   // What the VCU would send without the Pi (after traction control): what

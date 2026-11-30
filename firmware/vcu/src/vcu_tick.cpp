@@ -60,7 +60,7 @@ void VCU::tick(uint32_t now) {
                   : 0.0;
   // The split by axle load needs the car's motion: none if VectorNav's
   // quiet, which leaves it at the static weight
-  const bool vn_fresh = vn_heard.fresh(now, TC_INPUT_TIMEOUT_MS);
+  const bool vn_fresh = in.vn_velocity.fresh(now);
   drivetrain->set_motion(vn_fresh ? vn_speed : 0, vn_fresh ? vn_accel : 0);
 
   // Regen (docs/regen.md), on a car with regen brake travel: the brake

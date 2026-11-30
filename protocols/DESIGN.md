@@ -406,6 +406,11 @@ and VM test, analysis), and the current car's DBCs byte-identical.
    the codec's `Tx` (schedule, counter, CRC) and `Rx` (CRC, counter, freshness). The Pi
    link's frames are the codec's on both ends (the VCU's supervisor, daq's controller), and
    each of the VCU's own messages is sent on its spec rate from a `Tx`.
+   **Receives done 2026-11-29:** the ACU's, precharge's and VectorNav's status reach the
+   VCU through an `Rx`, fresh for their `stale_after`. Left for step 5, with the vendors'
+   timing in their device files: the inverters' freshness (the drivetrain's) and the
+   BMS's charge limits. The Pi supervisor keeps its own counter and silence rules, which
+   span both of its commands.
 4. **Python and protobuf.** The fakes and tools move to the Python API. The protobuf
    output replaces `dbc_to_proto.py` with an identical schema.
 5. **Device models.** Fill in the device files' rates and timeouts from the vendors'

@@ -32,9 +32,10 @@ public:
   inline bool get_imd_ok_hs() { return imd_ok_hs; }
   inline bool get_bms_ok_hs() { return bms_ok_hs; }
 
-  // Each from its frame (nothing if the frame isn't that message)
-  void update_acu_status(const can_message &frame);
-  void update_precharge_status(const can_message &frame);
+  // Ours, decoded and checked (the VCU's Rx)
+  void update_acu_status(const ksu::can::acu_shutdown_status &m);
+  void update_precharge_status(const ksu::can::precharge_status &m);
+  // The BMS's, each from its frame (nothing if the frame isn't that message)
   void update_pack_power(const can_message &frame);
   // 0x1806E5F4: the limits the BMS gives its charger, which regen keeps to
   void update_charge_limits(const can_message &frame);

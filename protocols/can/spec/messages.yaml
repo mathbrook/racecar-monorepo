@@ -216,6 +216,7 @@ messages:
     length: 8
     bus: accumulator
     senders: [tcu]
+    stale_after: 500ms    # the VCU opens the tractive system (SAFETY_DATA_TIMEOUT_MS)
     doc: Precharge related diag info
     signals:
       precharge_state:
@@ -230,6 +231,7 @@ messages:
     length: 6
     bus: accumulator
     senders: [acu]
+    stale_after: 500ms    # as precharge_status
     doc: Information on IMD and BMS shutdown circuit relays, as well as IMD diagnostic info
     signals:
       acu_imd_relay_state:
@@ -705,6 +707,7 @@ messages:
     length: 6
     bus: daq
     senders: [evelogger, an1_mm]
+    stale_after: 200ms    # traction control and regen go without it (TC_INPUT_TIMEOUT_MS)
     doc: vectornav velocity readings
     signals:
       vn_v_n:
