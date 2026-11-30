@@ -35,7 +35,6 @@
 
       my_overlays = [
         (final: prev: {
-          py_dbc_proto_gen_pkg = final.callPackage ./dbc_proto_gen_script.nix { };
           foxglove-sdk = final.callPackage ./nix/foxglove-sdk.nix { };
           ksu_can = perVehicle (vehicle: final.callPackage ./nix/vehicle-can.nix { inherit vehicle; });
           ksu_can_default_vehicle = defaultVehicle;
@@ -68,7 +67,7 @@
       };
 
       packages = forAllSystems (pkgs: {
-        inherit (pkgs) py_dbc_proto_gen_pkg can_pkg foxglove-sdk;
+        inherit (pkgs) can_pkg foxglove-sdk;
         default = pkgs.ksu_daq.${defaultVehicle};
         ksu_daq = pkgs.ksu_daq.${defaultVehicle};
         ksu_daq_models_py = pkgs.callPackage ./nix/ksu-daq-models-py.nix { };
@@ -90,7 +89,6 @@
           name = "ksu_daq";
           packages = with pkgs; [
             jq
-            py_dbc_proto_gen_pkg
             can_pkg
             cmake
             can-utils

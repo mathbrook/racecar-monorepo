@@ -254,3 +254,16 @@ def test_hub_cars_have_their_inverters_only(dbs):
     assert "inv_rl_setpoints_1" not in names["awd_emrax_amk"]
     assert "M192_Command_Message" in names["awd_emrax_dti"]              # the EMRAX's Cascadia stays
     assert "M192_Command_Message" not in names["4wd_dti"]                 # no EMRAX on a 4WD hub car
+
+
+@pytest.mark.parametrize("name", VEHICLES)
+def test_protos_are_as_recorded(dbs, name):
+    """Every car's protobuf schema is what tests/proto.sha256 records: software/daq's
+    dbc_to_proto.py's, which it replaced (2026-11-29). The logger's MCAP files carry these
+    schemas, so a change to a field's number or type is a change to what old logs mean."""
+    import proto
+
+    with open(os.path.join(HERE, "proto.sha256")) as f:
+        recorded = dict(line.split()[::-1] for line in f if line.strip())
+    text = proto.schema(dbs[name]).encode()
+    assert hashlib.sha256(text).hexdigest() == recorded[f"{name}.proto"], name

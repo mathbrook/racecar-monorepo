@@ -419,6 +419,11 @@ and VM test, analysis), and the current car's DBCs byte-identical.
    daq's VM-test scripts use it; `fakepi.py` comes down to the values it sends. analysis
    stays on cantools: it decodes logs by the DBC each one carries, and the HIL rig's
    protocol (`cell_load.dbc`) isn't the car's.
+   **Done 2026-11-29:** `gen_tool/proto.py` writes each car's `ksu_can.proto` into the
+   codec output, byte-identical to `dbc_to_proto.py`'s (`gen_tool/tests/proto.sha256`, its
+   output when it was replaced), and daq's logger build takes it from there.
+   `py_dbc_proto_gen` is gone. Real enums for signals with choices change the schema, so
+   they're a change of their own, with the breaking-change check (step 6).
 5. **Device models.** Fill in the device files' rates and timeouts from the vendors'
    manuals (the Cascadia CM's are done: see its example above), and take a capture
    from each real unit to verify its DBC. Write the Cascadia and Orion models once, and move `sim_car`, the Renode fake

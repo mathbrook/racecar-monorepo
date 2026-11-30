@@ -5,6 +5,7 @@
 #   <car>/vectors.txt
 #   <car>/car.dbc                the car's DBC, for tools that read one
 #   <car>/runtime.json           its every, stale_after and protect, for the Python API
+#   <car>/ksu_can.proto          the logger's protobuf schema (gen_tool/proto.py)
 #   test/test_codec.cpp          the vectors' replay, for every implementation to build
 { lib, stdenv, python313 }:
 
@@ -21,6 +22,7 @@ stdenv.mkDerivation {
     install -Dm644 codec/test/test_codec.cpp $out/test/test_codec.cpp
     python3 -W ignore gen_tool/codec.py --out $out
     python3 -W ignore gen_tool/vectors.py --out $out
+    python3 -W ignore gen_tool/proto.py --out $out
     python3 -W ignore gen_tool/vehicles.py --out dbc >/dev/null
     for dbc in dbc/vehicles/car_*.dbc; do
       car=$(basename "$dbc" .dbc)

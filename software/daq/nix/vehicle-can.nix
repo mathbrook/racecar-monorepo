@@ -1,9 +1,9 @@
-# One vehicle's CAN definitions as sources for the C++ logger: its DBC, the protobuf schema
-# generated from it (the same ksu_can.proto the Python logger used) as C++ classes and as a
+# One vehicle's CAN definitions as sources for the C++ logger: its DBC, its protobuf schema
+# (protocols/can's ksu_can.proto, the one the Python logger used) as C++ classes and as a
 # descriptor set, the CAN codec (protocols/can: ksu_can.hpp, every message typed), the
 # generated decoders from frames to messages, and test vectors of what the Python logger
 # made of sample frames.
-{ lib, stdenv, can_pkg, ksu_can_codec, py_dbc_proto_gen_pkg, protobuf, python3, vehicle }:
+{ lib, stdenv, can_pkg, ksu_can_codec, protobuf, python3, vehicle }:
 
 let
   python = python3.withPackages (ps: [ ps.cantools ps.protobuf ]);
@@ -18,12 +18,12 @@ stdenv.mkDerivation {
 
   dontUnpack = true;
 
-  nativeBuildInputs = [ py_dbc_proto_gen_pkg protobuf python ];
+  nativeBuildInputs = [ protobuf python ];
 
   buildPhase = ''
     runHook preBuild
     cp ${can_pkg}/vehicles/car_${vehicle}.dbc car.dbc
-    dbc_to_proto.py car.dbc
+    cp ${ksu_can_codec}/${vehicle}/ksu_can.proto .
     protoc --cpp_out=. --include_imports --descriptor_set_out=ksu_can.bin ksu_can.proto
     python ${codegen}/gen_decoders.py car.dbc ksu_can.proto .
     python ${codegen}/gen_test_vectors.py car.dbc ksu_can.bin decode_vectors.txt

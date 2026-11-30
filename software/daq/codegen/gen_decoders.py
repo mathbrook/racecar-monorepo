@@ -6,7 +6,7 @@ Usage: gen_decoders.py <car.dbc> <ksu_can.proto> <out dir>
 Writes ksu_can_decode.hpp / .cpp: a ksu_can::Decoder whose decode() switches on the frame
 ID, reads each signal's raw value with the CAN codec (protocols/can's ksu_can.hpp: its
 tables, each signal found by name at compile time), and sets the typed fields of that
-message's class from ksu_can.proto (dbc_to_proto.py, compiled by protoc).
+message's class from ksu_can.proto (protocols/can gen_tool/proto.py, compiled by protoc).
 
 Values follow the Python logger, which decodes with cantools and sets fields from the
 decoded dict (py_data_acq common/protobuf_helpers.py):
@@ -65,7 +65,7 @@ def raw_read(message, signal) -> str:
 
 
 def field_name(signal_name: str) -> str:
-    # dbc_to_proto.py's create_field_name
+    # protocols/can gen_tool/proto.py's field_name
     return signal_name.replace(" ", "_").replace("(", "").replace(")", "")
 
 
