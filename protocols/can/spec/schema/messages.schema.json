@@ -91,6 +91,16 @@
             },
             "counter": {
               "type": "string"
+            },
+            "max_lost": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Frames the receiver may lose in a row (default 2)"
+            },
+            "confirm": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Good frames in sequence after the first before the receiver trusts it (default 1)"
             }
           }
         }

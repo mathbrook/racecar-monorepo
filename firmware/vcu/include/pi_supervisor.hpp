@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "parameters.hpp"
+#include <ksu_can.hpp>
 
 // The Pi sends one of two commands, little endian:
 //
@@ -37,7 +38,6 @@
 namespace pi_frame {
 constexpr size_t MOTORS = 4; // FL, FR, RL, RR: vehicle::Position's order
 constexpr double MOTOR_NM_PER_BIT = 0.02;
-uint8_t crc8(uint32_t id, const uint8_t *data, size_t len);
 // Fill in a command frame: for the sim, tests and tools
 void encode(uint8_t out[8], double ceiling_nm, bool engage, uint8_t counter);
 void encode_motors(uint8_t out[8], const double motor_nm[MOTORS], bool engage,
@@ -96,22 +96,26 @@ public:
 
 private:
   enum command { CEILING = 0, MOTORS = 1 };
-  void reject(reason r);
+  // A bad frame or value. `latch`: drop control at the next step (a frame
+  // its receiver turned down is latched there instead)
+  void reject(reason r, bool latch);
   bool healthy(uint32_t now_ms) const;
-  // The checks both commands share, once the frame's length and CRC are
-  // good: its values, and its counter. False if it's rejected
-  bool accept(command c, bool values_ok, uint8_t counter, uint32_t now_ms);
+  bool silent(uint32_t now_ms) const; // neither command heard lately
+  bool source_valid(uint32_t now_ms) const; // the command in use, trusted
+  // A good frame of command c, values and all. `was_valid`: its receiver
+  // trusted the stream before it
+  void accept(command c, uint32_t now_ms, bool was_valid);
 
   mode current = LOCAL_CONTROL;
   reason why = PI_SILENT;
 
-  bool heard = false;
-  uint32_t last_valid_ms = 0;
-  bool healthy_run = false; // valid frames since healthy_since, none bad
+  // Each command's frames: length, CRC, reserved bits, its own counter,
+  // silence (the spec's stale_after, PI_COMMAND_TIMEOUT_MS) and settling
+  // after one; a bad frame latched until step() reads it
+  ksu::can::Rx<ksu::can::pi_torque_command> rx_ceiling;
+  ksu::can::Rx<ksu::can::pi_motor_torque_command> rx_motors;
+  bool healthy_run = false; // good frames since healthy_since, none bad
   uint32_t healthy_since_ms = 0;
-  // Each command its own counter
-  bool have_counter[2] = {false, false};
-  uint8_t last_counter[2] = {0, 0};
   // Which command the Pi's sending. Changing over starts its healthy run
   // afresh
   command source = CEILING;

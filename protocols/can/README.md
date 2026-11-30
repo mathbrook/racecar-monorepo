@@ -99,8 +99,8 @@ software/daq's builds of it, so every implementation is checked against the same
 There are no releases any more.
 
 The spec's runtime (a message's `every`, `stale_after` and `protect`) is on each struct
-too, for the core's `Tx` (send schedule, counter and CRC) and `Rx` (CRC, counter,
-freshness).
+too, for the core's `Tx` (send schedule, counter and CRC) and `Rx` (CRC, counter, settling,
+latched faults: `valid()` apart from `fresh()`).
 
 ## From Python
 

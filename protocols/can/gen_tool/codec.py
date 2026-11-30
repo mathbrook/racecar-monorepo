@@ -38,7 +38,7 @@ xor xor_eq
 """.split())
 RESERVED_MEMBERS = {"encode", "decode", "get", "set", "exact", "get_bits", "kId", "kExtended", "kLength",
                     "kName", "kBus", "kSignalCount", "kSignals", "kEveryMs",
-                    "kStaleAfterMs", "kCrcSignal", "kCounterSignal"}
+                    "kStaleAfterMs", "kCrcSignal", "kCounterSignal", "kMaxLost", "kConfirm"}
 
 
 def ident(name: str) -> str:
@@ -169,6 +169,8 @@ def message_code(m, bus_of, rt: dict | None = None) -> tuple[str, str]:
     lines.append(f"  static constexpr uint32_t kStaleAfterMs = {rt.get('stale_after_ms', 0)};")
     lines.append(f"  static constexpr int kCrcSignal = {index[rt['crc8']] if rt.get('crc8') else -1};")
     lines.append(f"  static constexpr int kCounterSignal = {index[rt['counter']] if rt.get('counter') else -1};")
+    lines.append(f"  static constexpr uint8_t kMaxLost = {rt.get('max_lost') or 0};")
+    lines.append(f"  static constexpr uint8_t kConfirm = {rt.get('confirm') or 0};")
     lines.append("")
     for s, f, t in zip(sigs, fields, types):
         unit = f" [{s.unit}]" if s.unit else ""
@@ -363,7 +365,7 @@ def main():
         # What the DBC can't say, for the Python API (python/ksu_can): the car's messages
         # that have any of it
         with open(os.path.join(args.out, car, "runtime.json"), "w") as f:
-            json.dump({m.name: {k: v for k, v in rt[m.name].items() if v} for m in db.messages
+            json.dump({m.name: {k: v for k, v in rt[m.name].items() if v is not None} for m in db.messages
                        if any(rt.get(m.name, {}).values())}, f, indent=1, sort_keys=True)
             f.write("\n")
         print(f"{car}: {len(db.messages)} messages -> {path}")

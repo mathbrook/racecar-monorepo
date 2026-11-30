@@ -71,7 +71,7 @@ Changing from one to the other is earned afresh, as after a fallback.
 | 6 | rolling counter in the low 4 bits, +1 each frame; high bits 0 |
 | 7 | CRC-8 SAE J1850 (poly 0x1D, init and final xor 0xFF) over the ID as 2 bytes little endian, then bytes 0-6 |
 
-`renode/fakepi.py` has a Python version of the frame and the CRC.
+`renode/fakepi.py` sends them through protocols/can's Python API (`ksu_can`).
 
 **Each hub motor's torque**, `pi_motor_torque_command` (0x011), the hub
 motor cars (a bad frame on rwd_emrax):
@@ -86,11 +86,15 @@ motor cars (a bad frame on rwd_emrax):
 
 `pi_frame::encode_motors` makes one.
 
-**Checks.** A frame is accepted if it's 8 bytes, the CRC matches, the
-counter moved on by 1-3 (so up to two lost frames are fine; a repeat or a
-jump isn't), and the values are in range. The first frame after 30 ms of
-silence starts the counter afresh (a restarted controller starts its own
-wherever), and the 500 ms below start again from it. Any bad frame, or
+**Checks.** Each command has a receiver, protocols/can's `Rx` (its rules
+are the spec's `protect` and `stale_after`): a frame is good if it's 8
+bytes, the CRC matches, the reserved bits are 0 and the counter moved on by
+1-3 (so up to two lost frames are fine; a repeat or a jump isn't). The
+supervisor then checks the values are in range. After 30 ms of silence, or
+a counter that jumped, the next good frame starts the counter afresh (a
+restarted controller starts its own wherever), and the stream is trusted
+only once a second one follows in sequence: a stuck controller repeating
+one frame never is. The 500 ms below start from then. Any bad frame, or
 no good one for `PI_COMMAND_TIMEOUT_MS` (30 ms), or the Pi clearing its
 request, drops to local control at once.
 

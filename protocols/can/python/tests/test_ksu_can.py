@@ -38,6 +38,8 @@ def test_vectors(car):
     for line in (CODEC / car / "vectors.txt").read_text().splitlines():
         if not line or line.startswith("#"):
             continue
+        if line.startswith("Q "):
+            continue  # test_sequences
         kind, name, data_hex, *pairs = line.split()
         counter = int(pairs.pop(0)) if kind == "S" else None
         values = {k: parse(v) for k, v in (p.split("=", 1) for p in pairs)}
@@ -106,24 +108,36 @@ def test_sealed(car):
 
 
 def test_received(car):
+    """The Tx's frames through an Rx (each fault and the settling are the Q vectors')"""
     m = car["pi_torque_command"]
+    assert (m.max_lost, m.confirm) == (2, 1)
     tx = Tx(m, {"pi_torque_ceiling": 123.4, "pi_engage": 1})
-
-    def frame(counter):
-        tx.counter = counter
-        return tx.encode()
-
     rx = Rx(m)
-    assert rx.on_frame(frame(9), 1000) is Status.OK and rx.values["pi_torque_ceiling"] > 123.3
-    assert rx.fresh(1030) and not rx.fresh(1031)
-    assert rx.on_frame(frame(9), 1010) is Status.BAD_COUNTER    # the same again
-    assert rx.on_frame(frame(12), 1020) is Status.OK            # two lost: fine
-    assert rx.on_frame(frame(0), 1030) is Status.BAD_COUNTER    # three lost: too many
-    bad = bytearray(frame(1))
-    bad[0] ^= 1
-    assert rx.on_frame(bytes(bad), 1040) is Status.BAD_CRC
-    assert rx.on_frame(frame(7), 2000) is Status.OK             # after a silence, any counter
-    assert rx.on_frame(frame(8)[:6], 2010) is Status.SHORT
+    assert rx.on_frame(tx.encode(), 1000) is Status.OK and rx.values["pi_torque_ceiling"] > 123.3
+    assert rx.fresh(1000) and not rx.valid(1000)
+    assert rx.on_frame(tx.encode(), 1010) is Status.OK and rx.valid(1010)
+    assert rx.valid_since_ms == 1010 and rx.take_fault() is Status.OK
+
+
+@pytest.mark.parametrize("car_name", CARS)
+def test_sequences(car_name):
+    """Every receiver scenario (Q lines), each from a new Rx"""
+    c = ksu_can.load(CODEC / car_name)
+    rxs, n = {}, 0
+    for line in (CODEC / car_name / "vectors.txt").read_text().splitlines():
+        if not line.startswith("Q "):
+            continue
+        _, name, scenario, now, frame, status, fresh, valid, fault = line.split()
+        rx = rxs.setdefault((name, scenario), Rx(c[name]))
+        now = int(now)
+        if frame != "-":
+            assert rx.on_frame(bytes.fromhex(frame), now).name == status, line
+        assert rx.fresh(now) == bool(int(fresh)), line
+        assert rx.valid(now) == bool(int(valid)), line
+        if fault != "-":
+            assert rx.take_fault().name == fault, line
+        n += 1
+    assert n > 0
 
 
 def test_schedule(car):

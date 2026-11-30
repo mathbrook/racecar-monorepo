@@ -19,6 +19,11 @@ One line per vector:
     E <message> <hex bytes> <signal>=<value> ...   encode(values) == bytes (saturation, rounding)
     S <message> <hex bytes> <counter> <signal>=<value> ...
                                                    encode(values) sealed with counter == bytes
+    Q <message> <scenario> <now ms> <hex bytes or -> <status or -> <fresh> <valid> <fault or ->
+                                                   one step of a receiver (Rx): the frame at now (or none,
+                                                   just asking), what on_frame said, fresh() and valid()
+                                                   after it, and take_fault() if it's not -. A scenario's
+                                                   lines are in order, from a new Rx
 
 Values are decimal: integers exactly, floats as Python's repr (they parse back exactly).
 """
@@ -131,6 +136,165 @@ def sealed(m, protect: dict, seed: int):
     return out
 
 
+
+
+# --- the receiver: sequences of frames, and what Rx makes of each ------------------------
+
+
+class RefRx:
+    """The receiver's rules (ksu_can_core.hpp Rx), written again from its comment: the
+    reference the sequence vectors are made with"""
+
+    def __init__(self, m, rt: dict):
+        self.m, self.rt = m, rt
+        self.protected = bool(rt.get("crc8"))
+        self.heard = None
+        self.in_seq, self.counter, self.run, self.fault = False, 0, 0, "OK"
+
+    def fresh(self, now):
+        stale = self.rt.get("stale_after_ms") or 0
+        return self.heard is not None and 0 <= now - self.heard and (not stale or now - self.heard <= stale)
+
+    def valid(self, now):
+        return self.fresh(now) and (not self.protected or self.run > self.rt["confirm"])
+
+    def bad(self, status):
+        self.run = 0
+        if self.fault == "OK":
+            self.fault = status
+        return status
+
+    def take(self):
+        f, self.fault = self.fault, "OK"
+        return f
+
+    def frame(self, data: bytes, now) -> str:
+        m, rt = self.m, self.rt
+        if len(data) < m.length or (self.protected and len(data) != m.length):
+            return self.bad("BAD_LENGTH")
+        if self.protected:
+            crc = m.get_signal_by_name(rt["crc8"])
+            counter = m.get_signal_by_name(rt["counter"])
+            byte = crc.start // 8
+            body = bytes(data[b] for b in range(m.length) if b != byte)
+            if data[byte] != crc8_j1850(bytes([m.frame_id & 0xFF, m.frame_id >> 8 & 0xFF]) + body):
+                return self.bad("BAD_CRC")
+            used = bytearray(m.length)
+            for s in m.signals:
+                for b, bit in positions(s):
+                    used[b] |= 1 << bit
+            if any(data[b] & ~used[b] & 0xFF for b in range(m.length)):
+                return self.bad("BAD_LAYOUT")
+            if not self.fresh(now):
+                self.in_seq = False
+            c = m.decode(bytes(data), decode_choices=False, scaling=False)[counter.name]
+            if self.in_seq:
+                if not 1 <= (c - self.counter) % 2 ** counter.length <= rt["max_lost"] + 1:
+                    self.in_seq = False
+                    return self.bad("BAD_COUNTER")
+            else:
+                self.run = 0
+            self.in_seq, self.counter = True, c
+            self.run = min(self.run + 1, rt["confirm"] + 1)
+        self.heard = now
+        return "OK"
+
+
+def positions(s):
+    """(byte, bit) of each of a signal's bits"""
+    if s.byte_order == "little_endian":
+        return [((s.start + i) // 8, (s.start + i) % 8) for i in range(s.length)]
+    out, pos = [], s.start
+    for _ in range(s.length):
+        out.append((pos // 8, pos % 8))
+        pos = pos + 15 if pos % 8 == 0 else pos - 1
+    return out
+
+
+def seal(m, rt: dict, raws: dict, n: int) -> bytes:
+    crc, counter = m.get_signal_by_name(rt["crc8"]), m.get_signal_by_name(rt["counter"])
+    data = bytearray(m.encode({**raws, counter.name: n % 2 ** counter.length, crc.name: 0},
+                              scaling=False, strict=False, padding=False).ljust(m.length, b"\0"))
+    byte = crc.start // 8
+    body = bytes(data[b] for b in range(m.length) if b != byte)
+    data[byte] = crc8_j1850(bytes([m.frame_id & 0xFF, m.frame_id >> 8 & 0xFF]) + body)
+    return bytes(data)
+
+
+def scenarios(m, rt: dict):
+    """{name: [(now_ms, frame bytes or None, take_fault?)]}: what a receiver goes through"""
+    if rt.get("crc8"):
+        raws = {s.name: 0 for s in m.signals if s.name not in (rt["crc8"], rt["counter"])}
+        f = lambda n: seal(m, rt, raws, n)  # noqa: E731
+        stale, lost = rt["stale_after_ms"], rt["max_lost"]
+        every = rt.get("every_ms") or 10
+        flipped = bytearray(f(2))
+        flipped[0] ^= 1
+        def resealed_with(byte, bits):  # a set bit outside the signals, under a good CRC
+            d = bytearray(f(2))
+            d[byte] |= bits
+            crc = m.get_signal_by_name(rt["crc8"])
+            cb = crc.start // 8
+            body = bytes(d[b] for b in range(m.length) if b != cb)
+            d[cb] = crc8_j1850(bytes([m.frame_id & 0xFF, m.frame_id >> 8 & 0xFF]) + body)
+            return bytes(d)
+        used = bytearray(m.length)
+        for s in m.signals:
+            for b, bit in positions(s):
+                used[b] |= 1 << bit
+        spare = next(((b, ~used[b] & 0xFF) for b in range(m.length) if ~used[b] & 0xFF), None)
+        out = {
+            "settles": [(0, f(0), True), (every, f(1), True), (2 * every, f(2), True)],
+            "frozen_past_stale": [(t * (stale + 1), f(5), True) for t in range(5)]
+                                 + [(4 * (stale + 1) + 1, None, False)],
+            "frozen_within_stale": [(t * every, f(5), True) for t in range(5)],
+            "rogue_counter": [(0, f(0), True), (every, f(1), True), (2 * every, f(9 + lost), True),
+                              (3 * every, f(2), True), (4 * every, f(3), True)],
+            "losses": [(0, f(0), True), (every, f(1), True), (2 * every, f(2 + lost), True),
+                       (3 * every, f(4 + 2 * lost), True)],
+            "bad_then_good": [(0, f(0), True), (every, f(1), True), (every + 1, bytes(flipped), False),
+                              (2 * every, f(2), False), (2 * every + 1, None, True), (3 * every, f(3), True)],
+            "wraps": [(i * every, f(n), True) for i, n in enumerate(
+                [2 ** m.get_signal_by_name(rt["counter"]).length - 2 + k for k in range(4)])],
+            "lengths": [(0, f(0)[:-1], True), (every, f(0) + b"\0", True), (2 * every, f(1), True)],
+            "stale": [(0, f(0), True), (every, f(1), True), (every + stale, None, False),
+                      (every + stale + 1, None, False), (every + stale + 2, f(2), True),
+                      (2 * every + stale + 2, f(3), True)],
+        }
+        if spare:
+            out["layout"] = [(0, f(0), True), (every, f(1), True), (2 * every, resealed_with(*spare), True),
+                             (3 * every, f(3), True)]
+        return out
+    stale = rt.get("stale_after_ms")
+    if not stale:
+        return {}
+    frame = bytes(m.encode({s.name: 0 for s in m.signals}, scaling=False, strict=False, padding=False)
+                  ).ljust(m.length, b"\0")
+    return {"fresh_for_stale_after": [(0, frame, True), (stale, None, False), (stale + 1, None, False),
+                                      (stale + 2, frame, True)],
+            "short": [(0, frame[:-1], True), (1, frame, True)]}
+
+
+def sequences(m, rt: dict):
+    """[(scenario, now, data or None, status, fresh, valid, fault or None)]"""
+    out = []
+    for name, steps in scenarios(m, rt).items():
+        r = RefRx(m, rt)
+        rows = []
+        for now, data, take in steps:
+            status = r.frame(data, now) if data is not None else "-"
+            rows.append((name, now, data, status, r.fresh(now), r.valid(now), r.take() if take else None))
+        # What the scenarios are for, checked here so the reference can't drift from them
+        if name.startswith("frozen"):
+            assert not any(v for *_, v, _ in rows), f"{m.name}: a frozen frame became valid"
+        if name == "rogue_counter":
+            assert [s for _, _, _, s, *_ in rows].count("BAD_COUNTER") == 1 and rows[-1][5], m.name
+        if name == "bad_then_good":
+            assert rows[4][6] == "BAD_CRC", f"{m.name}: the bad frame's fault wasn't latched"
+        out += rows
+    return out
+
+
 def vectors(m, seed: int):
     """[(kind, data, {signal: value})] for one message."""
     rng = random.Random(seed)
@@ -199,6 +363,12 @@ def main():
                     for kind, data, counter, values in sealed(m, protect, seed=i):
                         vals = " ".join(f"{k}={text(v)}" for k, v in values.items())
                         f.write(f"{kind} {m.name} {data.hex()} {counter} {vals}\n")
+                        n += 1
+                if m.name in rt:
+                    for scenario, now, data, status, fresh, valid, fault in sequences(m, rt[m.name]):
+                        frame = data.hex() if data is not None else "-"
+                        f.write(f"Q {m.name} {scenario} {now} {frame} {status} {int(fresh)} {int(valid)} "
+                                f"{fault or '-'}\n")
                         n += 1
         print(f"{car}: {n} vectors -> {path}")
 

@@ -81,6 +81,8 @@ class Message:
         self.stale_after_ms: int = rt.get("stale_after_ms", 0)  # 0: never stale
         self.crc_signal: str | None = rt.get("crc8")
         self.counter_signal: str | None = rt.get("counter")
+        self.max_lost: int = rt.get("max_lost", 2)  # the receiver's rules, if it's protected
+        self.confirm: int = rt.get("confirm", 1)
         self.signals = {s.name: s for s in db_message.signals}
         self._mux = next((s for s in db_message.signals if s.is_multiplexer), None)
 
@@ -273,27 +275,33 @@ class Tx:
 
         return can.Message(arbitration_id=self.message.id, is_extended_id=self.message.extended,
                            data=self.encode())
-
-
 class Status(enum.Enum):
     OK = 0
-    SHORT = 1        # fewer bytes than the message has
+    BAD_LENGTH = 1   # shorter than the message (or, protected, not exactly its length)
     BAD_CRC = 2      # protected, and the CRC doesn't match
     BAD_COUNTER = 3  # protected, and the counter didn't move on by 1 to max_lost + 1
+    BAD_LAYOUT = 4   # protected, and a bit outside its signals is set
 
 
 class Rx:
-    """Receiving a message: the last good one's values, whether it's fresh (stale_after),
-    and, if it's protected, its CRC and counter checked."""
-
-    max_lost = 2  # frames a protected message may lose in a row before its counter is a fault
+    """Receiving a message: the last good one's values, and whether it can be trusted, as
+    ksu_can_core.hpp's Rx (its comment has the rules):
+    - fresh(): a good frame within stale_after;
+    - valid(): protected, `confirm` good frames in sequence after the first, with no fault
+      or silence since; unprotected, the same as fresh().
+    A fault is latched until take_fault() reads it."""
 
     def __init__(self, message: Message):
         self.message = message
         self.values: dict = {}  # the last good one's
         self.last = Status.OK   # what the last frame was
         self.heard_ms: int | None = None
+        self.valid_since_ms: int | None = None
+        self.bad_frames = 0
+        self._in_sequence = False
         self._counter = 0
+        self._run = 0
+        self._fault = Status.OK
 
     @property
     def heard(self) -> bool:
@@ -305,25 +313,52 @@ class Rx:
         # Before the last one heard (a clock gone back) isn't fresh, as in C++'s unsigned sum
         return self.heard and 0 <= now_ms - self.heard_ms and (not stale or now_ms - self.heard_ms <= stale)
 
+    def valid(self, now_ms: int) -> bool:
+        if self.message.protected:
+            return self.fresh(now_ms) and self._run > self.message.confirm
+        return self.fresh(now_ms)
+
+    def take_fault(self) -> Status:
+        """The first fault since the last call (OK if none), clearing it"""
+        f, self._fault = self._fault, Status.OK
+        return f
+
+    def _fault_with(self, s: Status) -> Status:
+        self._run = 0
+        if self._fault is Status.OK:
+            self._fault = s
+        self.bad_frames = min(self.bad_frames + 1, 255)
+        self.last = s
+        return s
+
     def on_frame(self, data: bytes, now_ms: int) -> Status:
-        """A frame of the message's ID. On anything but OK, values stay as they were. After
-        a silence (stale) the counter starts afresh: the sender may have restarted"""
+        """A frame of the message's ID. On anything but OK, values stay as they were"""
         m = self.message
-        if len(data) < m.length:
-            self.last = Status.SHORT
-            return self.last
+        if len(data) < m.length or (m.protected and len(data) != m.length):
+            return self._fault_with(Status.BAD_LENGTH)
         if m.protected:
             if not m.crc_ok(data):
-                self.last = Status.BAD_CRC
-                return self.last
+                return self._fault_with(Status.BAD_CRC)
+            if not m.unused_bits_clear(data):
+                return self._fault_with(Status.BAD_LAYOUT)
+            if not self.fresh(now_ms):
+                self._in_sequence = False  # a silence: start afresh
             c = m.counter_of(data)
-            mask = 2 ** m.signals[m.counter_signal].length - 1
-            ahead = (c - self._counter) & mask
-            ok = not self.heard or not self.fresh(now_ms) or 1 <= ahead <= self.max_lost + 1
-            self._counter = c  # either way, the next is judged from here
-            if not ok:
-                self.last = Status.BAD_COUNTER
-                return self.last
+            if self._in_sequence:
+                mask = 2 ** m.signals[m.counter_signal].length - 1
+                if not 1 <= (c - self._counter) & mask <= m.max_lost + 1:
+                    self._in_sequence = False  # the next good frame starts afresh
+                    return self._fault_with(Status.BAD_COUNTER)
+            else:
+                self._run = 0
+            self._in_sequence = True
+            self._counter = c
+            if self._run <= m.confirm:
+                self._run += 1
+                if self._run > m.confirm:
+                    self.valid_since_ms = now_ms
+        elif not self.fresh(now_ms):
+            self.valid_since_ms = now_ms
         self.values = m.decode(data)
         self.heard_ms = now_ms
         self.last = Status.OK

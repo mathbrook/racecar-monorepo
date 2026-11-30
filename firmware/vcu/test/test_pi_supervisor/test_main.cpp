@@ -74,10 +74,12 @@ void pi_in_control(Car &car, FakePi &pi) {
 } // namespace
 
 TEST_CASE("the Pi's frame checksum is CRC-8 SAE J1850") {
-  // Its standard check value: "123456789" -> 0x4B. The first two bytes
-  // go in as the ID, little endian
-  const uint8_t rest[] = {'3', '4', '5', '6', '7', '8', '9'};
-  CHECK(pi_frame::crc8('1' | '2' << 8, rest, sizeof rest) == 0x4B);
+  // Its standard check value: "123456789" -> 0x4B (the codec's, which seals
+  // and checks the frames)
+  uint8_t crc = 0xFF;
+  for (const char c : {'1', '2', '3', '4', '5', '6', '7', '8', '9'})
+    crc = ksu::can::crc8_j1850_update(crc, uint8_t(c));
+  CHECK(uint8_t(crc ^ 0xFF) == 0x4B);
 }
 
 TEST_CASE("pi_frame::encode makes the frame the spec describes") {
@@ -88,7 +90,7 @@ TEST_CASE("pi_frame::encode makes the frame the spec describes") {
   CHECK(m.pi_torque_ceiling == doctest::Approx(123.4));
   CHECK(m.pi_engage == 1);
   CHECK(m.pi_counter == 9);
-  CHECK(m.pi_checksum == pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7));
+  CHECK(m.pi_checksum == ksu::can::frame_crc<ksu::can::pi_torque_command>(d));
 }
 
 TEST_CASE("with no Pi the VCU drives exactly as before") {
@@ -186,19 +188,19 @@ TEST_CASE("a bad frame from the Pi hands control back at once") {
       {"same counter again",
        [](uint8_t *d, uint8_t *) {
          d[6] = uint8_t((d[6] - 1) & 0x0F);
-         d[7] = pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7);
+         d[7] = ksu::can::frame_crc<ksu::can::pi_torque_command>(d);
        },
        PiSupervisor::PI_BAD_COUNTER},
       {"counter jumped 5",
        [](uint8_t *d, uint8_t *) {
          d[6] = uint8_t((d[6] + 4) & 0x0F);
-         d[7] = pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7);
+         d[7] = ksu::can::frame_crc<ksu::can::pi_torque_command>(d);
        },
        PiSupervisor::PI_BAD_COUNTER},
       {"reserved bits set",
        [](uint8_t *d, uint8_t *) {
          d[4] = 0x80;
-         d[7] = pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7);
+         d[7] = ksu::can::frame_crc<ksu::can::pi_torque_command>(d);
        },
        PiSupervisor::PI_BAD_VALUE},
       {"ceiling over the torque limit",
@@ -206,7 +208,7 @@ TEST_CASE("a bad frame from the Pi hands control back at once") {
          const uint16_t raw = (MAX_TORQUE_LIMIT_NM + 1) * 10;
          d[0] = uint8_t(raw);
          d[1] = uint8_t(raw >> 8);
-         d[7] = pi_frame::crc8(ksu::can::pi_torque_command::kId, d, 7);
+         d[7] = ksu::can::frame_crc<ksu::can::pi_torque_command>(d);
        },
        PiSupervisor::PI_BAD_VALUE},
       {"short frame", [](uint8_t *, uint8_t *len) { *len = 6; },

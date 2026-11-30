@@ -40,7 +40,8 @@ TEST_CASE("the codec encodes and decodes the car's vectors as cantools does") {
   std::string line;
   size_t vectors = 0;
   while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#')
+    // Q: a receiver's sequences, replayed by protocols/can's and daq's builds
+    if (line.empty() || line[0] == '#' || line[0] == 'Q')
       continue;
     std::istringstream words(line);
     std::string kind, name, want, pair;

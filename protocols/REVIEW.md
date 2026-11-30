@@ -18,7 +18,12 @@ Updated as items are resolved; the review below is as written.
 | 1.6 CRC/counter geometry unchecked | Fixed: `spec.runtime` requires a whole-byte 8-bit raw CRC and a 1-8 bit raw counter, unmultiplexed |
 | 1.7 `used[8]`, union of mux groups | Fixed: sized to the frame, active group only; replay buffers 64 bytes |
 | 4.5 `vectornav_state` 0+16 big-endian | Open: the only big-endian signal of ours, from `can_descriptor.json`; needs the AN1 / evelogger firmware or a capture |
-| 1.1-1.5 `Rx` E2E | Open: next (settling, latched faults, exact length, spec-driven profile, `PiSupervisor` on it), with stateful E2E vectors |
+| 1.1 Single-frame acceptance after silence | Fixed: a protected `Rx` is `valid()` only after `confirm` good frames in sequence after the first; a frozen frame past `stale_after` never settles |
+| 1.2 No latched fault | Fixed: `take_fault()` holds the first fault until read; `valid()` (trusted) is apart from `fresh()` (recent data) and drops on any fault |
+| 1.3 Rogue counter poisons the baseline | Fixed: a counter that jumped isn't adopted; the next good frame starts the sequence afresh, so it costs one rejection, and settling again |
+| 1.4 Checks `PiSupervisor` needed, `kMaxLost` hardcoded | Fixed: protected frames must be exactly `kLength` with unused bits clear; `protect: {max_lost, confirm}` in the spec. `PiSupervisor` sits on two `Rx`s (frame checks, counters, silence, settling, latched faults), keeping its own value checks and `PI_HEALTHY_MS`. Range checks stay the consumer's (the Pi's ceiling limit is the drivetrain's). Vendor debounce rules are step 5's |
+| Shared E2E vectors (6, item 2) | Done: `Q` lines, receiver scenarios from a reference in `vectors.py`, replayed by C++ (and daq's build) and Python |
+| 1.5 CRC covers 16 bits of the ID | Open: for new protected messages and CAN FD (step 7); the Pi's frames are standard IDs |
 | 3.x buses and gatewaying | Open |
 | 2.x DESIGN.md, 5.x | Open: before step 7 |
 

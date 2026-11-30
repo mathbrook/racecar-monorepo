@@ -377,38 +377,69 @@ private:
   uint8_t counter_ = 0;
 };
 
-// Receiving message M: the last good one, whether it's fresh (kStaleAfterMs), and, if it's
-// protected, its CRC and counter checked
+// Receiving message M: the last good one, and whether it can be trusted.
+//
+// Two questions, kept apart:
+// - fresh(): a good frame within kStaleAfterMs, so msg is recent enough to use.
+// - valid(): the stream can be trusted. For a protected message (protect in the spec),
+//   kConfirm good frames in sequence after the first, with no bad frame and no silence
+//   since; for an unprotected one, the same as fresh().
+//
+// A protected message's frame is good when it's exactly kLength bytes, its CRC matches,
+// every bit outside its signals is 0, and its counter is 1 to kMaxLost + 1 on from the last
+// good one's. Anything else is a fault: the run breaks (valid() is false until it's earned
+// again), and the fault is latched until take_fault() reads it, so a bad frame with a good
+// one right behind it is never missed.
+//
+// After a silence (longer than kStaleAfterMs) or a counter that jumped, the next good frame
+// starts the sequence afresh rather than being judged against the old one: a sender that
+// restarted counts from anywhere. Settling again before valid() is what keeps a stuck sender
+// out: a frozen frame repeated past stale_after starts afresh every time and never settles,
+// and repeated within it, its counter doesn't move.
 template <class M> class Rx {
 public:
   enum Status : uint8_t {
     OK,
-    SHORT,       // fewer bytes than the message has
+    BAD_LENGTH,  // shorter than kLength (or, protected, not exactly kLength)
     BAD_CRC,     // protected, and the CRC doesn't match
-    BAD_COUNTER, // protected, and the counter didn't move on by 1 to max_lost + 1
+    BAD_COUNTER, // protected, and the counter didn't move on by 1 to kMaxLost + 1
+    BAD_LAYOUT,  // protected, and a bit outside its signals is set
   };
-  // Frames a protected message may lose in a row before its counter is a fault
-  static constexpr uint8_t kMaxLost = 2;
+  static constexpr bool kProtected = M::kCrcSignal >= 0 && M::kCounterSignal >= 0;
 
   M msg;            // the last good one
   Status last = OK; // what the last frame was
 
-  // A frame of M's ID. On anything but OK, msg stays as it was. After a silence (stale)
-  // the counter starts afresh: the sender may have restarted
+  // A frame of M's ID. On anything but OK, msg stays as it was
   Status on_frame(const uint8_t *data, uint8_t len, uint32_t now_ms) {
-    if (len < M::kLength)
-      return last = SHORT;
-    if constexpr (M::kCrcSignal >= 0 && M::kCounterSignal >= 0) {
+    if (len < M::kLength || (kProtected && len != M::kLength))
+      return fault(BAD_LENGTH);
+    if constexpr (kProtected) {
       if (!crc_ok<M>(data, len))
-        return last = BAD_CRC;
+        return fault(BAD_CRC);
+      if (!unused_bits_clear<M>(data, len))
+        return fault(BAD_LAYOUT);
+      if (!fresh(now_ms))
+        in_sequence_ = false; // a silence: start afresh
       const uint8_t c = counter_of<M>(data, len);
-      const uint8_t mask = uint8_t(detail::mask(M::kSignals[M::kCounterSignal].length));
-      const uint8_t ahead = uint8_t((c - counter_) & mask);
-      const bool ok = !heard_ || !fresh(now_ms) || (ahead >= 1 && ahead <= kMaxLost + 1);
-      counter_ = c; // either way, the next is judged from here
-      if (!ok)
-        return last = BAD_COUNTER;
+      if (in_sequence_) {
+        const uint8_t mask = uint8_t(detail::mask(M::kSignals[M::kCounterSignal].length));
+        const uint8_t ahead = uint8_t((c - counter_) & mask);
+        if (ahead < 1 || ahead > M::kMaxLost + 1) {
+          in_sequence_ = false; // the next good frame starts afresh; this one isn't adopted
+          return fault(BAD_COUNTER);
+        }
+      } else {
+        run_ = 0;
+      }
+      in_sequence_ = true;
+      counter_ = c;
+      if (run_ <= M::kConfirm && ++run_ > M::kConfirm)
+        valid_since_ms_ = now_ms;
     }
+    if constexpr (!kProtected)
+      if (!fresh(now_ms))
+        valid_since_ms_ = now_ms; // valid again from here
     msg.decode(data, len);
     heard_ = true;
     heard_ms_ = now_ms;
@@ -421,11 +452,41 @@ public:
   bool fresh(uint32_t now_ms) const {
     return heard_ && (M::kStaleAfterMs == 0 || now_ms - heard_ms_ <= M::kStaleAfterMs);
   }
+  // Fresh, and (protected) settled, with no fault since
+  bool valid(uint32_t now_ms) const {
+    if constexpr (kProtected)
+      return fresh(now_ms) && run_ > M::kConfirm;
+    return fresh(now_ms);
+  }
+  // When it last became valid (meaningful while valid())
+  uint32_t valid_since_ms() const { return valid_since_ms_; }
+  // The first fault since the last call (OK if none), clearing it
+  Status take_fault() {
+    const Status f = fault_;
+    fault_ = OK;
+    return f;
+  }
+  // Bad frames ever, saturating
+  uint8_t bad_frames() const { return bad_; }
 
 private:
+  Status fault(Status s) {
+    run_ = 0;
+    if (fault_ == OK)
+      fault_ = s;
+    if (bad_ < 255)
+      bad_++;
+    return last = s;
+  }
+
   bool heard_ = false;
   uint32_t heard_ms_ = 0;
+  uint32_t valid_since_ms_ = 0;
+  bool in_sequence_ = false; // counter_ is a good frame's, to judge the next against
   uint8_t counter_ = 0;
+  uint8_t run_ = 0; // good frames in sequence, up to kConfirm + 1
+  Status fault_ = OK;
+  uint8_t bad_ = 0;
 };
 
 } // namespace ksu::can

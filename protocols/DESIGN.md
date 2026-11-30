@@ -327,7 +327,7 @@ to it, for only the messages that node sends or receives:
 ```cpp
 comms.tx.vcu_status.power_limit_kw = limit;    // goes out every period, on its bus
 auto &cmd = comms.rx.pi_torque_command;
-if (cmd.fresh() && cmd.intact()) ceiling = cmd->torque_ceiling;
+if (cmd.valid(now)) ceiling = cmd.msg.torque_ceiling;   // settled, no fault, fresh
 comms.poll(now_us);                             // main loop: receive, and send what's due
 ```
 

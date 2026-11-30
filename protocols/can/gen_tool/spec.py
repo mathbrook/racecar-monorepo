@@ -67,10 +67,23 @@ def runtime(messages: dict) -> dict:
             raise ValueError(f"{name}: protect has a crc8 and a counter, or neither")
         if protect:
             _check_protection(name, m["signals"], protect)
+            for k, lo in (("max_lost", 0), ("confirm", 0)):
+                v = protect.get(k, lo)
+                bits = bits_of(m["signals"][protect["counter"]])
+                if not isinstance(v, int) or v < lo or (k == "max_lost" and v + 1 >= 2 ** bits - 1):
+                    raise ValueError(f"{name}: protect.{k} is {v}")
         out[name] = {"every_ms": duration_ms(m.get("every")),
                      "stale_after_ms": duration_ms(m.get("stale_after")),
-                     "crc8": protect.get("crc8"), "counter": protect.get("counter")}
+                     "crc8": protect.get("crc8"), "counter": protect.get("counter"),
+                     # the receiver's rules (ksu_can_core.hpp Rx): frames it may lose in a row,
+                     # and good ones in sequence after the first before it's trusted
+                     "max_lost": protect.get("max_lost", 2) if protect else None,
+                     "confirm": protect.get("confirm", 1) if protect else None}
     return out
+
+
+def bits_of(s: dict) -> int:
+    return bits(s["bits"])[1]
 
 
 def _check_protection(name: str, signals: dict, protect: dict):

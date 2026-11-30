@@ -75,7 +75,7 @@ TEST_CASE("encode_motors makes the frame the spec describes") {
   CHECK(m.pi_motor_engage == 1);
   CHECK(m.pi_motor_counter == 9);
   CHECK(m.pi_motor_checksum ==
-        pi_frame::crc8(ksu::can::pi_motor_torque_command::kId, d, 7));
+        ksu::can::frame_crc<ksu::can::pi_motor_torque_command>(d));
 }
 
 TEST_CASE("the Pi gets control with per-motor torques like with its ceiling: "
@@ -241,7 +241,7 @@ TEST_CASE("reserved bits set: a bad frame") {
   uint8_t d[8];
   pi_frame::encode_motors(d, pi.nm, true, pi.counter++);
   d[6] |= 0x02; // bit 49
-  d[7] = pi_frame::crc8(ksu::can::pi_motor_torque_command::kId, d, 7);
+  d[7] = ksu::can::frame_crc<ksu::can::pi_motor_torque_command>(d);
   car.pi_motor_frame(d);
   car.run_for(1);
   CHECK(car.vcu.pi.get_reason() == PiSupervisor::PI_BAD_VALUE);

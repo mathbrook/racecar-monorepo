@@ -56,15 +56,61 @@ static int signal_index(const SignalDef *sigs, size_t n, const std::string &name
   return -1;
 }
 
+// A receiver's sequence (Q lines, one scenario's, in order) through a new Rx
+static void replay_sequence(const std::vector<std::string> &steps) {
+  std::string kind, name;
+  std::istringstream(steps.front()) >> kind >> name;
+  const bool known = by_name(name.c_str(), [&](auto msg) {
+    using M = decltype(msg);
+    static const char *const names[] = {"OK", "BAD_LENGTH", "BAD_CRC", "BAD_COUNTER",
+                                        "BAD_LAYOUT"};
+    Rx<M> rx;
+    for (const std::string &step : steps) {
+      std::istringstream w(step);
+      std::string k, n, scenario, frame, status, fault;
+      uint32_t now = 0;
+      int fresh = 0, valid = 0;
+      w >> k >> n >> scenario >> now >> frame >> status >> fresh >> valid >> fault;
+      if (frame != "-") {
+        std::vector<uint8_t> d = unhex(frame);
+        const uint8_t len = uint8_t(d.size());
+        d.resize(d.size() + 1); // never empty, for data()
+        const auto got = rx.on_frame(d.data(), len, now);
+        CHECK(status == names[got], "%s: on_frame %s", step.c_str(), names[got]);
+      }
+      CHECK(rx.fresh(now) == (fresh != 0), "%s: fresh() %d", step.c_str(), int(rx.fresh(now)));
+      CHECK(rx.valid(now) == (valid != 0), "%s: valid() %d", step.c_str(), int(rx.valid(now)));
+      if (fault != "-") {
+        const auto f = rx.take_fault();
+        CHECK(fault == names[f], "%s: take_fault() %s", step.c_str(), names[f]);
+      }
+    }
+  });
+  CHECK(known, "no message %s", name.c_str());
+}
+
 static void replay(const std::string &path) {
   std::ifstream in(path);
   CHECK(in.good(), "can't read %s", path.c_str());
   std::string line;
   size_t lines = 0;
+  std::vector<std::string> sequence; // the Q lines of one scenario, so far
+  std::string sequence_key;
   while (std::getline(in, line)) {
     if (line.empty() || line[0] == '#')
       continue;
     lines++;
+    if (line[0] == 'Q') {
+      std::string k, n, scenario;
+      std::istringstream(line) >> k >> n >> scenario;
+      if (!sequence.empty() && n + " " + scenario != sequence_key) {
+        replay_sequence(sequence);
+        sequence.clear();
+      }
+      sequence_key = n + " " + scenario;
+      sequence.push_back(line);
+      continue;
+    }
     std::istringstream words(line);
     std::string kind, name, data_hex, pair;
     words >> kind >> name >> data_hex;
@@ -129,6 +175,8 @@ static void replay(const std::string &path) {
     });
     CHECK(known, "no message %s", name.c_str());
   }
+  if (!sequence.empty())
+    replay_sequence(sequence);
   CHECK(lines > 0, "no vectors in %s", path.c_str());
   std::printf("%s (%s): %zu vectors\n", path.c_str(), kCar, lines);
 }
@@ -235,26 +283,15 @@ static void runtime() {
   spare[3] = 0x01; // bytes 3-5 are no signal's
   CHECK(!unused_bits_clear<M>(spare, 8), "a set unused bit");
 
-  // Received: in order, then each fault
+  // Received: the Tx's frames through an Rx (each fault and the settling are the Q
+  // vectors' scenarios)
+  static_assert(M::kMaxLost == 2 && M::kConfirm == 1, "the spec's defaults");
   Rx<M> rx;
   CHECK(rx.on_frame(d, 8, 1000) == Rx<M>::OK && rx.msg.pi_torque_ceiling > 123.3, "first");
-  CHECK(rx.fresh(1030) && !rx.fresh(1031), "fresh for 30 ms");
-  auto next = [&](uint8_t counter) {
-    tx.set_counter(counter);
-    tx.encode(d);
-  };
-  next(9);
-  CHECK(rx.on_frame(d, 8, 1010) == Rx<M>::BAD_COUNTER, "the same counter again");
-  next(12);
-  CHECK(rx.on_frame(d, 8, 1020) == Rx<M>::OK, "two lost: fine");
-  next(0);
-  CHECK(rx.on_frame(d, 8, 1030) == Rx<M>::BAD_COUNTER, "three lost: too many");
-  next(1);
-  d[0] ^= 1;
-  CHECK(rx.on_frame(d, 8, 1040) == Rx<M>::BAD_CRC, "a flipped bit");
-  next(7);
-  CHECK(rx.on_frame(d, 8, 2000) == Rx<M>::OK, "after a silence, any counter");
-  CHECK(rx.on_frame(d, 6, 2010) == Rx<M>::SHORT, "short");
+  CHECK(rx.fresh(1000) && !rx.valid(1000), "fresh, not yet valid");
+  tx.encode(d);
+  CHECK(rx.on_frame(d, 8, 1010) == Rx<M>::OK && rx.valid(1010), "the next: valid");
+  CHECK(rx.valid_since_ms() == 1010 && rx.take_fault() == Rx<M>::OK, "since then, no fault");
 
   // Scheduled every 10 ms from when each was due
   Tx<M> sched;
