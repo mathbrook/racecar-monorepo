@@ -506,8 +506,9 @@ messages:
     id: 0xC9
     length: 5
     bus: inverter
-    senders: [vcu]
-    doc: The first byte is the target, the last 4 are the value to set
+    senders: [tool]
+    doc: 'A person setting one of the VCU''s parameters from a laptop (calibrating the pedals'' ranges,
+      say): the first byte is the target, the last 4 are the value to set. The VCU receives it'
     signals:
       vcu_target_parameter:
         bits: 0+8
@@ -1709,10 +1710,10 @@ messages:
     id: 0x6B5
     length: 8
     bus: daq
-    senders: [BMS]
+    senders: [ksu_bms]
     doc: 'Every cell''s voltage, 3 cells a frame: group g carries cells 3g+1 to 3g+3 (144 cells, groups
-      0-47), all groups once every 200 ms. The BMS sends them on the DAQ bus as well as its own, for the
-      car computer'
+      0-47), all groups once every 200 ms. From our own next-generation BMS (not the Orion), on the DAQ
+      bus for the car computer'
     signals:
       bms_cell_voltages_group:
         bits: 0+8
@@ -1756,10 +1757,10 @@ messages:
     id: 0x6B6
     length: 8
     bus: daq
-    senders: [BMS]
+    senders: [ksu_bms]
     doc: 'Every cell temperature sensor, 7 a frame: group g carries sensors 7g+1 to 7g+7 (144, groups
-      0-20), all groups once every 200 ms. The BMS sends them on the DAQ bus as well as its own, for the
-      car computer'
+      0-20), all groups once every 200 ms. From our own next-generation BMS (not the Orion), on the DAQ
+      bus for the car computer'
     signals:
       bms_cell_temps_group:
         bits: 0+8

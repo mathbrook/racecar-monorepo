@@ -25,7 +25,7 @@ Updated as items are resolved; the review below is as written.
 | Shared E2E vectors (6, item 2) | Done: `Q` lines, receiver scenarios from a reference in `vectors.py`, replayed by C++ (and daq's build) and Python |
 | 1.5 CRC covers 16 bits of the ID | Open: for new protected messages and CAN FD (step 7); the Pi's frames are standard IDs |
 | 3.1 Two buses modelled, no gateway | Fixed: `cars.toml` has the VCU's three buses (`ACC`, `INV`, `DAQ`) and its forwarding (`[[forward]]`); every device names its network (the vendor DBCs' 30 messages had no bus, so the old check never saw them); `test_no_id_collisions_on_a_bus` checks each bus's traffic, sent and forwarded. No car has a collision. DAQ carries everything, so an ID is one message's across the car, which is what `find()` and `by_id()` rely on |
-| 3.2 `bus:`/`senders:` drift | Fixed where the firmware says: `vcu_status` on all three; pedals, lifetime distance and board data on DAQ; `an1_steeringpot` sent by the VCU too (the only DBC change: a `BO_TX_BU_`, and the old bus's comment gone). Open, needing who really sends them: `vcu_set_parameter` (`senders: [vcu]`, but the VCU receives it), `vcu_board_readings_one`/`two`, `vcu_distance_tracker_motor`, `vcu_pedal_threshold_settings` (the VCU sends none of them), `bms_cell_voltages`/`temps` (on DAQ from "BMS"). No `receivers:` yet: it comes with per-node code |
+| 3.2 `bus:`/`senders:` drift | Fixed where the firmware says: `vcu_status` on all three; pedals, lifetime distance and board data on DAQ; `an1_steeringpot` sent by the VCU too (the only DBC change: a `BO_TX_BU_`, and the old bus's comment gone). `vcu_set_parameter` is from `tool`, a person's laptop setting the VCU's parameters (pedal calibration; maybe obsolete once the new infra can do it); `bms_cell_voltages`/`temps` are from `ksu_bms`, our next-generation BMS, not the Orion. Open: `vcu_board_readings_one`/`two`, `vcu_distance_tracker_motor`, `vcu_pedal_threshold_settings`, which KS6e's VCU sent (1 Hz, four raw 16-bit ADC counts a frame, at its own IDs) and this one doesn't; worth bringing back, laid out for this board's senses. No `receivers:` yet: it comes with per-node code |
 | 2.x DESIGN.md, 5.x | Open: before step 7 |
 
 ## Summary
@@ -152,7 +152,7 @@ Before generating per-node `comms.tx` / `comms.rx` APIs, `messages.yaml` needs a
 | `vcu_board_data` (`0x3BC`) | `bus: inverter` (`KSX`) | Sent only on `daq_can` (`DAQ`) |
 | `vcu_status` (`0xC3`) | `bus: inverter` (`KSX`) | Sent on **all three** buses (`inv`, `acc`, `daq`) |
 | `an1_steeringpot` (`0x383`) | `senders: [an1_fm]` | Sent by VCU (`send_steering_raw_message`) |
-| `vcu_set_parameter` (`0xC9`) | `senders: [vcu]` | **Received** by VCU (`set_parameter`) |
+| `vcu_set_parameter` (`0xC9`) | `senders: [vcu]` | **Received** by VCU (`set_parameter`); sent from a laptop |
 
 Also, `messages.yaml` / `messages.schema.json` does not yet have a `receivers:` field or multi-bus / gateway routing declarations.
 
