@@ -40,7 +40,8 @@ ksu_can = storage / "ksu_can"
 ksu_can.mkdir(parents=True, exist_ok=True)
 link(ksu_can / "ksu_can.hpp", codec / vehicle / "ksu_can.hpp")
 link(ksu_can / "ksu_can_core.hpp", codec / "include" / "ksu_can_core.hpp")
-link(ksu_can / "car.dbc", codec / vehicle / "car.dbc")  # for the Python tools
+link(ksu_can / "car.dbc", codec / vehicle / "car.dbc")  # for the Python tools (ksu_can.load)
+link(ksu_can / "runtime.json", codec / vehicle / "runtime.json")
 env.Append(LIBSOURCE_DIRS=[str(storage)])
 # Headers only: on every file's include path, so a library that reaches it
 # through a header in include/ (not its own #include) still finds it

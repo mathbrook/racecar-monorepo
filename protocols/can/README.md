@@ -98,6 +98,26 @@ of them. The codec replays them here (`nix build .#codec-test`), and so do the V
 software/daq's builds of it, so every implementation is checked against the same thing.
 There are no releases any more.
 
+The spec's runtime (a message's `every`, `stale_after` and `protect`) is on each struct
+too, for the core's `Tx` (send schedule, counter and CRC) and `Rx` (CRC, counter,
+freshness).
+
+## From Python
+
+`python/ksu_can` is the same codec and runtime for the tools, tests and fakes. A car is
+a codec output's folder, which has `car.dbc` and `runtime.json`:
+
+```python
+import ksu_can
+car = ksu_can.load(codec / "rwd_emrax")
+tx = ksu_can.Tx(car["pi_torque_command"], {"pi_torque_ceiling": 120, "pi_engage": 1})
+bus.send(tx.frame())                  # sealed: counter and CRC
+car["vcu_pi_status"].decode(data, choices=True)
+```
+
+`nix build .#python` builds it and replays every car's vectors against it. The VCU's
+uv project depends on it by path.
+
 ## Tests
 
 ```sh

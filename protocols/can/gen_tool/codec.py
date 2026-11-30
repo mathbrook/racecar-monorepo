@@ -20,6 +20,7 @@ double otherwise. A multiplexed message encodes the multiplexed signals of its
 multiplexer's value only, and decode() leaves the others as they were.
 """
 import argparse
+import json
 import os
 import re
 
@@ -348,12 +349,19 @@ def main():
     args = ap.parse_args()
     cars = spec.load_cars()
     messages = spec.load_messages()
+    rt = spec.runtime(messages)
     for car in args.vehicle or cars["cars"]:
         db = spec.build(car, cars, messages)
         os.makedirs(os.path.join(args.out, car), exist_ok=True)
         path = os.path.join(args.out, car, "ksu_can.hpp")
         with open(path, "w") as f:
-            f.write(header(car, db, cars, spec.runtime(messages)))
+            f.write(header(car, db, cars, rt))
+        # What the DBC can't say, for the Python API (python/ksu_can): the car's messages
+        # that have any of it
+        with open(os.path.join(args.out, car, "runtime.json"), "w") as f:
+            json.dump({m.name: {k: v for k, v in rt[m.name].items() if v} for m in db.messages
+                       if any(rt.get(m.name, {}).values())}, f, indent=1, sort_keys=True)
+            f.write("\n")
         print(f"{car}: {len(db.messages)} messages -> {path}")
 
 

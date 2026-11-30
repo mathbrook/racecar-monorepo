@@ -5,14 +5,14 @@
 # services.ksu_daq module; and the controller against the VCU's supervisor, kms-vcu's SIL VCU
 # (the firmware as a Linux program), by itself and as services.ksu_daq_control; and the
 # simulated BMS (ksu_daq_bms_sim), and the plant (ksu_daq_plant) closing the loop with it.
-{ testers, python3, ksu_daq, ksu_can, ksu_can_default_vehicle, can_pkg
+{ testers, python3, ksu_daq, ksu_can, ksu_can_default_vehicle, can_pkg, ksu_can_python
 , vcu-sil }:
 
 let
   vehicle = ksu_can_default_vehicle;
   cpp = ksu_daq.${vehicle};
   can = ksu_can.${vehicle};
-  python = python3.withPackages (ps: with ps; [ python-can cantools websockets mcap protobuf ]);
+  python = python3.withPackages (ps: with ps; [ python-can ksu_can_python websockets mcap protobuf ]);
 in
 testers.runNixOSTest {
   name = "ksu-daq-cpp";

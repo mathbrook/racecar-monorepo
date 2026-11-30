@@ -38,6 +38,8 @@ stdenv.mkDerivation {
     cp ksu_can.pb.cc ksu_can_decode.cpp $out/src/
     cp car.dbc ksu_can.proto ksu_can.bin decode_vectors.txt $out/share/
     cp ${ksu_can_codec}/${vehicle}/vectors.txt $out/share/codec_vectors.txt
+    # beside car.dbc, for the Python API (protocols/can/python: ksu_can.load(share/car.dbc))
+    cp ${ksu_can_codec}/${vehicle}/runtime.json $out/share/
     cp ${ksu_can_codec}/test/test_codec.cpp $out/src/test_codec.cpp
     runHook postInstall
   '';

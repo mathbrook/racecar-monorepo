@@ -1,0 +1,133 @@
+"""The Python API against the vectors every implementation replays (gen_tool/vectors.py),
+and its runtime on the Pi's torque command, as codec/test/test_codec.cpp does the C++ one.
+
+    KSU_CAN_CODEC=$(nix build --no-link --print-out-paths ..#codec) pytest
+"""
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import ksu_can
+from ksu_can import Rx, Status, Tx
+
+HERE = Path(__file__).resolve().parent
+
+
+def codec() -> Path:
+    path = os.environ.get("KSU_CAN_CODEC")
+    if not path:
+        path = subprocess.run(["nix", "build", "--no-link", "--print-out-paths", f"{HERE.parents[1]}#codec"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    return Path(path)
+
+
+CODEC = codec()
+CARS = sorted(p.name for p in CODEC.iterdir() if (p / "car.dbc").exists())
+
+
+def parse(text: str):
+    return float(text) if any(c in text for c in ".einan") else int(text)
+
+
+@pytest.mark.parametrize("car", CARS)
+def test_vectors(car):
+    c = ksu_can.load(CODEC / car)
+    n = 0
+    for line in (CODEC / car / "vectors.txt").read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        kind, name, data_hex, *pairs = line.split()
+        values = {k: parse(v) for k, v in (p.split("=", 1) for p in pairs)}
+        m = c[name]
+        assert m.encode(values).hex() == data_hex, line
+        if kind == "R":
+            back = m.decode(bytes.fromhex(data_hex))
+            for k, v in values.items():
+                if m.exact(m.signals[k]):
+                    assert back[k] == v, f"{line}: {k}"
+                else:
+                    assert back[k] == pytest.approx(v, abs=abs(m.signals[k].scale) * 1e-6 + 1e-12), \
+                        f"{line}: {k}"
+        n += 1
+    assert n > 0
+
+
+@pytest.fixture
+def car():
+    return ksu_can.load(CODEC / CARS[0])
+
+
+def test_crc_check_value():
+    assert ksu_can.crc8_j1850(b"123456789") == 0x4B
+
+
+def test_rounding_and_saturation(car):
+    m = car["pi_torque_command"]
+    raw = lambda v: m.decode(m.encode({"pi_torque_ceiling": v}))["pi_torque_ceiling"]  # noqa: E731
+    assert raw(0.05) == pytest.approx(0.1)        # halves away from 0, not to even
+    assert raw(0.25) == pytest.approx(0.3)
+    assert raw(1e9) == pytest.approx(6553.5)      # saturated
+    assert raw(-5) == 0
+    assert raw(float("nan")) == 0
+    with pytest.raises(KeyError):
+        m.encode({"no_such_signal": 1})
+
+
+def test_runtime_spec(car):
+    m = car["pi_torque_command"]
+    assert (m.every_ms, m.stale_after_ms) == (10, 30)
+    assert m.protected
+    assert car["vcu_status"].every_ms == 100 and not car["vcu_status"].protected
+
+
+def test_sealed(car):
+    m = car["pi_torque_command"]
+    tx = Tx(m, {"pi_torque_ceiling": 123.4, "pi_engage": 1})
+    tx.counter = 9
+    d = tx.encode()
+    assert len(d) == 8 and d[0] == 0xD2 and d[1] == 0x04 and d[2] == 1 and d[6] == 9, d.hex()
+    want = ksu_can.crc8_j1850(bytes([m.id & 0xFF, m.id >> 8]) + d[:7])
+    assert d[7] == want
+    assert m.crc_ok(d) and m.unused_bits_clear(d)
+    spare = bytearray(d)
+    spare[3] = 0x01  # bytes 3-5 are no signal's
+    assert not m.unused_bits_clear(spare)
+    assert tx.counter == 10
+
+
+def test_received(car):
+    m = car["pi_torque_command"]
+    tx = Tx(m, {"pi_torque_ceiling": 123.4, "pi_engage": 1})
+
+    def frame(counter):
+        tx.counter = counter
+        return tx.encode()
+
+    rx = Rx(m)
+    assert rx.on_frame(frame(9), 1000) is Status.OK and rx.values["pi_torque_ceiling"] > 123.3
+    assert rx.fresh(1030) and not rx.fresh(1031)
+    assert rx.on_frame(frame(9), 1010) is Status.BAD_COUNTER    # the same again
+    assert rx.on_frame(frame(12), 1020) is Status.OK            # two lost: fine
+    assert rx.on_frame(frame(0), 1030) is Status.BAD_COUNTER    # three lost: too many
+    bad = bytearray(frame(1))
+    bad[0] ^= 1
+    assert rx.on_frame(bytes(bad), 1040) is Status.BAD_CRC
+    assert rx.on_frame(frame(7), 2000) is Status.OK             # after a silence, any counter
+    assert rx.on_frame(frame(8)[:6], 2010) is Status.SHORT
+
+
+def test_schedule(car):
+    tx = Tx(car["pi_torque_command"])
+    assert sum(tx.due(t) for t in range(100)) == 10
+    with pytest.raises(ValueError):
+        Tx(car["vcu_set_parameter"]).due(0)
+
+
+def test_choices(car):
+    m = car["vcu_pi_status"]
+    data = m.encode({"vcu_pi_mode": 1, "vcu_pi_reason": 1})
+    assert m.decode(data)["vcu_pi_mode"] == 1
+    named = m.decode(data, choices=True)
+    assert named["vcu_pi_mode"] == "pi" and named["vcu_pi_reason"] == "silent"

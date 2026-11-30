@@ -413,6 +413,12 @@ and VM test, analysis), and the current car's DBCs byte-identical.
    span both of its commands.
 4. **Python and protobuf.** The fakes and tools move to the Python API. The protobuf
    output replaces `dbc_to_proto.py` with an identical schema.
+   **Python API done 2026-11-29:** `can/python/ksu_can`, the C++ codec's rules and runtime
+   (`Tx`, `Rx`) on a car's `car.dbc` and `runtime.json` (every, stale_after, protect),
+   replaying every car's vectors (`nix build .#python`). The VCU's Renode and SIL fakes and
+   daq's VM-test scripts use it; `fakepi.py` comes down to the values it sends. analysis
+   stays on cantools: it decodes logs by the DBC each one carries, and the HIL rig's
+   protocol (`cell_load.dbc`) isn't the car's.
 5. **Device models.** Fill in the device files' rates and timeouts from the vendors'
    manuals (the Cascadia CM's are done: see its example above), and take a capture
    from each real unit to verify its DBC. Write the Cascadia and Orion models once, and move `sim_car`, the Renode fake

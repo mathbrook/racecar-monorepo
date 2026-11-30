@@ -1,6 +1,6 @@
 """The Raspberry Pi on the DAQ bus, as far as the VCU sees it: a torque
-ceiling (pi_torque_command) with the rolling counter and CRC the VCU checks
-(include/pi_supervisor.hpp), and the VCU's vcu_pi_status read back.
+ceiling (pi_torque_command), sealed with the rolling counter and CRC the VCU
+checks by protocols/can's Python API, and the VCU's vcu_pi_status read back.
 
 It answers each vcu_pi_status (100 Hz of the VCU's time) with a command,
 like a controller working off the VCU's data, rather than sending by the
@@ -14,34 +14,11 @@ import threading
 import time
 
 import can
+import ksu_can
 
-from fakecar import dbc
+from fakecar import car
 
-
-def command_message():
-    return dbc().get_message_by_name("pi_torque_command")
-
-
-def status_message():
-    return dbc().get_message_by_name("vcu_pi_status")
 LOCAL, PI = 0, 1  # vcu_pi_mode
-
-
-def crc8(frame_id: int, data: bytes) -> int:
-    """CRC-8 SAE J1850 over the ID (2 bytes, little endian) and the data"""
-    crc = 0xFF
-    for byte in bytes([frame_id & 0xFF, frame_id >> 8 & 0xFF]) + data:
-        crc ^= byte
-        for _ in range(8):
-            crc = (crc << 1 ^ 0x1D if crc & 0x80 else crc << 1) & 0xFF
-    return crc ^ 0xFF
-
-
-def command(ceiling_nm: float, engage: bool, counter: int) -> bytes:
-    data = bytearray(command_message().encode({"pi_torque_ceiling": ceiling_nm, "pi_engage": int(engage),
-                                     "pi_counter": counter & 0x0F, "pi_checksum": 0}))
-    data[7] = crc8(command_message().frame_id, bytes(data[:7]))
-    return bytes(data)
 
 
 class FakePi:
@@ -53,7 +30,7 @@ class FakePi:
         self.corrupt_next = False  # one frame with a wrong checksum
         self.status: dict = {}
         self.status_at = 0.0
-        self._counter = 0
+        self._command = ksu_can.Tx(car()["pi_torque_command"])
         self._stop = threading.Event()
         self._threads = [threading.Thread(target=self._listen, daemon=True)]
         for t in self._threads:
@@ -66,19 +43,19 @@ class FakePi:
         self.bus.shutdown()
 
     def _send(self):
-        data = bytearray(command(self.ceiling_nm, self.engage, self._counter))
-        self._counter += 1
+        self._command.values = {"pi_torque_ceiling": self.ceiling_nm, "pi_engage": int(self.engage)}
+        frame = self._command.frame()
         if self.corrupt_next:
             self.corrupt_next = False
-            data[7] ^= 0xFF
-        self.bus.send(can.Message(arbitration_id=command_message().frame_id, data=bytes(data),
-                                  is_extended_id=False))
+            frame.data[7] ^= 0xFF
+        self.bus.send(frame)
 
     def _listen(self):
+        status = car()["vcu_pi_status"]
         while not self._stop.is_set():
             m = self.bus.recv(timeout=0.2)
-            if m is not None and m.arbitration_id == status_message().frame_id:
-                self.status = status_message().decode(m.data, decode_choices=False)
+            if m is not None and m.arbitration_id == status.id:
+                self.status = status.decode(m.data) or {}
                 self.status_at = time.monotonic()
                 if self.talking:
                     self._send()

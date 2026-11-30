@@ -1,0 +1,20 @@
+# The car's CAN messages from Python (ksu_can/__init__.py). For the tools and fakes:
+#   uv add --editable ../../protocols/can/python
+[project]
+name = "ksu-can"
+version = "0"
+requires-python = ">=3.11"
+dependencies = ["cantools>=39"]
+
+[project.optional-dependencies]
+bus = ["python-can>=4.3"]  # Tx.frame()
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["ksu_can"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

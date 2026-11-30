@@ -1,3 +1,4 @@
 result
 result-*
 .lfs-cardata-id
+*.egg-info/

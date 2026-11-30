@@ -325,8 +325,8 @@ version = "0"
 source = { virtual = "." }
 dependencies = [
     { name = "can-isotp" },
-    { name = "cantools" },
     { name = "cryptography" },
+    { name = "ksu-can", extra = ["bus"] },
     { name = "mcap" },
     { name = "mcap-protobuf-support" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -345,8 +345,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "can-isotp", specifier = ">=2.0" },
-    { name = "cantools", specifier = ">=39" },
     { name = "cryptography", specifier = ">=42" },
+    { name = "ksu-can", extras = ["bus"], editable = "../../protocols/can/python" },
     { name = "mcap", specifier = ">=1.6.0" },
     { name = "mcap-protobuf-support", specifier = ">=0.6.0" },
     { name = "numpy", specifier = ">=2.4.6" },
@@ -360,6 +360,26 @@ dev = [
     { name = "pyelftools", specifier = ">=0.33" },
     { name = "pytest", specifier = ">=8" },
 ]
+
+[[package]]
+name = "ksu-can"
+version = "0"
+source = { editable = "../../protocols/can/python" }
+dependencies = [
+    { name = "cantools" },
+]
+
+[package.optional-dependencies]
+bus = [
+    { name = "python-can" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cantools", specifier = ">=39" },
+    { name = "python-can", marker = "extra == 'bus'", specifier = ">=4.3" },
+]
+provides-extras = ["bus"]
 
 [[package]]
 name = "lz4"

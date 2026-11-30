@@ -15,11 +15,11 @@ import sys
 import time
 
 import can
-import cantools
+import ksu_can
 import websockets
 
 plant_exe, bms_exe, dbc_path, inv, daq, bms = sys.argv[1:7]
-db = cantools.database.load_file(dbc_path)
+car = ksu_can.load(dbc_path)
 PORT = 8771
 
 
@@ -61,9 +61,9 @@ class Client:
 
 
 def decode_last(frames, name):
-    m = db.get_message_by_name(name)
-    data = [f for f in frames if f.arbitration_id == m.frame_id]
-    return m.decode(data[-1].data) if data else None
+    m = car[name]
+    data = [f for f in frames if f.arbitration_id == m.id]
+    return m.decode(data[-1].data, choices=True) if data else None
 
 
 async def main():
@@ -82,12 +82,12 @@ async def main():
         await client.subscribe(topics)
 
         # The VCU: inverter enabled, 100 N m, at 100 Hz for 3 s
-        m192 = db.get_message_by_name("M192_Command_Message")
+        m192 = car["M192_Command_Message"]
         command = m192.encode({"VCU_INV_Torque_Command": 100, "VCU_INV_Speed_Command": 0,
                                "VCU_INV_Direction_Command": 1, "VCU_INV_Inverter_Enable": 1,
                                "VCU_INV_Inverter_Discharge": 0, "VCU_INV_Speed_Mode_Enable": 0,
                                "VCU_INV_Rolling_Counter": 0, "VCU_INV_Torque_Limit_Command": 0})
-        task = inv_bus.send_periodic(can.Message(arbitration_id=m192.frame_id, data=command, is_extended_id=False), 0.01)
+        task = inv_bus.send_periodic(can.Message(arbitration_id=m192.id, data=command, is_extended_id=False), 0.01)
         await client.pump(2.7)
         # The sockets' queues filled long ago with the first frames: drop them, then take fresh ones
         buses = (("inv", inv_bus), ("daq", daq_bus), ("bms", bms_bus))

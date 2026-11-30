@@ -15,7 +15,7 @@ import pytest
 from bench import COMMAND_PERIOD_MS, MAX_TORQUE_NM, Bench, drive_to_rtd
 from conftest import needs_vcan
 from fakecar import FakeCar
-from fakepi import LOCAL, PI, FakePi, crc8
+from fakepi import LOCAL, PI, FakePi
 from harness import BUILD_A, Renode
 
 pytestmark = [
@@ -28,11 +28,6 @@ pytestmark = [
 # vcu_pi_status reasons (PiSupervisor::reason)
 SILENT, BAD_CHECKSUM = 1, 3
 PI_RAMP_NM_PER_S = 1000  # MAX_TORQUE_LIMIT_NM / PI_FALLBACK_RAMP_MS
-
-
-def test_crc_matches_the_firmware():
-    # CRC-8 SAE J1850's check value, with "12" as the ID like the native test
-    assert crc8(ord("1") | ord("2") << 8, b"3456789") == 0x4B
 
 
 # Real time like the pedal tests: the fake boards and the Pi send by the

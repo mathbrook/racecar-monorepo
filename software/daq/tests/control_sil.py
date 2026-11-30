@@ -14,12 +14,11 @@ import threading
 import time
 
 import can
-import cantools
+import ksu_can
 
 control, sil, dbc_path, acc, inv, daq = sys.argv[1:7]
-db = cantools.database.load_file(dbc_path)
-STATUS = db.get_message_by_name("vcu_pi_status")
-COMMAND = db.get_message_by_name("pi_torque_command")
+car = ksu_can.load(dbc_path)
+STATUS, COMMAND = car["vcu_pi_status"], car["pi_torque_command"]
 
 latest = {}
 history = []  # (time, mode, reason) of every vcu_pi_status
@@ -30,10 +29,10 @@ bus = can.Bus(interface="socketcan", channel=daq)
 def listen():
     while True:
         m = bus.recv(timeout=0.5)
-        if m is not None and m.arbitration_id == STATUS.frame_id and not m.is_extended_id:
+        if m is not None and m.arbitration_id == STATUS.id and not m.is_extended_id:
             with lock:
                 latest.clear()
-                latest.update(STATUS.decode(m.data))
+                latest.update(STATUS.decode(m.data, choices=True) or {})
                 latest["at"] = time.monotonic()
                 history.append((latest["at"], str(latest["vcu_pi_mode"]), str(latest["vcu_pi_reason"])))
 
@@ -70,9 +69,9 @@ try:
 
     # One frame with a bad CRC, between the controller's own
     rejected = status()["vcu_pi_rejected_frames"]
-    data = bytearray(COMMAND.encode({"pi_torque_ceiling": 100, "pi_engage": 1, "pi_counter": 0, "pi_checksum": 0}))
-    data[7] = 0x5A
-    bus.send(can.Message(arbitration_id=COMMAND.frame_id, data=bytes(data), is_extended_id=False))
+    data = bytearray(COMMAND.seal(COMMAND.encode({"pi_torque_ceiling": 100, "pi_engage": 1}), 0))
+    data[7] ^= 0xFF
+    bus.send(can.Message(arbitration_id=COMMAND.id, data=bytes(data), is_extended_id=False))
     wait_for("the bad frame rejected, control local",
              lambda s: s["vcu_pi_rejected_frames"] > rejected and s["vcu_pi_mode"] == "local", 1)
     wait_for("control back with the Pi after its healthy time",

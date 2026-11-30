@@ -2,8 +2,9 @@
 the ACU and inverter saying the tractive system is up, the dash's RTD
 button, and a record of every torque command the VCU sends.
 
-Frames are encoded with the DBC the firmware was built with: the car.dbc
-beside its CAN codec (scripts/can_lib.py), generated from protocols/can.
+Frames are the car's messages as the firmware was built with them: the CAN
+codec's car.dbc and runtime.json (scripts/can_lib.py), through protocols/can's
+Python API (ksu_can).
 """
 from __future__ import annotations
 
@@ -14,20 +15,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import can
-import cantools
+import ksu_can
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 @functools.cache
-def dbc() -> cantools.database.Database:
-    """The default car's DBC, from the first of these builds that has made its
-    CAN codec: the Renode firmware's, then the SIL's. Not at import: the host
-    tool tests import this before anything is built."""
+def car() -> ksu_can.Car:
+    """The default car's messages, from the first of these builds that has made
+    its CAN codec: the Renode firmware's, then the SIL's. Not at import: the
+    host tool tests import this before anything is built."""
     for env in ("teensy41", "sil", "native"):
         path = ROOT / ".pio/can_lib" / env / "ksu_can/car.dbc"
         if path.exists():
-            return cantools.database.load_file(path)
+            return ksu_can.load(path)
     raise FileNotFoundError("no CAN codec yet: pio run -e teensy41 (or -e sil) generates it")
 
 PRECHARGE_OK_STATE = 2
@@ -69,9 +70,7 @@ class FakeCar:
         self.inv.shutdown()
 
     def _send(self, bus, name, **signals):
-        msg = dbc().get_message_by_name(name)
-        data = msg.encode({s.name: signals.get(s.name, 0) for s in msg.signals})
-        bus.send(can.Message(arbitration_id=msg.frame_id, data=data, is_extended_id=False))
+        bus.send(ksu_can.Tx(car()[name], signals).frame())
 
     def _send_periodic(self):
         # Like the real boards: status every 100 ms
@@ -86,21 +85,19 @@ class FakeCar:
             self._send(self.inv, "dash_buttons", dash_button5status=int(self.rtd_button))
 
     def _listen(self):
-        command = dbc().get_message_by_name("M192_Command_Message")
-        status_id = dbc().get_message_by_name("vcu_status").frame_id
+        command, status = car()["M192_Command_Message"], car()["vcu_status"]
         while not self._stop.is_set():
             m = self.inv.recv(timeout=0.2)
             if m is None:
                 continue
-            if m.arbitration_id == command.frame_id:
-                d = command.decode(m.data, decode_choices=False)
+            if m.arbitration_id == command.id:
+                d = command.decode(m.data)
                 with self._lock:
                     self.commands.append(TorqueCommand(
                         time.monotonic(), d["VCU_INV_Torque_Command"],
                         bool(d["VCU_INV_Inverter_Enable"])))
-            elif m.arbitration_id == status_id:
-                self.status = dbc().get_message_by_frame_id(status_id).decode(
-                    m.data, decode_choices=False)
+            elif m.arbitration_id == status.id:
+                self.status = status.decode(m.data) or {}
                 self.status_at = time.monotonic()
 
     def commands_since(self, index: int) -> list[TorqueCommand]:

@@ -25,6 +25,7 @@
         can_pkg = final.callPackage ./gen_tool/default.nix { };
         ksu_can_codec = final.callPackage ./nix/codec.nix { };
         ksu_can_codec_test = final.callPackage ./nix/codec-test.nix { codec = final.ksu_can_codec; };
+        ksu_can_python = final.callPackage ./nix/python.nix { codec = final.ksu_can_codec; };
       };
     in
     {
@@ -43,6 +44,7 @@
           default = pkgs.can_pkg;
           codec = pkgs.ksu_can_codec;
           codec-test = pkgs.ksu_can_codec_test;
+          python = pkgs.ksu_can_python;
         }
       );
 

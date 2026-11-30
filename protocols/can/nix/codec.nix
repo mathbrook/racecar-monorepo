@@ -4,6 +4,7 @@
 #   <car>/ksu_can.hpp            the car's messages
 #   <car>/vectors.txt
 #   <car>/car.dbc                the car's DBC, for tools that read one
+#   <car>/runtime.json           its every, stale_after and protect, for the Python API
 #   test/test_codec.cpp          the vectors' replay, for every implementation to build
 { lib, stdenv, python313 }:
 

@@ -16,16 +16,16 @@ import sys
 from pathlib import Path
 
 import can
-import cantools
+import ksu_can
 import websockets
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from mcap.reader import make_reader
 
 binary, dbc_path, rec = sys.argv[1], sys.argv[2], Path(sys.argv[3])
-db = cantools.database.load_file(dbc_path)
+car = ksu_can.load(dbc_path)
 NAMES = ["vectornav_attitude", "vectornav_gyro", "vectornav_velocity"]
-MESSAGES = [db.get_message_by_name(n) for n in NAMES]
-UNKNOWN_ID = next(i for i in range(0x7FF, 0, -1) if all(m.frame_id != i for m in db.messages))
+MESSAGES = [car[n] for n in NAMES]
+UNKNOWN_ID = next(i for i in range(0x7FF, 0, -1) if car.by_id(i) is None)
 
 
 def check(ok, what):
@@ -38,7 +38,7 @@ def check(ok, what):
 def sample(message, k):
     """Values on each signal's scale grid, different per k."""
     values = {}
-    for s in message.signals:
+    for s in message.signals.values():
         if s.choices:
             values[s.name] = list(s.choices.keys())[k % len(s.choices)]
         else:
@@ -95,7 +95,7 @@ class Client:
 
 def send(bus, k):
     for m in MESSAGES:
-        bus.send(can.Message(arbitration_id=m.frame_id, data=m.encode(sample(m, k)), is_extended_id=False))
+        bus.send(can.Message(arbitration_id=m.id, data=m.encode(sample(m, k)), is_extended_id=False))
     bus.send(can.Message(arbitration_id=UNKNOWN_ID, data=bytes(8), is_extended_id=False))
 
 
@@ -168,7 +168,7 @@ async def main():
                 check(len(msgs) == len(ks), f"{f.name} {m.name}: {len(msgs)} messages, want {len(ks)}")
                 for pb, k in zip(msgs, ks):
                     want = m.decode(m.encode(sample(m, k)))
-                    for s in m.signals:
+                    for s in m.signals.values():
                         g, w = getattr(pb, s.name), want[s.name]
                         if abs(float(g) - float(w)) > 1e-3 * max(1.0, abs(float(w))):
                             check(False, f"{m.name}.{s.name}: {g} != {w}")
