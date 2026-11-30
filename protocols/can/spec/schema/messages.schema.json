@@ -46,8 +46,11 @@
           "description": "Bytes"
         },
         "bus": {
-          "type": "string",
-          "description": "The logical network (cars.toml's networks)"
+          "description": "The logical network (cars.toml's networks), or the list of them it's sent on",
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true }
+          ]
         },
         "senders": {
           "type": "array",

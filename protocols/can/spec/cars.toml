@@ -6,38 +6,68 @@
 # simulated car and its DBC line up by name. The default car builds car.dbc, the one the
 # firmware takes; every car also builds vehicles/car_<name>.dbc.
 #
-# A car's devices, in the DBC's order: `device` is a folder in devices/. An instanced
-# device (DTI, AMK) needs `node`; its messages are named inv_<name>_<message> and come
-# right after ours. A device that's a whole vendor DBC (Cascadia, Orion, Elcon) is added as
-# it is, in the order listed.
+# A car's devices, in the DBC's order: `device` is a folder in devices/, `network` the one
+# it's on. An instanced device (DTI, AMK) needs `node`; its messages are named
+# inv_<name>_<message> and come right after ours. A device that's a whole vendor DBC
+# (Cascadia, Orion, Elcon) is added as it is, in the order listed.
+#
+# The buses are the VCU's three CAN controllers (firmware/vcu/src/main.cpp: CAN1, CAN2,
+# CAN3, a transceiver each on the board), and the VCU is the gateway between them: what it
+# forwards is [[forward]] below, so each bus's traffic (what's sent on it and what's
+# forwarded onto it) can be checked for IDs that collide.
 
-[buses.KSX]
-bitrate = 500000
-comment = "can bus of KSU motorsports vehicles"
+[buses.ACC]
+bitrate = 500000  # ACCUMULATOR_CAN_BAUD_RATE
+comment = "the accumulator: ACU, precharge, BMS, charger (the VCU's CAN1)"
+
+[buses.INV]
+bitrate = 500000  # INVERTER_CAN_BAUD_RATE
+comment = "the inverters and the dash (the VCU's CAN2)"
 
 [buses.DAQ]
-bitrate = 1000000
+bitrate = 1000000  # DAQ_CAN_BAUD_RATE
+comment = "the car computer, sensors, OTA and the Pi (the VCU's CAN3)"
 
 [networks]
 daq = "DAQ"
-inverter = "KSX"
-accumulator = "KSX"
+inverter = "INV"
+accumulator = "ACC"
+
+# What the VCU forwards (firmware/vcu/src/vcu.cpp, update_acc_can and update_inv_can):
+# between networks, every frame or just the messages named (those a car has)
+[[forward]]
+from = "accumulator"
+to = "daq"
+
+[[forward]]
+from = "inverter"
+to = "daq"
+
+[[forward]]
+from = "accumulator"
+to = "inverter"
+messages = ["MSGID_0X6B3"]  # the BMS's pack data, for the dash
+
+[[forward]]
+from = "inverter"
+to = "accumulator"
+messages = ["M167_Voltage_Info"]  # the Cascadia's DC bus voltage, for the ACU's precharge
 
 [cars.rwd_emrax]
 default = true
 comment = "the car as it is: EMRAX 228 HV through the chain and LSD, Cascadia PM100DX"
 devices = [
-  { name = "bms", device = "orion_bms" },
+  { name = "bms", device = "orion_bms", network = "accumulator" },
   { name = "rear", device = "cascadia_pm100", network = "inverter" },
-  { name = "charger", device = "elcon_charger" },
+  { name = "charger", device = "elcon_charger", network = "accumulator" },
 ]
 
 [cars.awd_emrax_dti]
 comment = "the EMRAX at the rear, DTI hub motors at the front"
 devices = [
-  { name = "bms", device = "orion_bms" },
+  { name = "bms", device = "orion_bms", network = "accumulator" },
   { name = "rear", device = "cascadia_pm100", network = "inverter" },
-  { name = "charger", device = "elcon_charger" },
+  { name = "charger", device = "elcon_charger", network = "accumulator" },
   { name = "fl", device = "dti_hv500", node = 1, network = "inverter" },
   { name = "fr", device = "dti_hv500", node = 2, network = "inverter" },
 ]
@@ -45,9 +75,9 @@ devices = [
 [cars.awd_emrax_amk]
 comment = "the EMRAX at the rear, AMK hub motors at the front"
 devices = [
-  { name = "bms", device = "orion_bms" },
+  { name = "bms", device = "orion_bms", network = "accumulator" },
   { name = "rear", device = "cascadia_pm100", network = "inverter" },
-  { name = "charger", device = "elcon_charger" },
+  { name = "charger", device = "elcon_charger", network = "accumulator" },
   { name = "fl", device = "amk_kw26", node = 1, network = "inverter" },
   { name = "fr", device = "amk_kw26", node = 2, network = "inverter" },
 ]
@@ -55,8 +85,8 @@ devices = [
 [cars.4wd_dti]
 comment = "DTI hub motors at all four wheels (no EMRAX, chain or diff)"
 devices = [
-  { name = "bms", device = "orion_bms" },
-  { name = "charger", device = "elcon_charger" },
+  { name = "bms", device = "orion_bms", network = "accumulator" },
+  { name = "charger", device = "elcon_charger", network = "accumulator" },
   { name = "fl", device = "dti_hv500", node = 1, network = "inverter" },
   { name = "fr", device = "dti_hv500", node = 2, network = "inverter" },
   { name = "rl", device = "dti_hv500", node = 3, network = "inverter" },
@@ -66,8 +96,8 @@ devices = [
 [cars.4wd_amk]
 comment = "AMK hub motors at all four wheels (the four-in-one KW26 box)"
 devices = [
-  { name = "bms", device = "orion_bms" },
-  { name = "charger", device = "elcon_charger" },
+  { name = "bms", device = "orion_bms", network = "accumulator" },
+  { name = "charger", device = "elcon_charger", network = "accumulator" },
   { name = "fl", device = "amk_kw26", node = 1, network = "inverter" },
   { name = "fr", device = "amk_kw26", node = 2, network = "inverter" },
   { name = "rl", device = "amk_kw26", node = 5, network = "inverter" },

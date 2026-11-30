@@ -219,6 +219,8 @@ class Car:
         return name in self.messages
 
     def by_id(self, frame_id: int, extended: bool = False) -> Message | None:
+        """The message with this ID. One across the car: the spec's checks see each bus's
+        traffic, what the VCU forwards included (gen_tool/spec.py traffic)"""
         return self._by_id.get((frame_id, extended))
 
 

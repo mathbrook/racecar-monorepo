@@ -24,7 +24,8 @@ Updated as items are resolved; the review below is as written.
 | 1.4 Checks `PiSupervisor` needed, `kMaxLost` hardcoded | Fixed: protected frames must be exactly `kLength` with unused bits clear; `protect: {max_lost, confirm}` in the spec. `PiSupervisor` sits on two `Rx`s (frame checks, counters, silence, settling, latched faults), keeping its own value checks and `PI_HEALTHY_MS`. Range checks stay the consumer's (the Pi's ceiling limit is the drivetrain's). Vendor debounce rules are step 5's |
 | Shared E2E vectors (6, item 2) | Done: `Q` lines, receiver scenarios from a reference in `vectors.py`, replayed by C++ (and daq's build) and Python |
 | 1.5 CRC covers 16 bits of the ID | Open: for new protected messages and CAN FD (step 7); the Pi's frames are standard IDs |
-| 3.x buses and gatewaying | Open |
+| 3.1 Two buses modelled, no gateway | Fixed: `cars.toml` has the VCU's three buses (`ACC`, `INV`, `DAQ`) and its forwarding (`[[forward]]`); every device names its network (the vendor DBCs' 30 messages had no bus, so the old check never saw them); `test_no_id_collisions_on_a_bus` checks each bus's traffic, sent and forwarded. No car has a collision. DAQ carries everything, so an ID is one message's across the car, which is what `find()` and `by_id()` rely on |
+| 3.2 `bus:`/`senders:` drift | Fixed where the firmware says: `vcu_status` on all three; pedals, lifetime distance and board data on DAQ; `an1_steeringpot` sent by the VCU too (the only DBC change: a `BO_TX_BU_`, and the old bus's comment gone). Open, needing who really sends them: `vcu_set_parameter` (`senders: [vcu]`, but the VCU receives it), `vcu_board_readings_one`/`two`, `vcu_distance_tracker_motor`, `vcu_pedal_threshold_settings` (the VCU sends none of them), `bms_cell_voltages`/`temps` (on DAQ from "BMS"). No `receivers:` yet: it comes with per-node code |
 | 2.x DESIGN.md, 5.x | Open: before step 7 |
 
 ## Summary

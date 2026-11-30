@@ -58,7 +58,9 @@ def _hash(db, tmp_path, name):
 @pytest.mark.parametrize("name", VEHICLES)
 def test_dbcs_are_byte_for_byte_as_recorded(dbs, name, tmp_path):
     """Every car's DBC text is what tests/dbc.sha256 records: when the spec was translated
-    from can_descriptor.json (2026-11-29) these were that JSON's DBCs exactly. A spec change
+    from can_descriptor.json (2026-11-29) these were that JSON's DBCs exactly; since then,
+    an1_steeringpot has the VCU as a sender too and the old bus's comment is gone (the
+    three buses' stay in cars.toml). A spec change
     that should change a DBC updates the hash in the same commit, so it's never by accident
     (the firmware, the logger and old logs all read these)."""
     with open(DBC_HASHES) as f:
@@ -73,11 +75,24 @@ def test_unknown_device_raises():
 
 @pytest.mark.parametrize("name", VEHICLES)
 def test_no_id_collisions_on_a_bus(dbs, name):
-    seen = {}
-    for m in dbs[name].messages:
-        key = (m.bus_name, m.is_extended_frame, m.frame_id)
-        assert key not in seen, f"{m.name} and {seen[key]} share {hex(m.frame_id)} on {m.bus_name}"
-        seen[key] = m.name
+    """No two messages share an ID on any bus, counting what the VCU forwards onto it
+    (cars.toml's [[forward]]): DAQ carries all of the accumulator's and inverters' traffic
+    as well as its own, so an ID can't be reused across them"""
+    for bus, frames in spec.traffic(dbs[name], CARS).items():
+        for (extended, frame_id), where in frames.items():
+            names = {m for m, _ in where}
+            assert len(names) == 1, f"{name}: {sorted(where)} share {hex(frame_id)} on {bus}"
+
+
+def test_collisions_through_a_gateway_are_seen():
+    """An ID on one network and reused on another meets on the bus it's forwarded to"""
+    a = cantools.db.Message(frame_id=0x123, name="acc_thing", length=8, signals=[])
+    b = cantools.db.Message(frame_id=0x123, name="daq_thing", length=8, signals=[])
+    a.networks, b.networks = ["accumulator"], ["daq"]
+    db = cantools.db.Database([a, b])
+    shared = spec.traffic(db, CARS)["DAQ"][(False, 0x123)]
+    assert {m for m, _ in shared} == {"acc_thing", "daq_thing"}
+    assert ("acc_thing", "from accumulator") in shared
 
 
 @pytest.mark.parametrize("name", VEHICLES)
@@ -87,10 +102,11 @@ def test_names_unique(dbs, name):
 
 
 @pytest.mark.parametrize("name", VEHICLES)
-def test_messages_on_known_buses(dbs, name):
-    buses = set(CARS["buses"])
+def test_every_message_is_on_a_bus(dbs, name):
+    """Ours by their bus, the devices' by the network cars.toml puts them on"""
     for m in dbs[name].messages:
-        assert m.bus_name is None or m.bus_name in buses, (m.name, m.bus_name)
+        assert m.bus_name in CARS["buses"], (m.name, m.bus_name)
+        assert m.networks and set(m.networks) <= set(CARS["networks"]), (m.name, m.networks)
 
 
 @pytest.mark.parametrize("name", VEHICLES)
@@ -156,7 +172,10 @@ def test_signals_fit_their_frame():
 
 
 def test_every_network_is_on_a_bus():
-    used = {m.get("bus") for m in MESSAGES.values()} - {None}
+    used = set()
+    for m in MESSAGES.values():
+        bus = m.get("bus") or []
+        used |= {bus} if isinstance(bus, str) else set(bus)
     assert used <= set(CARS["networks"]), used - set(CARS["networks"])
     assert set(CARS["networks"].values()) <= set(CARS["buses"])
 
@@ -307,3 +326,12 @@ def test_scale_zero_and_raw_multiplexers():
     mux.offset = 1
     with pytest.raises(ValueError):
         spec.check(cantools.db.Message(frame_id=1, name="x", length=8, signals=[mux]))
+
+
+def test_forwarding_rules_name_real_networks_and_messages(dbs):
+    """A rule's networks exist, and each message it names is in some car (one only some
+    cars have, like the Cascadia's, is skipped on the others)"""
+    every = {m.name for db in dbs.values() for m in db.messages}
+    for rule in CARS["forward"]:
+        assert {rule["from"], rule["to"]} <= set(CARS["networks"]), rule
+        assert set(rule.get("messages", [])) <= every, rule

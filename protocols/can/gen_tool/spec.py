@@ -148,8 +148,10 @@ def our_messages(messages: dict) -> tuple[list, list]:
         if "doc" in m:
             msg.comment = m["doc"]
         msg.is_extended_frame = bool(m.get("extended")) or m["id"] > 0x7FF
-        if "bus" in m:
-            msg.bus_name = m["bus"]
+        nets = m.get("bus") or []
+        msg.networks = [nets] if isinstance(nets, str) else list(nets)  # first: the DBC's, kBus
+        if msg.networks:
+            msg.bus_name = msg.networks[0]
         out.append(msg)
     return out, nodes
 
@@ -217,13 +219,24 @@ def instance_messages(cars: dict, instance: dict) -> list:
     """The messages of one instanced device (none for a whole-DBC one)."""
     device = instance["device"]
     d = load_device(device)
-    network = instance.get("network", "inverter")
-    bus = cars["networks"].get(network, network)
+    network = device_network(cars, instance)
     if d["instancing"] == "base_plus_node":
-        return _amk_messages(d, instance, bus)
-    if d["instancing"] == "dti_extended":
-        return _dti_messages(device, d, instance, bus)
-    return []
+        out = _amk_messages(d, instance, network)
+    elif d["instancing"] == "dti_extended":
+        out = _dti_messages(device, d, instance, network)
+    else:
+        return []
+    for m in out:
+        m.networks = [network]
+    return out
+
+
+def device_network(cars: dict, instance: dict) -> str:
+    """The network a device is on: cars.toml says, for every one"""
+    network = instance.get("network")
+    if network not in cars["networks"]:
+        raise ValueError(f"device {instance['name']}: network is {network!r}, not one of {sorted(cars['networks'])}")
+    return network
 
 
 def build(car: str, cars: dict | None = None, messages: dict | None = None) -> cantools.db.Database:
@@ -238,19 +251,43 @@ def build(car: str, cars: dict | None = None, messages: dict | None = None) -> c
             if _node(instance) not in nodes:
                 nodes.append(_node(instance))
         else:
-            dbs.append(_dbc(instance["device"], d))
-    for db in dbs:
+            dbs.append((_dbc(instance["device"], d), device_network(cars, instance)))
+    for db, network in dbs:
+        for m in db.messages:  # a vendor DBC is on its device's network
+            m.bus_name, m.networks = network, [network]
         msgs += db.messages
         for node in db.nodes:
             if node.name not in nodes:
                 nodes.append(node.name)
-    buses = [cantools.db.Bus(name, b.get("comment"), b["bitrate"]) for name, b in cars["buses"].items()]
+    # A bus's comment stays in cars.toml: cantools writes each as a global CM_ in the DBC
+    buses = [cantools.db.Bus(name, None, b["bitrate"]) for name, b in cars["buses"].items()]
     db = cantools.db.Database(msgs, nodes=[cantools.db.Node(n) for n in nodes], buses=buses)
     for m in db.messages:                              # logical networks onto the physical buses
         if m.bus_name in cars["networks"]:
             m.bus_name = cars["networks"][m.bus_name]
         check(m)
     return db
+
+
+def traffic(db, cars: dict) -> dict:
+    """{physical bus: {(extended, id): [(message, how)]}}: each bus's frames, the ones sent
+    on it (how: the network) and the ones the VCU forwards onto it (how: 'from <network>',
+    cars.toml's [[forward]]). Two messages under one key on a bus collide there"""
+    out = {bus: {} for bus in cars["buses"]}
+
+    def put(network, m, how):
+        out[cars["networks"][network]].setdefault((m.is_extended_frame, m.frame_id), []).append((m.name, how))
+
+    for m in db.messages:
+        for network in getattr(m, "networks", []):
+            put(network, m, network)
+    for rule in cars.get("forward", []):
+        only = rule.get("messages")
+        for m in db.messages:
+            if rule["from"] in getattr(m, "networks", []) and (only is None or m.name in only):
+                if rule["to"] not in m.networks:
+                    put(rule["to"], m, f"from {rule['from']}")
+    return out
 
 
 def check(m):

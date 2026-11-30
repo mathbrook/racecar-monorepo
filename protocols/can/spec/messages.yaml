@@ -6,7 +6,8 @@
 #
 #   id        frame ID (over 0x7FF is extended)
 #   length    bytes
-#   bus       the logical network (cars.toml maps it onto a physical bus)
+#   bus       the logical network (cars.toml maps it onto a physical bus), or a list of
+#             them for a message sent on several
 #   senders   the nodes that send it
 #   every     how often it's sent (10ms, 1s); stale_after: how long a receiver trusts it
 #   protect   {crc8: signal, counter: signal}: a rolling counter and a CRC-8 SAE J1850 over
@@ -303,7 +304,7 @@ messages:
   vcu_status:
     id: 0xC3
     length: 7
-    bus: inverter
+    bus: [inverter, accumulator, daq]  # the VCU sends it on all three (send_status_message)
     senders: [vcu]
     every: 100ms
     doc: Vehicle Control Unit Status message
@@ -373,7 +374,7 @@ messages:
   vcu_pedals_travel:
     id: 0xC4
     length: 6
-    bus: inverter
+    bus: daq
     senders: [vcu]
     every: 50ms
     doc: VCU calculated pedal travels
@@ -399,7 +400,7 @@ messages:
   vcu_pedal_readings:
     id: 0xC5
     length: 6
-    bus: inverter
+    bus: daq
     senders: [vcu]
     every: 50ms
     doc: VCU raw analog pedal readings
@@ -585,7 +586,7 @@ messages:
   vcu_lifetime_distance_and_ontime:
     id: 0xCB
     length: 8
-    bus: inverter
+    bus: daq
     senders: [vcu]
     every: 50ms
     doc: The total ontime of the vcu and distance
@@ -781,7 +782,7 @@ messages:
     id: 0x383
     length: 6
     bus: daq
-    senders: [an1_fm]
+    senders: [an1_fm, vcu]  # the VCU sends its own pot's (send_steering_raw_message)
     every: 50ms
     doc: Steering rack data
     signals:
@@ -1524,7 +1525,7 @@ messages:
   vcu_board_data:
     id: 0x3BC
     length: 8
-    bus: inverter
+    bus: daq
     senders: [vcu]
     every: 1s
     doc: information on the running vcu firmware and system on-timer

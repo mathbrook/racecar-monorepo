@@ -59,14 +59,18 @@ the spec and the next build of each picks it up; no DBC is committed anywhere.
 `spec/cars.toml` describes the cars the DBCs are built for. It's TOML so Nix can read it:
 software/daq and software/os take the cars, the default car and the bitrates from it.
 
-- `buses`: the physical CAN buses (name, bitrate);
-- `networks`: which bus each logical network a message names (`bus`: `daq`, `inverter`,
-  `accumulator`) is on. `daq` is on `DAQ`, the VCU's CAN3 at 1 Mbps
-  (`DAQ_CAN_BAUD_RATE`): the car computer (software/os sets its CAN bitrate from this), OTA
-  updates and the Pi's commands; the VCU mirrors the inverter and accumulator traffic it
-  uses onto it. `inverter` and `accumulator` are on `KSX` at 500 kbps (the VCU's CAN2 and
-  CAN1). A DBC doesn't record which bus a message is on, so this changes no DBC;
-- `cars`: each car's devices, in the DBC's order. A device is a vendor DBC as it is
+- `buses`: the physical CAN buses, the VCU's three controllers: `ACC` (CAN1, 500 kbps:
+  ACU, precharge, BMS, charger), `INV` (CAN2, 500 kbps: the inverters, the dash) and
+  `DAQ` (CAN3, 1 Mbps: the car computer, which software/os sets its bitrate from, the
+  sensors, OTA and the Pi);
+- `networks`: which bus each logical network a message names is on (`bus`: `daq`,
+  `inverter`, `accumulator`, or a list of them for a message sent on several, like
+  `vcu_status`). A DBC doesn't record which bus a message is on;
+- `[[forward]]`: what the VCU forwards between them: everything from the accumulator and
+  the inverters onto DAQ, the BMS's pack data to the dash, the Cascadia's DC bus voltage to
+  the ACU. The tests check each bus's traffic, sent and forwarded, for IDs that collide, so
+  DAQ, which carries everything, makes every ID one message's across the car;
+- `cars`: each car's devices, in the DBC's order, each on its `network`. A device is a vendor DBC as it is
   (Cascadia PM100DX with the EMRAX, Orion, Elcon), or instanced per node: DTI's HV500 DBC
   (extended IDs, `packet << 8 | node`) or the AMK KW26 racing kit's telegrams (from AMK's
   manual PDK_205481, base address + node). Names match the drivetrain variants simulated
