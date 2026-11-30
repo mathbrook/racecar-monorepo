@@ -71,6 +71,9 @@ one (tried 2026-11-29), so it stays a novelty. Everything below is judged by aut
    `-dirty`). Build them from `analysis/` in Nix, as the DBC is built from `protocols/can`.
 6. **4WD**: the plant only speaks Cascadia; DTI hub motors need their frames.
 
+Past these, autonomy: FSAE Driverless missions on virtual sensors, with nobody driving. Its plan is
+in [AUTONOMY.md](AUTONOMY.md).
+
 ## Progress
 
 ### 2026-11-29: step 1 done
