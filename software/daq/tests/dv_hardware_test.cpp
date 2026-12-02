@@ -166,7 +166,7 @@ TEST(DvHardware, TheSteeringSlewsToItsTargetWithinItsLock) {
   b.vcu.steering_enable = true;
   b.run(0.1);
   EXPECT_TRUE(b.hw.steering_engaged());
-  EXPECT_NEAR(b.hw.steering_deg(), p.steer_rate_deg_s * 0.1, 0.1);
+  EXPECT_NEAR(b.hw.steering_deg(), p.steer_rate_deg_s * 0.1, 1.5 * p.steer_rate_deg_s * kDt);  // a step's slew
   b.run(1.0);
   EXPECT_NEAR(b.hw.steering_deg(), 20, 1e-9);
 

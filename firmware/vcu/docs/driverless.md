@@ -161,7 +161,16 @@ flowchart LR
     plant["the plant's stubs<br/>(steering, DSB, EBS, remote stop,<br/>DSMS and mission switch)"] -- "SIM_DV_INPUTS 0x702<br/>vcan_sim" --> sil["vcu-sil<br/>→ VCU::dv_hardware"]
     sil -- "SIM_VCU_OUTPUTS 0x710<br/>the DV relay, the lights, the sound" --> plant
     sil -- "vcu_dv_actuators 0xD0<br/>vcan_inv" --> plant
+    plant -- "VectorNav<br/>vcan_daq" --> stack["ksu_autonomy_driver<br/>(software/autonomy)"]
+    stack -- "dv_drive_command 0x12<br/>vcan_daq" --> sil
+    sil -- "vcu_dv_status 0xCF<br/>vcan_daq" --> stack
 ```
+
+The stack's first driver, `ksu_autonomy_driver`, is autodrive's path follower on the
+plan's line. It reads where the car is from the VectorNav, which the plant sends exactly:
+perfect knowledge, as step 2 has it. It drives while `vcu_dv_status` says it may. After its
+lap, it sets `dv_mission_finished`, and the VCU brakes the car to a standstill and finishes
+the mission.
 
 If `SIM_DV_INPUTS` goes unheard for 500 ms, everything reads off: the DSMS off and the EBS
 unavailable. With the relay closed, that's an Emergency.

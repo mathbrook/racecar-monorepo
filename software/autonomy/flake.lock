@@ -1,5 +1,33 @@
 {
   "nodes": {
+    "can": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "daq": {
+      "flake": false,
+      "locked": {
+        "path": "../daq",
+        "type": "path"
+      },
+      "original": {
+        "path": "../daq",
+        "type": "path"
+      },
+      "parent": []
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1771207753,
@@ -30,6 +58,8 @@
     },
     "root": {
       "inputs": {
+        "can": "can",
+        "daq": "daq",
         "nixpkgs": "nixpkgs",
         "protos": "protos"
       }

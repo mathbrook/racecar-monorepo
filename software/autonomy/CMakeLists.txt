@@ -53,7 +53,46 @@ target_link_libraries(ksu_autonomy_record PRIVATE ksu_autonomy_core ksu_autonomy
 add_executable(ksu_autonomy_replay apps/replay.cpp)
 target_link_libraries(ksu_autonomy_replay PRIVATE ksu_autonomy_core ksu_autonomy_msgs)
 
-install(TARGETS ksu_autonomy ksu_autonomy_record ksu_autonomy_replay)
+# The driver (AUTONOMY.md, step 2): software/daq's path follower on its lap plans, driving
+# through the VCU on the DAQ bus. Built from daq's own sources, not a copy: the follower, the
+# car's parameters, the track, and SocketCAN. And protocols/can's codec for the frames.
+set(KSU_DAQ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../daq" CACHE PATH
+  "software/daq: the path follower, vehicle parameters, tracks, plans and SocketCAN")
+set(KSU_CAN_CODEC_DIR "" CACHE PATH "protocols/can's C++ codec (nix build ./protocols/can#codec)")
+set(KSU_VEHICLE "rwd_emrax" CACHE STRING "The car: its CAN codec, lap plans and parameters")
+if(NOT KSU_CAN_CODEC_DIR)
+  message(FATAL_ERROR "Set KSU_CAN_CODEC_DIR (nix build ./protocols/can#codec)")
+endif()
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(tomlplusplus CONFIG REQUIRED)
+
+add_library(ksu_autonomy_daq STATIC
+  ${KSU_DAQ_DIR}/ksu_daq_sim/src/plan_follower.cpp
+  ${KSU_DAQ_DIR}/ksu_daq_sim/src/track.cpp
+  ${KSU_DAQ_DIR}/ksu_daq_models/src/vehicle_params.cpp
+  ${KSU_DAQ_DIR}/ksu_daq_comms/src/socket_can.cpp)
+target_include_directories(ksu_autonomy_daq SYSTEM PUBLIC
+  ${KSU_DAQ_DIR}/ksu_daq_sim/include ${KSU_DAQ_DIR}/ksu_daq_models/include ${KSU_DAQ_DIR}/ksu_daq_comms/include)
+target_link_libraries(ksu_autonomy_daq PUBLIC spdlog::spdlog
+  PRIVATE nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus)
+# daq's code, held to daq's standards
+target_compile_options(ksu_autonomy_daq PRIVATE -w)
+
+add_library(ksu_can_codec INTERFACE)
+target_include_directories(ksu_can_codec SYSTEM INTERFACE
+  ${KSU_CAN_CODEC_DIR}/include ${KSU_CAN_CODEC_DIR}/${KSU_VEHICLE})
+
+add_library(ksu_autonomy_driver_lib STATIC src/driver.cpp)
+target_include_directories(ksu_autonomy_driver_lib PUBLIC include)
+target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq)
+
+add_executable(ksu_autonomy_driver apps/driver.cpp)
+target_link_libraries(ksu_autonomy_driver PRIVATE ksu_autonomy_core ksu_autonomy_msgs ksu_autonomy_driver_lib
+  ksu_can_codec)
+target_compile_definitions(ksu_autonomy_driver PRIVATE KSU_AUTONOMY_DATA_DIR="${KSU_DAQ_DIR}"
+  KSU_VEHICLE="${KSU_VEHICLE}")
+
+install(TARGETS ksu_autonomy ksu_autonomy_record ksu_autonomy_replay ksu_autonomy_driver)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -67,6 +106,12 @@ if(BUILD_TESTING)
   add_executable(mcap_log_test tests/mcap_log_test.cpp)
   target_link_libraries(mcap_log_test PRIVATE ksu_autonomy_core ksu_autonomy_msgs GTest::gtest_main)
   gtest_discover_tests(mcap_log_test)
+
+  add_executable(driver_test tests/driver_test.cpp)
+  target_link_libraries(driver_test PRIVATE ksu_autonomy_driver_lib GTest::gtest_main)
+  target_compile_definitions(driver_test PRIVATE KSU_AUTONOMY_DATA_DIR="${KSU_DAQ_DIR}"
+    KSU_VEHICLE="${KSU_VEHICLE}")
+  gtest_discover_tests(driver_test)
 
   # The binaries end to end: the stack's heartbeats recorded, replayed, recorded again
   add_test(NAME smoke COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.sh

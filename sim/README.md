@@ -22,8 +22,9 @@ torque until the throttle is back under 5% (EV.4.7).
 
 ### Driverless
 
-    nix run .#big-sim -- --mission ebs-test --stop-at 20      # Ready, then the remote stop
-    nix run .#big-sim -- --mission acceleration --gamepad     # Go and Stop from the pad
+    nix run .#big-sim -- --mission autocross                  # a lap of ac18, nobody driving
+    nix run .#big-sim -- --mission ebs-test --stop-at 20      # Go, then the remote stop
+    nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
 
 `--mission NAME` is a driverless run with nobody in the car. The plant plays the
 Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.hpp`):
@@ -35,9 +36,12 @@ Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.h
   is Go and button 2 is Stop.
 - **The car:** the steering is the actuator's, the brakes the DSB's or the EBS's.
 
-How they talk to the VCU: `firmware/vcu/docs/driverless.md`. There's no autonomy stack yet,
-so a run gets to Ready and the VCU rightly ignores Go. The remote stop then opens the
-circuit, the EBS brakes, and the light flashes blue (Emergency). The plant's
+How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
+
+The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ
+bus. At Go it laps ac18 on the plan's line, about 66 s from a standing start. Then it says
+the mission's done, and the VCU brakes to a standstill and goes to Finished (blue). With
+`--stop-at`, the remote stop ends it in Emergency instead (flashing blue). The plant's
 `/plant/state` has the hardware's state under `dv`.
 
 To watch it, open Foxglove and connect to `ws://localhost:8770` (Open connection, Foxglove

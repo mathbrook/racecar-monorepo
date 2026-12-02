@@ -45,7 +45,7 @@ constexpr uint32_t kSimDvInputs = 0x702;   // to the SIL
 constexpr uint32_t kSimVcuOutputs = 0x710; // from it
 
 struct Params {
-  double steer_rate_deg_s = 60;  // the front wheels' slew rate
+  double steer_rate_deg_s = 180; // the front wheels' slew rate (~800 deg/s at the wheel)
   double steer_max_deg = 30;     // the front wheels' lock
   double dsb_tau_s = 0.05;       // the DSB's pressure lag
   double engaged_bar = 15;       // at or over this, the brakes are engaged

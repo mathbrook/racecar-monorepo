@@ -49,6 +49,7 @@
       # The VCU's firmware driving the virtual car: `nix run .#big-sim` (sim/README.md)
       packages.${system}.big-sim = pkgs.callPackage ./sim/big-sim.nix {
         inherit (daq.packages.${system}) ksu_daq;
+        inherit (autonomy.packages.${system}) ksu_autonomy;
         vcu-sil = vcu.packages.${system}.sil;
       };
 

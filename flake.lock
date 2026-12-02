@@ -18,6 +18,8 @@
     },
     "autonomy": {
       "inputs": {
+        "can": "can",
+        "daq": "daq",
         "nixpkgs": "nixpkgs",
         "protos": "protos"
       },
@@ -33,6 +35,25 @@
     },
     "can": {
       "inputs": {
+        "nixpkgs": [
+          "autonomy",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "parent": [
+        "autonomy"
+      ]
+    },
+    "can_2": {
+      "inputs": {
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
@@ -45,7 +66,7 @@
       },
       "parent": []
     },
-    "can_2": {
+    "can_3": {
       "inputs": {
         "nixpkgs": "nixpkgs_3"
       },
@@ -62,7 +83,7 @@
         "kms-vcu"
       ]
     },
-    "can_3": {
+    "can_4": {
       "inputs": {
         "nixpkgs": "nixpkgs_6"
       },
@@ -80,7 +101,7 @@
         "kms-vcu"
       ]
     },
-    "can_4": {
+    "can_5": {
       "inputs": {
         "nixpkgs": "nixpkgs_11"
       },
@@ -143,6 +164,20 @@
       }
     },
     "daq": {
+      "flake": false,
+      "locked": {
+        "path": "../daq",
+        "type": "path"
+      },
+      "original": {
+        "path": "../daq",
+        "type": "path"
+      },
+      "parent": [
+        "autonomy"
+      ]
+    },
+    "daq_2": {
       "inputs": {
         "can_pkg_flake": "can_pkg_flake",
         "kms-vcu": "kms-vcu",
@@ -310,7 +345,7 @@
     },
     "kms-vcu": {
       "inputs": {
-        "can": "can_2",
+        "can": "can_3",
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs_4"
       },
@@ -328,7 +363,7 @@
     },
     "kms-vcu_2": {
       "inputs": {
-        "can": "can_3",
+        "can": "can_4",
         "flake-utils": "flake-utils_2",
         "nixpkgs": "nixpkgs_7"
       },
@@ -646,8 +681,8 @@
     "root": {
       "inputs": {
         "autonomy": "autonomy",
-        "can": "can",
-        "daq": "daq",
+        "can": "can_2",
+        "daq": "daq_2",
         "nixpkgs": [
           "daq",
           "nixpkgs"
@@ -718,7 +753,7 @@
     },
     "vcu": {
       "inputs": {
-        "can": "can_4",
+        "can": "can_5",
         "flake-utils": "flake-utils_4",
         "nixpkgs": "nixpkgs_12"
       },

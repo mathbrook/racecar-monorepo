@@ -349,7 +349,16 @@ where the stub actuators live with the Cascadia and ACU models.
   - The run: `big-sim --mission NAME [--go-after S] [--stop-at S]`. Checked by hand: a run
     reaches Ready, and Stop opens the circuit and the EBS activates at once. Nothing waits
     to decide; what takes time is the pressure building, held to DT.3.2's 200 ms.
-- Next: the autonomy stack's first driver. Autodrive's path follower moves out of the
-  plant into `software/autonomy`, on the true pose and the known track, over
-  `dv_drive_command`. Then the DV tracks, and `big-sim --mission` checking each mission
-  to Finished.
+- The stack's first driver, `ksu_autonomy_driver` (`software/autonomy`, on the DAQ bus):
+  - What it drives with: autodrive's path follower on the lap plan, and the pose from the
+    VectorNav, which the plant sends exactly. It's built from daq's own sources, not a copy.
+  - What it does: it drives while `vcu_dv_status` says it may, then says the mission's
+    finished.
+  - Run by hand, `big-sim --mission autocross`: Go, a standing lap of ac18 in about 66 s
+    within 0.2 m of the line, then the VCU's brakes to a standstill, the EBS, Finished.
+  - What it took: the stub steering at 180 deg/s at the wheels. At 60 deg/s, with the CAN
+    round trip, the follower oscillated lock to lock and slalomed down the track.
+- To tune: stopping on the VCU's 20 bar hold takes about 25 m from 25 m/s, near
+  autocross's 30 m (DD.4.5).
+- Next: the DV tracks (acceleration, skidpad, generated autocross courses), each mission's
+  own ending, and `big-sim --mission` checking each one to Finished, with a pass or fail.

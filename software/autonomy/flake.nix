@@ -9,16 +9,29 @@
       url = "path:../../protocols/autonomy";
       flake = false;
     };
+
+    # The CAN codec, for the driver's frames on the DAQ bus
+    can = {
+      url = "path:../../protocols/can";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # software/daq's sources: the path follower, the car's parameters, the tracks and lap
+    # plans, SocketCAN. The driver builds them as they are, rather than a copy
+    daq = {
+      url = "path:../daq";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, protos, ... }:
+  outputs = { self, nixpkgs, protos, can, daq, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
       overlay = final: prev: {
         mcap-cpp = final.callPackage ./nix/mcap-cpp.nix { };
         ksu_autonomy = final.callPackage ./nix/ksu-autonomy.nix {
-          inherit protos;
+          inherit protos daq;
           revision = self.shortRev or self.dirtyShortRev or "unknown";
         };
       };
@@ -26,7 +39,7 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system:
         f (import nixpkgs {
           inherit system;
-          overlays = [ overlay ];
+          overlays = [ can.overlays.default overlay ];
         }));
     in
     {

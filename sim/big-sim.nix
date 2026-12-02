@@ -9,7 +9,7 @@
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
 # accumulator, and for now the ACU too (always healthy). See README.md.
-{ writeShellApplication, iproute2, util-linux, procps, ksu_daq, vcu-sil }:
+{ writeShellApplication, iproute2, util-linux, procps, ksu_daq, ksu_autonomy, vcu-sil }:
 
 writeShellApplication {
   name = "big-sim";
@@ -140,6 +140,10 @@ writeShellApplication {
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
     run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0
+    # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
+    if [[ -n $mission ]]; then
+      run stack ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq
+    fi
 
     cat >&2 <<EOF
 
