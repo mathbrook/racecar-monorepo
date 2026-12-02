@@ -40,7 +40,8 @@ jobs:
       # the projects downstream of it too: vcu takes the CAN codec and
       # firmware/common, daq the DBC and the SIL VCU, os the DBC and daq,
       # analysis the DBC and daq (the logger's schema for its simulated logs), sim
-      # the SIL VCU and daq together, autonomy its protos.
+      # the SIL VCU, daq and the stack together, autonomy its protos, the CAN
+      # codec and daq's sources (its driver's path follower and SocketCAN).
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -89,11 +90,15 @@ jobs:
               - 'firmware/common/**'
               - 'software/daq/**'
               - 'protocols/can/**'
+              - 'software/autonomy/**'
+              - 'protocols/autonomy/**'
             autonomy:
               - *ci
               - '.github/workflows/_autonomy.yml'
               - 'software/autonomy/**'
               - 'protocols/autonomy/**'
+              - 'protocols/can/**'
+              - 'software/daq/**'
 
   can:
     needs: changes
