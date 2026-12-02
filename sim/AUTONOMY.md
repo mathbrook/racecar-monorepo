@@ -316,3 +316,20 @@ where the stub actuators live with the Cascadia and ACU models.
   - `LD_LIBRARY_PATH` for gz-transport's `gz topic` helper, which has no RUNPATH.
   - It builds from source the first time (about 30 min): ros.cachix.org didn't have it.
   Not tried yet: WSL on the desktop, and an NVIDIA GPU.
+
+### 2026-12-01: step 2, the Driverless System Status
+
+- `firmware/vcu/include/driverless.hpp`: the Driverless System Status (DO.1.1.1's
+  flowchart) and the VCU's half of a run. It closes the DV relay once the brakes hold
+  pressure, and takes Go only after 5 s in Ready. It hands the actuators to the stack
+  only in Driving, and ends the inspection mission at 26 s. A mission is finished at a
+  standstill (by opening the relay, so the EBS activating is Finished). It also drives
+  the status lights and the alert sound.
+- Every fault opens the relay and ends in Emergency, with the reason kept for
+  `dv_status`: the remote stop, the stack going quiet, the DSB, the steering, the DSMS or
+  mission switch moving, the brakes letting go, or the EBS activating on its own.
+  Emergency holds until the EBS is released, and the relay closes once per DSMS cycle.
+- Inputs and outputs are plain structs, not wired into `VCU` or CAN yet. 29 native test
+  cases against a small bench (the circuit, the EBS, the DSB, the TS), each citing its rule.
+  Next: `dv_status` and `dv_drive_command` in `protocols/can`, then the plant's stub
+  actuators and remote stop.

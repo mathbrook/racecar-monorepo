@@ -1,0 +1,149 @@
+#pragma once
+// The Driverless System Status (FSAE Driverless Supplement 2026, DO.1.1) and
+// the VCU's half of a driverless run: when it closes the Driverless System
+// relay in the shutdown circuit, when the stack may drive, when a mission is
+// finished, and what the status lights and the alert sound show.
+// sim/AUTONOMY.md has the plan; tests cite the rule they check.
+//
+// The VCU stays in charge: the stack asks, this decides. Its only way to stop
+// the car is the relay: opening it opens the shutdown circuit, and the EBS
+// (hardware) brakes. So every fault ends the same way, relay open, EBS
+// activated, Emergency.
+//
+// The flowchart (DO.1.1.1), as step() answers it:
+//   EBS activated (opened after passing the startup check, DO.1.1.2)?
+//     yes: mission finished, at a standstill, and the shutdown circuit not
+//          opened by the remote stop -> Finished, otherwise Emergency
+//     no:  ready to drive -> Driving
+//          mission selected, DSMS on, DSB checks good, TS active and the
+//          brakes engaged -> Ready
+//          otherwise -> Off
+// Two things the flowchart leaves to us: Emergency holds until the EBS is
+// released (a remote stop let go doesn't make it Finished again), and a
+// mission is finished only when this says so, never because the car happens
+// to be stopped when a fault opens the circuit.
+#include <stdint.h>
+
+namespace dv {
+
+// What the mission switch selects (DO.1.2.1). MANUAL is the driver's car:
+// the Driverless System stays Off
+enum class Mission : uint8_t {
+  NONE = 0,
+  MANUAL = 1,
+  INSPECTION = 2,
+  EBS_TEST = 3,
+  ACCELERATION = 4,
+  SKIDPAD = 5,
+  AUTOCROSS = 6,
+  TRACKDRIVE = 7,
+};
+// A mission the Driverless System drives
+bool driverless(Mission m);
+
+enum class Status : uint8_t {
+  OFF = 0,
+  READY = 1,
+  DRIVING = 2,
+  EMERGENCY = 3,
+  FINISHED = 4,
+};
+
+// The EBS, as its monitor reports it (DO.1.1.2)
+enum class Ebs : uint8_t {
+  UNAVAILABLE = 0, // released, or the startup check not passed
+  ARMED = 1,       // passed the startup check; opens the circuit -> brakes
+  ACTIVATED = 2,   // the circuit opened after passing the check
+};
+
+// Why the last run went to Emergency (dv_status). Kept until the next
+// run starts
+enum class Reason : uint8_t {
+  NONE = 0,
+  REMOTE_STOP = 1,     // the remote stop opened the circuit
+  STACK_SILENT = 2,    // the stack stopped sending while driving
+  DSB_FAULT = 3,       // the DSB's monitoring failed
+  STEERING_FAULT = 4,
+  DSMS_OFF = 5,        // the DSMS switched off with the relay closed
+  MISSION_CHANGED = 6, // the mission switch moved with the relay closed
+  BRAKE_RELEASED = 7,  // the brakes let go before driving
+  EBS_TRIGGERED = 8,   // activated without this opening the relay (lost
+                       // power, the TS's own shutdown, ...)
+};
+
+enum class Light : uint8_t { OFF = 0, YELLOW = 1, BLUE = 2 };
+
+// DD.3.2.2: Ready at least this long before Go counts
+constexpr uint32_t READY_BEFORE_GO_MS = 5000;
+// DT.1.4.2: the alert sound's length (8-10 s) and both it and the flashing
+// lights' half period (1-5 Hz at 50%; the rules give the lights no rate, so
+// they share the sound's)
+constexpr uint32_t ALERT_MS = 9000;
+constexpr uint32_t FLASH_HALF_PERIOD_MS = 250; // 2 Hz
+// DO.1.3.2: the inspection mission goes to Finished 25-30 s after Go. The
+// stack's drive ends here; Finished follows once the drivetrain stops
+constexpr uint32_t INSPECTION_DRIVE_MS = 26000;
+
+// What the VCU knows each pass, from its own inputs, the dash, the remote
+// stop and the stack
+struct Inputs {
+  Mission mission = Mission::NONE; // the mission switch
+  bool dsms_on = false;            // the Driverless System Master Switch
+  Ebs ebs = Ebs::UNAVAILABLE;
+  bool dsb_ok = false;        // the DSB's monitoring, good
+  bool ts_active = false;     // tractive system active
+  bool brakes_engaged = false; // the DSB holding pressure
+  bool go = false;             // the remote stop's Go button
+  bool remote_stop = false;    // the remote stop has opened the circuit
+  bool stack_alive = false;    // the stack's commands are fresh and valid
+  bool stack_finished = false; // the stack says its mission is done
+  bool steering_ok = true;
+  bool standstill = false; // every wheel stopped
+};
+
+struct Outputs {
+  Status status = Status::OFF;
+  // Close the Driverless System relay. Open, with the EBS armed, it
+  // activates the EBS
+  bool close_relay = false;
+  // The stack's commands go to the actuators (Driving only, DT.2.1.2)
+  bool stack_drives = false;
+  // The VCU holds the DSB's pressure itself (Driverless Mode, not driving)
+  bool hold_brakes = false;
+  Light light = Light::OFF;
+  bool light_lit = false; // the light's on at this instant (it may flash)
+  bool alert_sound = false; // the sound's on at this instant
+};
+
+class DriverlessSystem {
+public:
+  // Every pass of the loop
+  Outputs step(const Inputs &in, uint32_t now_ms);
+
+  Status status() const { return current; }
+  Reason reason() const { return why; }
+  // The mission locked in when the relay closed (NONE when it's open)
+  Mission mission() const { return locked; }
+
+private:
+  Status decide(const Inputs &in) const;
+  // Open the relay for `r` (NONE: the mission's finished)
+  void open_relay(Reason r);
+  void start_over(); // the DSMS off and the EBS released: a new run
+
+  Status current = Status::OFF;
+  Reason why = Reason::NONE;
+  Mission locked = Mission::NONE;
+  bool relay = false;
+  bool relay_opened = false; // opened this run: stays open until start_over
+  bool ready_to_drive = false;
+  bool finished = false; // this decided the mission's done
+  bool finishing = false; // done driving, waiting for the standstill
+  bool emergency = false; // latched until the EBS is released
+  bool last_go = false;
+  uint32_t ready_since_ms = 0;
+  uint32_t driving_since_ms = 0;
+  uint32_t emergency_since_ms = 0;
+};
+
+} // namespace dv

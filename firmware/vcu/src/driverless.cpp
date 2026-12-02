@@ -1,0 +1,167 @@
+#include "driverless.hpp"
+
+namespace dv {
+
+bool driverless(Mission m) {
+  switch (m) {
+  case Mission::INSPECTION:
+  case Mission::EBS_TEST:
+  case Mission::ACCELERATION:
+  case Mission::SKIDPAD:
+  case Mission::AUTOCROSS:
+  case Mission::TRACKDRIVE:
+    return true;
+  case Mission::NONE:
+  case Mission::MANUAL:
+    break;
+  }
+  return false;
+}
+
+void DriverlessSystem::open_relay(Reason r) {
+  if (!relay)
+    return;
+  relay = false;
+  relay_opened = true;
+  if (r != Reason::NONE && why == Reason::NONE)
+    why = r;
+}
+
+void DriverlessSystem::start_over() {
+  relay = false;
+  relay_opened = false;
+  ready_to_drive = false;
+  finished = false;
+  finishing = false;
+  locked = Mission::NONE;
+}
+
+Status DriverlessSystem::decide(const Inputs &in) const {
+  if (in.ebs == Ebs::ACTIVATED) {
+    if (!emergency && finished && in.standstill && !in.remote_stop)
+      return Status::FINISHED;
+    return Status::EMERGENCY;
+  }
+  // Ready to drive holds until the run ends: once the relay opens, the
+  // armed EBS activates within its delay and that answers the flowchart
+  if (ready_to_drive && (relay || in.ebs == Ebs::ARMED))
+    return Status::DRIVING;
+  if (relay && driverless(in.mission) && in.dsms_on && in.ebs == Ebs::ARMED &&
+      in.dsb_ok && in.ts_active && in.brakes_engaged)
+    return Status::READY;
+  return Status::OFF;
+}
+
+Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
+  const bool go = in.go && !last_go;
+  last_go = in.go;
+
+  // The relay closed: anything wrong opens it, the first cause kept. The
+  // remote stop has already opened the circuit; the relay follows
+  if (relay) {
+    const bool driving = current == Status::DRIVING;
+    if (in.remote_stop)
+      open_relay(Reason::REMOTE_STOP);
+    else if (in.ebs == Ebs::ACTIVATED)
+      open_relay(Reason::EBS_TRIGGERED);
+    else if (!in.dsms_on)
+      open_relay(Reason::DSMS_OFF);
+    else if (in.mission != locked)
+      open_relay(Reason::MISSION_CHANGED);
+    else if (!in.dsb_ok)
+      open_relay(Reason::DSB_FAULT);
+    else if (!driving && !in.brakes_engaged)
+      open_relay(Reason::BRAKE_RELEASED);
+    else if (driving && !in.steering_ok)
+      open_relay(Reason::STEERING_FAULT);
+    else if (driving && !finishing && !in.stack_alive)
+      open_relay(Reason::STACK_SILENT);
+  }
+
+  // The DSMS off and the EBS released: the next run starts from scratch
+  if (!in.dsms_on && in.ebs == Ebs::UNAVAILABLE)
+    start_over();
+
+  // The DV relay closes in Driverless Mode once the brakes hold pressure
+  // (DT.4), and only once a run
+  if (!relay && !relay_opened && in.dsms_on && driverless(in.mission) &&
+      in.ebs == Ebs::ARMED && in.dsb_ok && in.brakes_engaged) {
+    relay = true;
+    locked = in.mission;
+    why = Reason::NONE;
+  }
+
+  // Go, after at least 5 s in Ready (DD.3.2.2), with a stack to drive
+  if (current == Status::READY && relay && go && in.stack_alive &&
+      now_ms - ready_since_ms >= READY_BEFORE_GO_MS) {
+    ready_to_drive = true;
+    driving_since_ms = now_ms;
+  }
+
+  // The mission's drive ends: the stack says so, or the inspection's time is
+  // up (DO.1.3.2). The VCU brakes, and at a standstill opens the relay: the
+  // EBS activated with the mission finished is Finished
+  if (current == Status::DRIVING && relay && !finishing) {
+    if (in.stack_finished ||
+        (locked == Mission::INSPECTION &&
+         now_ms - driving_since_ms >= INSPECTION_DRIVE_MS))
+      finishing = true;
+  }
+  if (finishing && relay && in.standstill) {
+    finished = true;
+    open_relay(Reason::NONE);
+  }
+
+  const Status next = decide(in);
+  if (next == Status::READY && current != Status::READY)
+    ready_since_ms = now_ms;
+  if (next == Status::EMERGENCY && !emergency) {
+    emergency = true;
+    emergency_since_ms = now_ms;
+    if (why == Reason::NONE)
+      why = in.remote_stop ? Reason::REMOTE_STOP : Reason::EBS_TRIGGERED;
+  }
+  // The run ends at Emergency or Finished: no more ready to drive
+  if (next == Status::EMERGENCY || next == Status::FINISHED)
+    ready_to_drive = false;
+  if (in.ebs != Ebs::ACTIVATED)
+    emergency = false;
+  current = next;
+
+  Outputs out;
+  out.status = current;
+  out.close_relay = relay;
+  out.stack_drives = current == Status::DRIVING && relay && !finishing;
+  out.hold_brakes =
+      in.dsms_on && driverless(in.mission) && !relay_opened && !out.stack_drives;
+
+  // DO.1.1.3: the status lights. DT.1.4: the alert sound in Emergency
+  const bool flash_on = (now_ms / FLASH_HALF_PERIOD_MS) % 2 == 0;
+  switch (current) {
+  case Status::OFF:
+    break;
+  case Status::READY:
+    out.light = Light::YELLOW;
+    out.light_lit = true;
+    break;
+  case Status::DRIVING:
+    out.light = Light::YELLOW;
+    out.light_lit = flash_on;
+    break;
+  case Status::FINISHED:
+    out.light = Light::BLUE;
+    out.light_lit = true;
+    break;
+  case Status::EMERGENCY: {
+    out.light = Light::BLUE;
+    out.light_lit = flash_on;
+    const uint32_t in_emergency = now_ms - emergency_since_ms;
+    out.alert_sound = in_emergency < ALERT_MS &&
+                      (in_emergency / FLASH_HALF_PERIOD_MS) % 2 == 0;
+    break;
+  }
+  }
+  return out;
+}
+
+} // namespace dv
