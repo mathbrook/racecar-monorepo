@@ -89,16 +89,19 @@ TEST(DvHardware, TheCircuitOpeningActivatesTheEbsWithin200ms) {
   EXPECT_FALSE(b.hw.brakes_engaged());
 
   b.vcu.relay_closed = false;  // the VCU opens the relay
-  double activated_after = -1;
-  for (double waited = 0; waited < 0.5; waited += kDt) {
+  b.run(kDt);
+  EXPECT_EQ(b.hw.ebs(), Ebs::kActivated) << "at once: no waiting to decide";
+  // DT.3.2: braking within 200 ms. What takes the time is the pressure building
+  double engaged_after = -1;
+  for (double waited = kDt; waited < 0.5; waited += kDt) {
     b.run(kDt);
-    if (b.hw.ebs() == Ebs::kActivated) {
-      activated_after = waited;
+    if (b.hw.brakes_engaged()) {
+      engaged_after = waited;
       break;
     }
   }
-  ASSERT_GE(activated_after, 0);
-  EXPECT_LT(activated_after, 0.2);  // DT.3.2
+  ASSERT_GE(engaged_after, 0);
+  EXPECT_LT(engaged_after, 0.2);
   b.run(0.3);
   EXPECT_TRUE(b.hw.brakes_engaged());
   EXPECT_GT(b.hw.brake_bar(), 70);
@@ -119,10 +122,9 @@ TEST(DvHardware, TheRemoteStopOpensTheCircuit) {
   Bench b;
   b.stage();
   b.hw.press_stop();
-  b.run(0.01);
+  b.run(kDt);
   EXPECT_FALSE(b.hw.shutdown_closed());
   EXPECT_TRUE(bits(b.hw) & 16);
-  b.run(0.2);
   EXPECT_EQ(b.hw.ebs(), Ebs::kActivated);
 }
 
@@ -147,10 +149,9 @@ TEST(DvHardware, TheEbsBrakesOnLosingPowerOrTheDsbFailing) {
     Bench b;
     b.stage();
     b.hw.faults.dsb_fault = true;
-    b.run(0.05);
-    EXPECT_EQ(b.hw.ebs(), Ebs::kArmed) << "the VCU hears the DSB's fault first";
-    b.run(0.1);
+    b.run(kDt);
     EXPECT_EQ(b.hw.ebs(), Ebs::kActivated);
+    EXPECT_FALSE(bits(b.hw) & 2) << "and the VCU hears why, in the same frame";
   }
 }
 

@@ -57,13 +57,13 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
   last_go = in.go;
 
   // The relay closed: anything wrong opens it, the first cause kept. The
-  // remote stop has already opened the circuit; the relay follows
+  // remote stop has already opened the circuit; the relay follows. The EBS
+  // activating comes last: it activates the moment it has a reason, so it
+  // often arrives with that reason (the DSB's fault), which says more
   if (relay) {
     const bool driving = current == Status::DRIVING;
     if (in.remote_stop)
       open_relay(Reason::REMOTE_STOP);
-    else if (in.ebs == Ebs::ACTIVATED)
-      open_relay(Reason::EBS_TRIGGERED);
     else if (!in.dsms_on)
       open_relay(Reason::DSMS_OFF);
     else if (in.mission != locked)
@@ -76,6 +76,8 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
       open_relay(Reason::STEERING_FAULT);
     else if (driving && !finishing && !in.stack_alive)
       open_relay(Reason::STACK_SILENT);
+    else if (in.ebs == Ebs::ACTIVATED)
+      open_relay(Reason::EBS_TRIGGERED);
   }
 
   // The DSMS off and the EBS released: the next run starts from scratch

@@ -25,25 +25,21 @@ struct Bench {
   uint32_t now = 0;
   bool ts_button = false;
   bool sdc_was_closed = false;
-  uint32_t ebs_delay_ms = 100; // under 200 ms (DT.3.2)
-  uint32_t sdc_opened_at = 0;
 
   Bench() {
     in.stack_alive = true;
     in.standstill = true;
   }
 
-  // One 10 ms pass of the loop, then the hardware's answer
+  // One 10 ms pass of the loop, then the hardware's answer. The EBS
+  // activates the moment the circuit opens: nothing waits to decide
   void tick() {
     out = dv.step(in, now);
     const bool sdc_closed = out.close_relay && !in.remote_stop;
-    if (sdc_closed) {
+    if (sdc_closed)
       sdc_was_closed = true;
-      sdc_opened_at = now;
-    } else if (sdc_was_closed && in.ebs == Ebs::ARMED &&
-               now - sdc_opened_at >= ebs_delay_ms) {
+    else if (sdc_was_closed && in.ebs == Ebs::ARMED)
       in.ebs = Ebs::ACTIVATED;
-    }
     in.ts_active = sdc_closed && ts_button;
     in.brakes_engaged =
         in.ebs == Ebs::ACTIVATED || (out.hold_brakes && in.dsb_ok);
@@ -346,7 +342,7 @@ TEST_CASE("faults while driving: the relay opens, Emergency, and why") {
     b.drive(Mission::AUTOCROSS);
     b.run(2000);
     c.fault(b);
-    b.run(b.ebs_delay_ms + 50);
+    b.run(50);
     CHECK_FALSE(b.out.close_relay);
     CHECK(b.dv.status() == Status::EMERGENCY);
     CHECK(b.dv.reason() == c.reason);
@@ -415,4 +411,17 @@ TEST_CASE("the brakes letting go before driving: Emergency") {
   CHECK(d.reason() == Reason::BRAKE_RELEASED);
   in.ebs = Ebs::ACTIVATED;
   CHECK(d.step(in, 30).status == Status::EMERGENCY);
+}
+
+TEST_CASE("[DT.3.2.2] the EBS activating with its cause: the cause is why") {
+  // The EBS activates the moment the DSB fails, so the VCU hears both in
+  // the same frame: the DSB's fault is the reason, not the EBS
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.in.dsb_ok = false;
+  b.in.ebs = Ebs::ACTIVATED;
+  b.tick();
+  CHECK_FALSE(b.out.close_relay);
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::DSB_FAULT);
 }

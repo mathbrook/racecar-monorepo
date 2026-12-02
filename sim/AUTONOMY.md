@@ -347,7 +347,8 @@ where the stub actuators live with the Cascadia and ACU models.
     and two sim-only frames on `vcan_sim` carry the rest: the hardware's state in, the
     VCU's pins out.
   - The run: `big-sim --mission NAME [--go-after S] [--stop-at S]`. Checked by hand: a run
-    reaches Ready, and Stop opens the circuit and the EBS brakes within 100 ms.
+    reaches Ready, and Stop opens the circuit and the EBS activates at once. Nothing waits
+    to decide; what takes time is the pressure building, held to DT.3.2's 200 ms.
 - Next: the autonomy stack's first driver. Autodrive's path follower moves out of the
   plant into `software/autonomy`, on the true pose and the known track, over
   `dv_drive_command`. Then the DV tracks, and `big-sim --mission` checking each mission

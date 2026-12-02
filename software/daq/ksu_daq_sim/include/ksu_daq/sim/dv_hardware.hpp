@@ -50,8 +50,9 @@ struct Params {
   double dsb_tau_s = 0.05;       // the DSB's pressure lag
   double engaged_bar = 15;       // at or over this, the brakes are engaged
   double startup_check_s = 0.5;  // the DSB holds engaged this long: the EBS's startup check
-  double ebs_delay_s = 0.1;      // the circuit opening to the EBS braking (under 0.2, DT.3.2)
-  double ebs_bar = 80;           // the EBS's pressure
+  // The EBS activates the moment it has a reason; its pressure then builds with this lag.
+  // DT.3.2's 200 ms is a limit on the hardware, checked against the pressure
+  double ebs_bar = 80;
   double ebs_tau_s = 0.05;
   double go_hold_s = 0.3;        // how long a press of Go reads pressed
 };
@@ -128,7 +129,6 @@ class DvHardware {
   double held_s_ = 0;          // the DSB held engaged this long (the startup check)
   bool shutdown_closed_ = false;
   bool was_closed_ = false;    // closed since the EBS armed
-  double trigger_s_ = 0;       // a cause to brake this long (the delay)
   double dsb_bar_ = 0, ebs_bar_ = 0;
 
   bool steering_engaged_ = false;

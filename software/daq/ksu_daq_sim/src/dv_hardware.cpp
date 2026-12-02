@@ -45,7 +45,6 @@ void DvHardware::release() {
   stopped_ = false;
   held_s_ = 0;
   was_closed_ = false;
-  trigger_s_ = 0;
 }
 
 double DvHardware::brake_bar() const { return std::max(dsb_bar_, ebs_bar_); }
@@ -82,7 +81,6 @@ void DvHardware::step(double dt, const VcuCommands& vcu) {
       if (held_s_ >= p_.startup_check_s) {
         ebs_ = Ebs::kArmed;
         was_closed_ = false;
-        trigger_s_ = 0;
       }
       break;
     }
@@ -94,18 +92,10 @@ void DvHardware::step(double dt, const VcuCommands& vcu) {
         break;
       }
       was_closed_ = was_closed_ || shutdown_closed_;
-      // It brakes: losing power, at once; the circuit opening after it was closed, or the DSB
-      // failing, after its delay
-      if (faults.ebs_power_loss) {
+      // It brakes the moment there's a reason: losing power, the DSB failing, or the circuit
+      // opening after it was closed. What takes time is the pressure (ebs_tau_s), not deciding
+      if (faults.ebs_power_loss || faults.dsb_fault || (was_closed_ && !shutdown_closed_)) {
         ebs_ = Ebs::kActivated;
-        break;
-      }
-      {
-        const bool cause = was_closed_ && (!shutdown_closed_ || faults.dsb_fault);
-        trigger_s_ = cause ? trigger_s_ + dt : 0;
-        if (trigger_s_ >= p_.ebs_delay_s) {
-          ebs_ = Ebs::kActivated;
-        }
       }
       break;
     case Ebs::kActivated:
