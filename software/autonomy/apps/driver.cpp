@@ -156,7 +156,11 @@ int main(int argc, char** argv) {
     const auto obs = to_track_frame(vn, track->origin_lat, track->origin_lon);
     const DriveCommand cmd = driver.step(t, drives, obs);
     if (driver.finished() && !was_finished) {
-      spdlog::info("{} laps: the mission's done", driver.laps_done());
+      if (driver.follower().plan().closed) {
+        spdlog::info("{} laps: the mission's done", driver.laps_done());
+      } else {
+        spdlog::info("past the finish and stopped: the mission's done");
+      }
       was_finished = true;
     }
     // Every 2 s while driving: where it is on the plan, and what it asks for

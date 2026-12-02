@@ -358,7 +358,23 @@ where the stub actuators live with the Cascadia and ACU models.
     within 0.2 m of the line, then the VCU's brakes to a standstill, the EBS, Finished.
   - What it took: the stub steering at 180 deg/s at the wheels. At 60 deg/s, with the CAN
     round trip, the follower oscillated lock to lock and slalomed down the track.
-- To tune: stopping on the VCU's 20 bar hold takes about 25 m from 25 m/s, near
-  autocross's 30 m (DD.4.5).
-- Next: the DV tracks (acceleration, skidpad, generated autocross courses), each mission's
-  own ending, and `big-sim --mission` checking each one to Finished, with a pass or fail.
+- The DV tracks, in kmslap (`analysis/kmslap/events/dv_tracks.py`, `kmslap export-dv`):
+  - Acceleration and skidpad to the FSAE Rules 2024's D.9.1 and D.10 (the 2026 main rules
+    weren't to hand; the DV supplement points at them), with the DV supplement's
+    staging, stops and 17 inner skidpad cones.
+  - Autocross courses generated per seed within DD.4.4.1: random harmonics of the radius
+    round a centre, scaled as small as the 9 m turning diameter and 200-500 m allow, so
+    they have hairpins and chicanes but no cusps.
+  - Cones coloured by DD.1.1. Each track's line runs from where the car is staged to past
+    its stop zone. Eleven tests, one per rule.
+  - Plans: not minimum-time (the solvers want a loop). The speed profile from the car's
+    grip, from a standstill to a stop inside the stop zone, with kinematic feedforward.
+  - The follower takes open lines, and the driver ends a DV event once past the finish
+    and stopped. `big-sim --mission` picks the event's track.
+  - Run by hand: acceleration stops 37 m past the finish (75 allowed); skidpad runs right,
+    right, left, left at about 10 m/s and stops 12 m past the line (25 allowed); autocross
+    laps a generated course in about 35 s within 0.35 m of the line. Each ends Finished.
+- Not done: the EBS test and inspection missions' own runs (they borrow the acceleration
+  track for now), and spare cones near the track (DD.1.2.1).
+- Next: `big-sim --mission` as a check: each mission to Finished with a pass or fail,
+  scored as the event (time, cones, off course, where it stopped).

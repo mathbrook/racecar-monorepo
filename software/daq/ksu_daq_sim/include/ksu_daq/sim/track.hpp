@@ -12,7 +12,8 @@ namespace ksu_daq::sim {
 struct Cone {
   double x = 0, y = 0;
   std::string side;  // left, right (meaningless for the start chute)
-  std::string role;  // course, start chute
+  std::string role;  // course, start chute; a DV track's: course, lane (entry and exit), timing
+  std::string color;  // a DV track's (DD.1.1): blue, yellow, orange, orange_large; else none
 };
 
 struct Track {

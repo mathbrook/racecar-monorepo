@@ -22,7 +22,10 @@ torque until the throttle is back under 5% (EV.4.7).
 
 ### Driverless
 
-    nix run .#big-sim -- --mission autocross                  # a lap of ac18, nobody driving
+    nix run .#big-sim -- --mission acceleration               # nobody driving: Go, 75 m, stop
+    nix run .#big-sim -- --mission skidpad                    # two laps right, two left
+    nix run .#big-sim -- --mission autocross                  # a generated course
+    nix run .#big-sim -- --mission autocross --track dv_autocross_2   # another, or ac18
     nix run .#big-sim -- --mission ebs-test --stop-at 20      # Go, then the remote stop
     nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
 
@@ -38,11 +41,31 @@ Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.h
 
 How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
 
+Each mission runs on its event's track, built to the rules by kmslap (`kmslap export-dv`,
+`analysis/kmslap/events/dv_tracks.py`):
+
+| Mission | Track | What happens (run by hand) |
+|---|---|---|
+| acceleration (and ebs-test, inspection) | `dv_acceleration`: 75 m, 4.9 m wide, a 75 m exit lane | 22 m/s through the finish, stopped 37 m past it |
+| skidpad | `dv_skidpad`: the figure of eight, 17 cones inside each inner circle | two laps right and two left at about 10 m/s, out the way it came in, stopped 12 m past the line |
+| autocross | `dv_autocross_1` (and `_2`, `_3`): generated, 200-500 m, no turn under a 9 m diameter | a lap in about 35 s within 0.35 m of the line, stopped on the track |
+| trackdrive | `ac18` | 10 laps |
+
+```mermaid
+flowchart LR
+    rules["the rules:<br/>D.9, D.10, DD.4"] --> kmslap["kmslap export-dv<br/>(dv_tracks.py)"]
+    kmslap -- "tracks/dv_*.json<br/>cones by colour, timing lines, stop" --> plant["ksu_daq_plant<br/>(starts the car where<br/>it's staged)"]
+    kmslap -- "plans/dv_*_rwd_emrax.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver"]
+    plant -- VectorNav --> stack
+    stack -- dv_drive_command --> vcu[VCU]
+    vcu -- vcu_dv_status --> stack
+```
+
 The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ
-bus. At Go it laps ac18 on the plan's line, about 66 s from a standing start. Then it says
-the mission's done, and the VCU brakes to a standstill and goes to Finished (blue). With
-`--stop-at`, the remote stop ends it in Emergency instead (flashing blue). The plant's
-`/plant/state` has the hardware's state under `dv`.
+bus. It knows the track and its plan: perfect knowledge, for now. At Go it drives the line.
+The plan brakes it to a stop in the event's stop zone, then it says the mission's done and
+the VCU goes to Finished (blue). With `--stop-at`, the remote stop ends it in Emergency
+instead (flashing blue). The plant's `/plant/state` has the hardware's state under `dv`.
 
 To watch it, open Foxglove and connect to `ws://localhost:8770` (Open connection, Foxglove
 WebSocket), then Layout, Import from file: `sim/big-sim.layout.json`. You get a chase camera

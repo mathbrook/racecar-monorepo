@@ -5,8 +5,11 @@
 // the VectorNav on the DAQ bus, which the sim sends exactly: perfect knowledge, as step 2
 // has it. Step 3 swaps the VectorNav's pose for the stack's own estimate.
 //
-// It drives only while the VCU says so (vcu_dv_status's stack_drives). After its laps it says
-// the mission is finished and asks for the brakes; the VCU stops the car and finishes it.
+// It drives only while the VCU says so (vcu_dv_status's stack_drives). On a lap plan, after
+// its laps it says the mission is finished and asks for the brakes; the VCU stops the car and
+// finishes it. On a DV event's line (kmslap export-dv: open, from the staging point to past
+// the stop), the plan itself brakes to a stop in the event's stop zone; once past the finish
+// and stopped, it says the mission is finished, and the VCU finishes it.
 
 #include "ksu_daq/sim/plan_follower.hpp"
 
@@ -40,7 +43,8 @@ constexpr double kFullBrakeBar = 100;
 
 class Driver {
  public:
-  // laps: how many before the mission's done (0: done as soon as it's driving)
+  // laps: on a lap plan, how many before the mission's done (0: done as soon as it's
+  // driving). An open plan ends itself
   Driver(ksu_daq::sim::PlanFollower follower, double steer_ratio, int laps)
       : follower_(std::move(follower)), steer_ratio_(steer_ratio), laps_(laps) {}
 

@@ -462,15 +462,20 @@ foxglove::messages::SceneUpdate track_scene(const Track& track, const ksu_daq::s
   }
 
   for (const auto& c : track.cones) {
+    // A DV track's cones are coloured as the rules have them (DD.1.1), the large orange ones
+    // bigger (285 x 505 mm against 228 x 325). FSAE Michigan's are all orange; blue left and
+    // yellow right read better here
+    const std::string color = !c.color.empty() ? c.color : c.role != "course" ? "orange" : c.side == "left" ? "blue" : "yellow";
+    const bool large = color == "orange_large";
+    const double base = large ? 0.285 : 2 * track.cone_radius, height = large ? 0.505 : 0.32;
     foxglove::messages::CylinderPrimitive cone;
-    cone.pose = foxglove::messages::Pose{foxglove::messages::Vector3{c.x, c.y, 0.16}, foxglove::messages::Quaternion{0, 0, 0, 1}};
-    cone.size = foxglove::messages::Vector3{2 * track.cone_radius, 2 * track.cone_radius, 0.32};
+    cone.pose = foxglove::messages::Pose{foxglove::messages::Vector3{c.x, c.y, height / 2}, foxglove::messages::Quaternion{0, 0, 0, 1}};
+    cone.size = foxglove::messages::Vector3{base, base, height};
     cone.bottom_scale = 1;
     cone.top_scale = 0.15;
-    // FSAE Michigan's cones are orange; blue left and yellow right read better here
-    cone.color = c.role != "course" ? foxglove::messages::Color{1, 0.45, 0, 1}
-                 : c.side == "left" ? foxglove::messages::Color{0.1, 0.3, 1, 1}
-                                    : foxglove::messages::Color{1, 0.85, 0, 1};
+    cone.color = color == "blue"     ? foxglove::messages::Color{0.1, 0.3, 1, 1}
+                 : color == "yellow" ? foxglove::messages::Color{1, 0.85, 0, 1}
+                                     : foxglove::messages::Color{1, 0.45, 0, 1};
     e.cylinders.push_back(cone);
   }
   foxglove::messages::LinePrimitive line;

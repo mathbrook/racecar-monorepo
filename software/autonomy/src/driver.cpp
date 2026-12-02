@@ -9,6 +9,7 @@ namespace {
 
 constexpr double kEarthRadius = 6'371'008.8;  // kmslap/events/track.py, as Track::to_lat_lon
 constexpr double kDeg = 180.0 / std::numbers::pi;
+constexpr double kStopped = 0.3;  // m/s: at a standstill, as far as finishing goes
 
 }  // namespace
 
@@ -37,7 +38,14 @@ DriveCommand Driver::step(double t, bool driving, const ksu_daq::sim::DriverObs&
     return out;
   }
   const ksu_daq::sim::DriverCommand cmd = follower_(t, obs);
-  if (follower_.laps_done() >= laps_) {
+  // Done: a lap's after its laps; a DV event's line (open) once past the finish and stopped,
+  // the plan having braked it to a stop in the event's stop zone, or at the line's end
+  const auto& plan = follower_.plan();
+  const size_t i = follower_.index();
+  const bool done = plan.closed ? follower_.laps_done() >= laps_
+                                : (plan.s[i] >= plan.s_finish && std::hypot(obs.vx, obs.vy) < kStopped) ||
+                                      i + 1 >= plan.s.size();
+  if (done) {
     finished_ = true;
     return step(t, driving, obs);
   }
