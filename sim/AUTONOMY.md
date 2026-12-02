@@ -339,4 +339,16 @@ where the stub actuators live with the Cascadia and ACU models.
   makes no torque. The hardware not on CAN yet comes in through `VCU::dv_hardware`. Test
   cases run missions through the whole firmware over CAN.
 - Diagrams: `firmware/vcu/docs/driverless.md` (mermaid, kept up to date as this goes).
-- Next: the plant's stub actuators and remote stop, setting `dv_hardware` from the sim.
+- The stub actuators and remote stop, in the plant (`software/daq`
+  `ksu_daq/sim/dv_hardware.hpp`, unit tested):
+  - The hardware: the steering, the DSB, the EBS with its startup check, the remote stop,
+    and the DSMS and mission switch, with faults as flags.
+  - How they reach the VCU: `vcu_dv_actuators` (0xD0, inverter bus) carries its commands,
+    and two sim-only frames on `vcan_sim` carry the rest: the hardware's state in, the
+    VCU's pins out.
+  - The run: `big-sim --mission NAME [--go-after S] [--stop-at S]`. Checked by hand: a run
+    reaches Ready, and Stop opens the circuit and the EBS brakes within 100 ms.
+- Next: the autonomy stack's first driver. Autodrive's path follower moves out of the
+  plant into `software/autonomy`, on the true pose and the known track, over
+  `dv_drive_command`. Then the DV tracks, and `big-sim --mission` checking each mission
+  to Finished.

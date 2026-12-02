@@ -168,9 +168,9 @@ unavailable. With the relay closed, that's an Emergency.
 
 ## Not done yet
 
-- **The stack's steering and brake requests.** In Driving, `dv_drive_command`'s torque is
-  used; its steering angle and brake pressure aren't yet. They come with their actuators.
-- **The DV start sequence.** For now the TS goes active the manual way, with the RTD button.
+- **The DV start sequence.** For now the TS goes active the manual way, with the RTD
+  button. In the big sim, the plant still presses it.
 - **The hardware's own signals.** The DSMS, the mission switch, the EBS, the DSB, the
-  remote stop and the steering arrive through `VCU::dv_hardware`. The sim's stub
-  actuators (sim/AUTONOMY.md) will set them first, then the board's pins and CAN.
+  remote stop and the steering arrive through `VCU::dv_hardware`. In the big sim, the
+  plant's stubs set it over `SIM_DV_INPUTS`. On the car, it'll be the board's pins and
+  the actuators' CAN, once they're designed.

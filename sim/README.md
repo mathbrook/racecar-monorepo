@@ -20,6 +20,26 @@ PlayStation pad) back to the start. A DualSense (PS5) works as it is: its axes a
 plant's defaults. The VCU's rules apply, so throttle over 25% with the brake on cuts the
 torque until the throttle is back under 5% (EV.4.7).
 
+### Driverless
+
+    nix run .#big-sim -- --mission ebs-test --stop-at 20      # Ready, then the remote stop
+    nix run .#big-sim -- --mission acceleration --gamepad     # Go and Stop from the pad
+
+`--mission NAME` is a driverless run with nobody in the car. The plant plays the
+Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.hpp`):
+- **The DSO:** switches the DSMS on and selects NAME.
+- **The hardware:** the DSB holds pressure and the EBS arms, then the VCU closes the DV
+  relay.
+- **The remote stop:** Go is pressed once the light's been steady yellow (Ready) for
+  `--go-after` seconds (default 6). Stop is pressed at `--stop-at`. On a gamepad, button 0
+  is Go and button 2 is Stop.
+- **The car:** the steering is the actuator's, the brakes the DSB's or the EBS's.
+
+How they talk to the VCU: `firmware/vcu/docs/driverless.md`. There's no autonomy stack yet,
+so a run gets to Ready and the VCU rightly ignores Go. The remote stop then opens the
+circuit, the EBS brakes, and the light flashes blue (Emergency). The plant's
+`/plant/state` has the hardware's state under `dv`.
+
 To watch it, open Foxglove and connect to `ws://localhost:8770` (Open connection, Foxglove
 WebSocket), then Layout, Import from file: `sim/big-sim.layout.json`. You get a chase camera
 on the car, the whole track from above, the car on a satellite map (the track sits at its
@@ -38,7 +58,7 @@ be watched the same way.
 | Process | From | Plays |
 |---|---|---|
 | `vcu-sil --driver vcan_sim` | `firmware/vcu` (`.#sil`) | the VCU: its firmware as a Linux program |
-| `ksu_daq_plant --to-vcu vcan_sim` | `software/daq` | the car's physics (kmslap's double-track model), the inverter's feedback, the driver (autodrive or a gamepad), and the dash's RTD button |
+| `ksu_daq_plant --to-vcu vcan_sim` | `software/daq` | the car's physics (kmslap's double-track model), the inverter's feedback, the driver (autodrive or a gamepad), and the dash's RTD button; with `--mission`, the Driverless System's stub hardware instead of a driver |
 | `ksu_daq_bms_sim --acu` | `software/daq` | the pack and its Orion BMS, and the ACU (always healthy) |
 | `ksu_daq_control` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor |
 | `ksu_daq` | `software/daq` | the logger |

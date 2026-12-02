@@ -20,6 +20,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
+                   [--mission NAME [--go-after SEC] [--stop-at SEC]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -31,6 +32,13 @@ writeShellApplication {
       --laps N       autodrive N laps, then stop: exit 0 if they were clean (the VCU ready
                      to drive and staying so, no cones, every lap inside --lap-window)
       --lap-window MIN:MAX  the lap times --laps accepts, s
+      --mission NAME a driverless run, nobody driving: the DSMS on and NAME on the mission
+                     switch (inspection, ebs-test, acceleration, skidpad, autocross,
+                     trackdrive), the stub actuators and remote stop (firmware/vcu
+                     docs/driverless.md). A gamepad is then only the remote stop: button 0
+                     Go, button 2 Stop
+      --go-after SEC press Go once the VCU's been Ready this long (default 6; 0: gamepad only)
+      --stop-at SEC  press Stop SEC into the run
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
     Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
@@ -44,6 +52,8 @@ writeShellApplication {
     duration=0
     laps=0
     lap_window=""
+    mission=""
+    dv_args=()
     args=("$@")
     while (( $# )); do
       case "$1" in
@@ -53,11 +63,17 @@ writeShellApplication {
         --for) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage; duration=$2; shift 2 ;;
         --laps) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || usage; laps=$2; shift 2 ;;
         --lap-window) [[ $# -ge 2 ]] || usage; lap_window=$2; shift 2 ;;
+        --mission) [[ $# -ge 2 ]] || usage; mission=$2; shift 2 ;;
+        --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
         *) usage ;;
       esac
     done
-    if (( laps )) && [[ -n $pad ]]; then
-      echo "--laps is for autodrive, not with --gamepad" >&2
+    if (( laps )) && [[ -n $pad || -n $mission ]]; then
+      echo "--laps is for autodrive, not with --gamepad or --mission" >&2
+      exit 1
+    fi
+    if (( ''${#dv_args[@]} )) && [[ -z $mission ]]; then
+      echo "--go-after and --stop-at are for --mission" >&2
       exit 1
     fi
 
@@ -97,7 +113,10 @@ writeShellApplication {
     plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim)
     if [[ -n $pad ]]; then
       plant_args+=(--gamepad "$pad")
-    else
+    fi
+    if [[ -n $mission ]]; then
+      plant_args+=(--mission "$mission" "''${dv_args[@]}")
+    elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)
     fi
     plant_args+=(--record "$dir/recordings/plant_$(date +%Y-%m-%d_%H-%M-%S).mcap")
