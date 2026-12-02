@@ -1,0 +1,334 @@
+"""The FSAE Driverless 2026 tracks (sim/AUTONOMY.md, step 2): acceleration and skidpad from
+the rules' layouts, and autocross courses generated within DD.4.4.1. Each is the course's
+cones, coloured by DD.1.1, and the line the car drives from where it's staged to where it
+must have stopped, with the timing lines on it.
+
+The layouts (FSAE Rules 2024, which the DV supplement's "setup per D.9.1 / D.10.1" points
+at; the 2026 main rules weren't to hand):
+  - Acceleration (D.9.1, DD.4.2): 75 m from the starting line to the finish line, at least
+    4.9 m wide between the cones' inner edges, cones about every 6 m. Staged with the
+    car's foremost part 0.30 m behind the starting line; stopped within 75 m past the
+    finish, in the exit lane.
+  - Skidpad (D.10.1, DD.4.3): two pairs of concentric circles in a figure of eight, centres
+    18.25 m apart, inner circles 15.25 m and outer 21.25 m across, the 3 m path between.
+    The line between the centres is the start/stop line; the entry and exit lanes are
+    3 m wide, tangent where the circles meet. 17 cones inside each inner circle (DD.4.3.1)
+    and 13 outside each outer. Run (D.10.2.3): in perpendicular, two laps of the right
+    circle, two of the left, out the same way. Staged 15 m from the starting line; stopped
+    within 25 m past the finish.
+  - Autocross (DD.4.4): one lap of 200-500 m, straights at most 80 m, at least 3 m wide,
+    turns down to a 9 m diameter. Staged with the front wheels 6 m behind the starting
+    line; stopped within 30 m past the finish, on the track.
+
+Cone colours (DD.1.1): blue on the car's left, yellow on its right, small orange for the
+entry and exit lanes, large orange before and after the start, finish and timing lines.
+Cone positions are their centres. Small cones are 228 mm square at the base (DD.1.3.2).
+"""
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.interpolate import splev, splprep
+
+from kmslap.driving.paths import Path
+
+SMALL_CONE_BASE = 0.228     # m, DD.1.3.2
+LARGE_CONE_BASE = 0.285
+BLUE, YELLOW, ORANGE, ORANGE_LARGE = "blue", "yellow", "orange", "orange_large"
+
+ACCEL_LENGTH = 75.0         # m, start to finish (D.9.1.1)
+ACCEL_WIDTH = 4.9           # m, between the cones' inner edges (D.9.1.2)
+ACCEL_CONE_STEP = 6.0       # m, about (D.9.1.3)
+ACCEL_STAGE = 0.30          # m, foremost part behind the starting line (DD.4.2.2)
+ACCEL_STOP = 75.0           # m past the finish (DD.4.2.4)
+
+SKIDPAD_CENTRES = 18.25     # m apart (D.10.1.1)
+SKIDPAD_INNER = 15.25 / 2   # m, radii
+SKIDPAD_OUTER = 21.25 / 2
+SKIDPAD_LANE = 3.0          # m wide (D.10.1.3)
+SKIDPAD_INNER_CONES = 17    # DD.4.3.1
+SKIDPAD_OUTER_CONES = 13    # D.10.1.2
+SKIDPAD_STAGE = 15.0        # m, foremost part from the starting line (DD.4.3.2)
+SKIDPAD_STOP = 25.0         # m past the finish (DD.4.3.4)
+
+AUTOX_LENGTH = (200.0, 500.0)   # m, a lap (DD.4.4.1)
+AUTOX_MAX_STRAIGHT = 80.0       # m
+AUTOX_MIN_WIDTH = 3.0           # m
+AUTOX_MIN_RADIUS = 4.5          # m, the centreline: a 9 m turning diameter
+AUTOX_STAGE = 6.0               # m, front wheels behind the starting line (DD.4.4.3)
+AUTOX_STOP = 30.0               # m past the finish (DD.4.4.4)
+STRAIGHT_K = 1 / 100.0          # 1/m: flatter than this counts as straight
+
+
+@dataclass
+class Cone:
+    x: float
+    y: float
+    color: str
+    role: str = "course"    # course, lane (entry and exit), timing
+
+
+@dataclass
+class TimingLine:
+    """A line across the track: its two ends, and where along the driven line the car
+    crosses it (each time, for skidpad's start/stop line)."""
+    name: str
+    a: tuple
+    b: tuple
+    s: list
+
+
+@dataclass
+class DvTrack:
+    """A DV event's course: its cones, and the line the car drives (open, from where it's
+    staged to where it must have stopped), with the track's width either side of it."""
+    name: str
+    kind: str                   # acceleration, skidpad, autocross
+    line: Path
+    w_left: np.ndarray
+    w_right: np.ndarray
+    cones: list[Cone]
+    lines: list[TimingLine]
+    s_finish: float             # along the line: the finish
+    stop_within: float          # m past the finish the car must have stopped by
+    note: str = ""
+    lap: Path | None = field(default=None)  # autocross: the closed course itself
+
+    @property
+    def s_stop(self) -> float:
+        return self.s_finish + self.stop_within
+
+
+def nose_ahead(car) -> float:
+    """m from the car's centre of gravity (where the plant puts it) to its foremost part."""
+    return (1 - car.front_weight) * car.wheelbase + car.overhang_front
+
+
+def front_axle_ahead(car) -> float:
+    return (1 - car.front_weight) * car.wheelbase
+
+
+def _normals(path: Path):
+    return -np.sin(path.heading), np.cos(path.heading)
+
+
+def _edge_cones(path: Path, offset: float, color: str, step: float, s0: float, s1: float,
+                role: str = "course") -> list[Cone]:
+    """Cones `offset` to the left (- right) of the line, about every `step` m from s0 to s1."""
+    n = max(math.ceil((s1 - s0) / step), 1)
+    nx, ny = _normals(path)
+    out = []
+    for s in np.linspace(s0, s1, n + 1):
+        x = np.interp(s, path.s, path.x) + offset * np.interp(s, path.s, nx)
+        y = np.interp(s, path.s, path.y) + offset * np.interp(s, path.s, ny)
+        out.append(Cone(float(x), float(y), color, role))
+    return out
+
+
+def _timing_cones(x: float, y: float, heading: float, half_width: float) -> list[Cone]:
+    """Large orange cones before and after a line across the track at (x, y)."""
+    out = []
+    cx, cy = math.cos(heading), math.sin(heading)
+    nx, ny = -cy, cx
+    for along in (-0.5, 0.5):
+        for side in (-1, 1):
+            out.append(Cone(x + along * cx + side * half_width * nx, y + along * cy + side * half_width * ny,
+                            ORANGE_LARGE, "timing"))
+    return out
+
+
+def acceleration(car) -> DvTrack:
+    """Along +x: the starting line at x = 0, the finish at 75 m, the exit lane to 150 m.
+    The line starts where the car's staged."""
+    half = ACCEL_WIDTH / 2 + SMALL_CONE_BASE / 2      # to the cone centres
+    x0 = -ACCEL_STAGE - nose_ahead(car)
+    end = ACCEL_LENGTH + ACCEL_STOP + 10.0
+    line = Path.from_segments([("straight", end - x0)], start=(x0, 0.0), step=0.5)
+    s_start, s_finish = -x0, ACCEL_LENGTH - x0
+    cones = (_edge_cones(line, half, BLUE, ACCEL_CONE_STEP, s_start, s_finish)
+             + _edge_cones(line, -half, YELLOW, ACCEL_CONE_STEP, s_start, s_finish)
+             + _edge_cones(line, half, ORANGE, ACCEL_CONE_STEP, s_finish + ACCEL_CONE_STEP, s_finish + ACCEL_STOP,
+                           "lane")
+             + _edge_cones(line, -half, ORANGE, ACCEL_CONE_STEP, s_finish + ACCEL_CONE_STEP,
+                           s_finish + ACCEL_STOP, "lane")
+             + _timing_cones(0.0, 0.0, 0.0, half + 0.5) + _timing_cones(ACCEL_LENGTH, 0.0, 0.0, half + 0.5))
+    n = len(line.s)
+    return DvTrack("dv_acceleration", "acceleration", line, np.full(n, half), np.full(n, half), cones,
+                   [TimingLine("start", (0.0, half), (0.0, -half), [s_start]),
+                    TimingLine("finish", (ACCEL_LENGTH, half), (ACCEL_LENGTH, -half), [s_finish])],
+                   s_finish, ACCEL_STOP, "FSAE D.9.1 and DV DD.4.2")
+
+
+def skidpad(car) -> DvTrack:
+    """The figure of eight with its circles' centres at (0, +-9.125): they meet at the
+    origin, where the start/stop line runs between the centres (x = 0). In along +x, two
+    laps clockwise round the right circle (centre (0, -9.125)), two anticlockwise round
+    the left, out along +x."""
+    r = (SKIDPAD_INNER + SKIDPAD_OUTER) / 2          # the driven circle, 9.125 m
+    c = SKIDPAD_CENTRES / 2
+    x0 = -SKIDPAD_STAGE - nose_ahead(car)
+    out_len = SKIDPAD_STOP + 10.0
+    line = Path.from_segments([("straight", -x0), ("arc", r, -720.0), ("arc", r, 720.0), ("straight", out_len)],
+                              start=(x0, 0.0), step=0.25)
+    lap = 2 * math.pi * r
+    s0 = -x0                                          # the start/stop line, first crossing
+    crossings = [s0 + i * lap for i in range(5)]
+    s_finish = crossings[-1]
+
+    cones = []
+    # 17 inside each inner circle, 13 outside each outer. Coloured by the side they're on as
+    # the car drives that circle: clockwise round the right one, its inner cones are on the
+    # car's right (yellow), its outer on its left (blue); the other way round on the left
+    for cy, inner, outer in ((-c, YELLOW, BLUE), (c, BLUE, YELLOW)):
+        for a in np.linspace(0, 2 * math.pi, SKIDPAD_INNER_CONES, endpoint=False):
+            cones.append(Cone(SKIDPAD_INNER * math.cos(a), cy + SKIDPAD_INNER * math.sin(a), inner))
+        # The outer arc away from the middle, its ends clear of the 3 m lanes
+        clear = SKIDPAD_LANE / 2 + SMALL_CONE_BASE
+        sin_end = (c - clear) / SKIDPAD_OUTER
+        end = math.asin(sin_end)
+        if cy < 0:     # below the x axis: from the lane's left end round the bottom to its right
+            arc = np.linspace(math.pi - end, 2 * math.pi + end, SKIDPAD_OUTER_CONES)
+        else:          # above it: from the lane's right end over the top to its left
+            arc = np.linspace(-end, math.pi + end, SKIDPAD_OUTER_CONES)
+        for a in arc:
+            cones.append(Cone(SKIDPAD_OUTER * math.cos(a), cy + SKIDPAD_OUTER * math.sin(a), outer))
+    # The entry and exit lanes, small orange, 3 m wide
+    half = SKIDPAD_LANE / 2 + SMALL_CONE_BASE / 2
+    entry = Path.from_segments([("straight", -x0 - 6.0)], start=(x0, 0.0), step=0.5)
+    cones += _edge_cones(entry, half, ORANGE, 5.0, 0.0, entry.length, "lane")
+    cones += _edge_cones(entry, -half, ORANGE, 5.0, 0.0, entry.length, "lane")
+    exit_ = Path.from_segments([("straight", SKIDPAD_STOP)], start=(6.0, 0.0), step=0.5)
+    cones += _edge_cones(exit_, half, ORANGE, 5.0, 0.0, exit_.length, "lane")
+    cones += _edge_cones(exit_, -half, ORANGE, 5.0, 0.0, exit_.length, "lane")
+    # The start/stop line: large orange before and after it, at the lane's edges
+    cones += _timing_cones(0.0, 0.0, 0.0, half + 0.3)
+
+    n = len(line.s)
+    w = np.full(n, SKIDPAD_LANE / 2)
+    return DvTrack("dv_skidpad", "skidpad", line, w, w.copy(), cones,
+                   [TimingLine("start/stop", (0.0, c), (0.0, -c), crossings)],
+                   s_finish, SKIDPAD_STOP, "FSAE D.10.1-2 and DV DD.4.3")
+
+
+def _closed_spline(px, py, step: float = 0.5, smooth: float = 0.0) -> Path:
+    """A periodic spline near the points: within roughly `smooth` m of them (0: through)."""
+    tck, _ = splprep([np.r_[px, px[0]], np.r_[py, py[0]]], s=len(px) * smooth ** 2, per=1)
+    dense = np.linspace(0, 1, 4000, endpoint=False)
+    xs, ys = splev(dense, tck)
+    length = np.hypot(np.diff(xs, append=xs[0]), np.diff(ys, append=ys[0])).sum()
+    u = np.linspace(0, 1, int(length / step), endpoint=False)
+    xs, ys = splev(u, tck)
+    return Path(np.asarray(xs), np.asarray(ys), closed=True)
+
+
+def longest_straight(path: Path, k_straight: float = STRAIGHT_K) -> float:
+    """m: the longest run of a closed path flatter than k_straight."""
+    flat = np.abs(path.k) < k_straight
+    if flat.all():
+        return path.length
+    ds = np.diff(path.s, append=path.length)
+    # Start counting on a bend, so no straight is split by the loop's seam
+    first_bend = int(np.argmin(flat))
+    flat, ds = np.roll(flat, -first_bend), np.roll(ds, -first_bend)
+    best = run = 0.0
+    for f, d in zip(flat, ds):
+        run = run + d if f else 0.0
+        best = max(best, run)
+    return best
+
+
+def min_clearance(path: Path, half_width: float, skip: float = 15.0) -> float:
+    """m: how close any two parts of the course come, edge to edge, ignoring points within
+    `skip` m of each other along it. Negative: the course crosses or overlaps itself."""
+    x, y, s, L = path.x, path.y, path.s, path.length
+    best = math.inf
+    for i in range(0, len(s), 4):
+        d = np.hypot(x - x[i], y - y[i])
+        along = np.abs(s - s[i])
+        along = np.minimum(along, L - along)
+        far = along > skip
+        if far.any():
+            best = min(best, float(d[far].min()) - 2 * half_width)
+    return best
+
+
+def autocross(car, seed: int, width: float = 3.5) -> DvTrack:
+    """A generated course within DD.4.4.1, the same for the same seed: a loop through
+    random control points round a rough circle, kept only if it's 200-500 m, no straight
+    is over 80 m, no turn is tighter than a 9 m diameter, and no two parts come within 3 m
+    of each other. One lap from the starting line, then 30 m to stop in."""
+    if width < AUTOX_MIN_WIDTH:
+        raise ValueError(f"autocross courses are at least {AUTOX_MIN_WIDTH} m wide (DD.4.4.1)")
+    rng = np.random.default_rng(seed)
+    theta = np.linspace(0, 2 * math.pi, 1500, endpoint=False)
+    for _ in range(2000):
+        # The shape: its radius round the centre a sum of a few harmonics, so lobes and bays
+        # (the bends, hairpins and chicanes DD.4.4.1 b asks for) and no cusps
+        r = np.ones_like(theta)
+        for k in range(2, 8):
+            r += rng.uniform(0, 0.45 / math.sqrt(k - 1)) * np.cos(k * theta + rng.uniform(0, 2 * math.pi))
+        if r.min() < 0.25:
+            continue
+        unit = Path(r * np.cos(theta), r * np.sin(theta), closed=True)
+        # ...then its size: scaling divides its curvature, so as small as the tightest turn
+        # (a 9 m diameter) and the lap's length (200-500 m) allow, give or take
+        lo = max(AUTOX_MIN_RADIUS * np.abs(unit.k).max(), (AUTOX_LENGTH[0] + 20) / unit.length)
+        hi = (AUTOX_LENGTH[1] - 20) / unit.length
+        if lo > hi:
+            continue
+        scale = rng.uniform(lo, min(hi, lo * 1.4))
+        loop = _closed_spline(scale * unit.x[::10], scale * unit.y[::10])
+        if np.abs(loop.k).max() > 1 / AUTOX_MIN_RADIUS or not AUTOX_LENGTH[0] <= loop.length <= AUTOX_LENGTH[1]:
+            continue
+        if longest_straight(loop) > AUTOX_MAX_STRAIGHT:
+            continue
+        if min_clearance(loop, width / 2) < 3.0:
+            continue
+        break
+    else:
+        raise RuntimeError(f"no course within the rules from seed {seed}")
+
+    # Anticlockwise, so the left (blue) side is the inside; start on the flattest stretch
+    if np.sum(loop.k) < 0:
+        loop = Path(loop.x[::-1], loop.y[::-1], closed=True)
+    flat = np.convolve(np.abs(np.r_[loop.k, loop.k[:40]]), np.ones(40), "valid")[:len(loop.k)]
+    i0 = int(np.argmin(flat))
+    loop = Path(np.roll(loop.x, -i0), np.roll(loop.y, -i0), closed=True)
+    # Shift so the starting line is at the origin, heading +x
+    h0 = loop.heading[0]
+    c, s_ = math.cos(-h0), math.sin(-h0)
+    dx, dy = loop.x - loop.x[0], loop.y - loop.y[0]
+    loop = Path(dx * c - dy * s_, dx * s_ + dy * c, closed=True)
+
+    # The driven line: from the staging point (the front wheels 6 m behind the line), the lap,
+    # then on round for the stop
+    back = AUTOX_STAGE + front_axle_ahead(car)
+    L = loop.length
+    s_line = np.arange(L - back, L + L + AUTOX_STOP + 10.0, 0.5)
+    xs = np.interp(s_line % L, loop.s, loop.x, period=L)
+    ys = np.interp(s_line % L, loop.s, loop.y, period=L)
+    line = Path(xs, ys)
+    s_start = back
+    s_finish = back + L
+
+    half = width / 2 + SMALL_CONE_BASE / 2
+    cones = []
+    # Cones along each edge, closer in the bends: about 5 m apart on a straight, 2.5 m in
+    # the tightest turns
+    nx, ny = _normals(loop)
+    for side, color in ((1, BLUE), (-1, YELLOW)):
+        s = 0.0
+        while s < L - 1.0:
+            k = abs(np.interp(s, loop.s, loop.k, period=L))
+            s_here = s
+            x = np.interp(s_here, loop.s, loop.x, period=L) + side * half * np.interp(s_here, loop.s, nx, period=L)
+            y = np.interp(s_here, loop.s, loop.y, period=L) + side * half * np.interp(s_here, loop.s, ny, period=L)
+            cones.append(Cone(float(x), float(y), color))
+            s += float(np.clip(5.0 - 2.5 * k * AUTOX_MIN_RADIUS, 2.5, 5.0))
+    cones += _timing_cones(0.0, 0.0, 0.0, half + 0.3)
+
+    n = len(line.s)
+    w = np.full(n, width / 2)
+    return DvTrack(f"dv_autocross_{seed}", "autocross", line, w, w.copy(), cones,
+                   [TimingLine("start/finish", (0.0, half), (0.0, -half), [s_start, s_finish])],
+                   s_finish, AUTOX_STOP, f"generated within DV DD.4.4.1, seed {seed}", lap=loop)

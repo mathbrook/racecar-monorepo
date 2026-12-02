@@ -16,9 +16,45 @@
         "type": "github"
       }
     },
+    "autonomy": {
+      "inputs": {
+        "can": "can",
+        "daq": "daq",
+        "nixpkgs": "nixpkgs",
+        "protos": "protos"
+      },
+      "locked": {
+        "path": "./software/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "./software/autonomy",
+        "type": "path"
+      },
+      "parent": []
+    },
     "can": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": [
+          "autonomy",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "parent": [
+        "autonomy"
+      ]
+    },
+    "can_2": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2"
       },
       "locked": {
         "path": "./protocols/can",
@@ -30,9 +66,9 @@
       },
       "parent": []
     },
-    "can_2": {
+    "can_3": {
       "inputs": {
-        "nixpkgs": "nixpkgs_2"
+        "nixpkgs": "nixpkgs_3"
       },
       "locked": {
         "path": "../../protocols/can",
@@ -47,9 +83,9 @@
         "kms-vcu"
       ]
     },
-    "can_3": {
+    "can_4": {
       "inputs": {
-        "nixpkgs": "nixpkgs_5"
+        "nixpkgs": "nixpkgs_6"
       },
       "locked": {
         "path": "../../protocols/can",
@@ -65,9 +101,9 @@
         "kms-vcu"
       ]
     },
-    "can_4": {
+    "can_5": {
       "inputs": {
-        "nixpkgs": "nixpkgs_10"
+        "nixpkgs": "nixpkgs_11"
       },
       "locked": {
         "path": "../../protocols/can",
@@ -128,10 +164,24 @@
       }
     },
     "daq": {
+      "flake": false,
+      "locked": {
+        "path": "../daq",
+        "type": "path"
+      },
+      "original": {
+        "path": "../daq",
+        "type": "path"
+      },
+      "parent": [
+        "autonomy"
+      ]
+    },
+    "daq_2": {
       "inputs": {
         "can_pkg_flake": "can_pkg_flake",
         "kms-vcu": "kms-vcu",
-        "nixpkgs": "nixpkgs_4"
+        "nixpkgs": "nixpkgs_5"
       },
       "locked": {
         "path": "./software/daq",
@@ -170,7 +220,7 @@
     "data_offload_app": {
       "inputs": {
         "flake-utils": "flake-utils_3",
-        "nixpkgs": "nixpkgs_7"
+        "nixpkgs": "nixpkgs_8"
       },
       "locked": {
         "lastModified": 1758751709,
@@ -276,7 +326,7 @@
     "jetpack": {
       "inputs": {
         "cuda-legacy": "cuda-legacy",
-        "nixpkgs": "nixpkgs_8"
+        "nixpkgs": "nixpkgs_9"
       },
       "locked": {
         "lastModified": 1795137789,
@@ -295,9 +345,9 @@
     },
     "kms-vcu": {
       "inputs": {
-        "can": "can_2",
+        "can": "can_3",
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs_3"
+        "nixpkgs": "nixpkgs_4"
       },
       "locked": {
         "path": "../../firmware/vcu",
@@ -313,9 +363,9 @@
     },
     "kms-vcu_2": {
       "inputs": {
-        "can": "can_3",
+        "can": "can_4",
         "flake-utils": "flake-utils_2",
-        "nixpkgs": "nixpkgs_6"
+        "nixpkgs": "nixpkgs_7"
       },
       "locked": {
         "path": "../../firmware/vcu",
@@ -382,7 +432,7 @@
         "argononed": "argononed",
         "flake-compat": "flake-compat",
         "nixos-images": "nixos-images",
-        "nixpkgs": "nixpkgs_9"
+        "nixpkgs": "nixpkgs_10"
       },
       "locked": {
         "lastModified": 1795462239,
@@ -410,12 +460,28 @@
       },
       "original": {
         "owner": "NixOS",
-        "ref": "nixpkgs-unstable",
+        "ref": "nixos-26.05",
         "repo": "nixpkgs",
         "type": "github"
       }
     },
     "nixpkgs_10": {
+      "locked": {
+        "lastModified": 1795258312,
+        "narHash": "sha256-IEuDsf80ubivfpidbRsIm30HVo7PZIdZt1stRsbaY4Y=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "94c3211b0ee8ba969a3f12eb4aff8ba0f72971dd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.05",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_11": {
       "locked": {
         "lastModified": 1771207753,
         "narHash": "sha256-b9uG8yN50DRQ6A7JdZBfzq718ryYrlmGgqkRm9OOwCE=",
@@ -431,7 +497,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_11": {
+    "nixpkgs_12": {
       "locked": {
         "lastModified": 1795234589,
         "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
@@ -465,6 +531,22 @@
     },
     "nixpkgs_3": {
       "locked": {
+        "lastModified": 1771207753,
+        "narHash": "sha256-b9uG8yN50DRQ6A7JdZBfzq718ryYrlmGgqkRm9OOwCE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "d1c15b7d5806069da59e819999d70e1cec0760bf",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_4": {
+      "locked": {
         "lastModified": 1795234589,
         "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
         "owner": "NixOS",
@@ -479,7 +561,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_4": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1795502373,
         "narHash": "sha256-CiSQ3/bsP5gXG2SQzOgwhqwl9MkBRhQQqJd3YmpaYL4=",
@@ -495,7 +577,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_5": {
+    "nixpkgs_6": {
       "locked": {
         "lastModified": 1771207753,
         "narHash": "sha256-b9uG8yN50DRQ6A7JdZBfzq718ryYrlmGgqkRm9OOwCE=",
@@ -511,7 +593,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_6": {
+    "nixpkgs_7": {
       "locked": {
         "lastModified": 1795234589,
         "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
@@ -527,7 +609,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_7": {
+    "nixpkgs_8": {
       "locked": {
         "lastModified": 1758589230,
         "narHash": "sha256-zMTCFGe8aVGTEr2RqUi/QzC1nOIQ0N1HRsbqB4f646k=",
@@ -543,7 +625,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_8": {
+    "nixpkgs_9": {
       "locked": {
         "lastModified": 1782535326,
         "narHash": "sha256-ZeRxu4yn6shd3SNF5ZUQb4r7BaVo1zBKMjRhfoNSBmw=",
@@ -554,22 +636,6 @@
       },
       "original": {
         "owner": "nixos",
-        "ref": "nixos-26.05",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
-    "nixpkgs_9": {
-      "locked": {
-        "lastModified": 1795258312,
-        "narHash": "sha256-IEuDsf80ubivfpidbRsIm30HVo7PZIdZt1stRsbaY4Y=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "94c3211b0ee8ba969a3f12eb4aff8ba0f72971dd",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
         "ref": "nixos-26.05",
         "repo": "nixpkgs",
         "type": "github"
@@ -598,10 +664,25 @@
       },
       "parent": []
     },
+    "protos": {
+      "flake": false,
+      "locked": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "autonomy"
+      ]
+    },
     "root": {
       "inputs": {
-        "can": "can",
-        "daq": "daq",
+        "autonomy": "autonomy",
+        "can": "can_2",
+        "daq": "daq_2",
         "nixpkgs": [
           "daq",
           "nixpkgs"
@@ -672,9 +753,9 @@
     },
     "vcu": {
       "inputs": {
-        "can": "can_4",
+        "can": "can_5",
         "flake-utils": "flake-utils_4",
-        "nixpkgs": "nixpkgs_11"
+        "nixpkgs": "nixpkgs_12"
       },
       "locked": {
         "path": "./firmware/vcu",

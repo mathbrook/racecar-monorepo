@@ -9,7 +9,7 @@
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
 # accumulator, and for now the ACU too (always healthy). See README.md.
-{ writeShellApplication, iproute2, util-linux, procps, ksu_daq, vcu-sil }:
+{ writeShellApplication, iproute2, util-linux, procps, ksu_daq, ksu_autonomy, vcu-sil }:
 
 writeShellApplication {
   name = "big-sim";
@@ -20,6 +20,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
+                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -31,6 +32,16 @@ writeShellApplication {
       --laps N       autodrive N laps, then stop: exit 0 if they were clean (the VCU ready
                      to drive and staying so, no cones, every lap inside --lap-window)
       --lap-window MIN:MAX  the lap times --laps accepts, s
+      --mission NAME a driverless run, nobody driving: the DSMS on and NAME on the mission
+                     switch (inspection, ebs-test, acceleration, skidpad, autocross,
+                     trackdrive), the stub actuators and remote stop (firmware/vcu
+                     docs/driverless.md). A gamepad is then only the remote stop: button 0
+                     Go, button 2 Stop. The stack drives the mission's track: dv_acceleration
+                     (and for ebs-test, inspection), dv_skidpad, dv_autocross_1, ac18
+                     (trackdrive, 10 laps)
+      --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
+      --go-after SEC press Go once the VCU's been Ready this long (default 6; 0: gamepad only)
+      --stop-at SEC  press Stop SEC into the run
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
     Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
@@ -44,6 +55,9 @@ writeShellApplication {
     duration=0
     laps=0
     lap_window=""
+    mission=""
+    track=""
+    dv_args=()
     args=("$@")
     while (( $# )); do
       case "$1" in
@@ -53,11 +67,39 @@ writeShellApplication {
         --for) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage; duration=$2; shift 2 ;;
         --laps) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || usage; laps=$2; shift 2 ;;
         --lap-window) [[ $# -ge 2 ]] || usage; lap_window=$2; shift 2 ;;
+        --mission) [[ $# -ge 2 ]] || usage; mission=$2; shift 2 ;;
+        --track) [[ $# -ge 2 ]] || usage; track=$2; shift 2 ;;
+        --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
         *) usage ;;
       esac
     done
-    if (( laps )) && [[ -n $pad ]]; then
-      echo "--laps is for autodrive, not with --gamepad" >&2
+    if (( laps )) && [[ -n $pad || -n $mission ]]; then
+      echo "--laps is for autodrive, not with --gamepad or --mission" >&2
+      exit 1
+    fi
+    if (( ''${#dv_args[@]} )) && [[ -z $mission ]]; then
+      echo "--go-after and --stop-at are for --mission" >&2
+      exit 1
+    fi
+    if [[ -n $track && -z $mission ]]; then
+      echo "--track is for --mission" >&2
+      exit 1
+    fi
+
+    # Each mission's track, and its lap plan for the stack's driver (kmslap export-dv)
+    stack_laps=1
+    if [[ -n $mission && -z $track ]]; then
+      case "$mission" in
+        acceleration|ebs-test|inspection) track=dv_acceleration ;;
+        skidpad) track=dv_skidpad ;;
+        autocross) track=dv_autocross_1 ;;
+        trackdrive) track=ac18; stack_laps=10 ;;
+        *) echo "--mission: inspection, ebs-test, acceleration, skidpad, autocross or trackdrive" >&2; exit 1 ;;
+      esac
+    fi
+    share=${ksu_daq}/share
+    if [[ -n $track && ! -e $share/tracks/$track.json ]]; then
+      echo "--track $track: no $share/tracks/$track.json" >&2
       exit 1
     fi
 
@@ -97,7 +139,10 @@ writeShellApplication {
     plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim)
     if [[ -n $pad ]]; then
       plant_args+=(--gamepad "$pad")
-    else
+    fi
+    if [[ -n $mission ]]; then
+      plant_args+=(--mission "$mission" --track "$share/tracks/$track.json" "''${dv_args[@]}")
+    elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)
     fi
     plant_args+=(--record "$dir/recordings/plant_$(date +%Y-%m-%d_%H-%M-%S).mcap")
@@ -121,6 +166,11 @@ writeShellApplication {
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
     run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0
+    # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
+    if [[ -n $mission ]]; then
+      run stack ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq --track "$share/tracks/$track.json" \
+        --plan "$share/plans/''${track}_rwd_emrax.json" --laps "$stack_laps"
+    fi
 
     cat >&2 <<EOF
 

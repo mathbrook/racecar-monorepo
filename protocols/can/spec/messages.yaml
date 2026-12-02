@@ -1977,3 +1977,154 @@ messages:
         bits: 0+64
         range: [0, 18446744073709551615]
         doc: ISO-TP frame
+  dv_drive_command:
+    id: 0x12
+    length: 8
+    bus: daq
+    senders: [autonomy]
+    every: 10ms
+    stale_after: 50ms     # while Driving: the VCU opens the DV relay, Emergency (firmware/vcu/docs/driverless.md)
+    protect: {crc8: dv_checksum, counter: dv_counter}
+    doc: 'The autonomy stack''s drive request to the VCU, 100 Hz (sim/AUTONOMY.md). The VCU acts on it
+      only in Driving and within its own limits; reserved bits must be 0'
+    signals:
+      dv_torque_request:
+        bits: 0+16
+        scale: 0.1
+        range: [0.0, 6553.5]
+        unit: Newton-meters
+        doc: Drive torque in place of the pedal's request, at the drivetrain's input (the VCU's units)
+      dv_steering_angle:
+        bits: 16+16
+        signed: true
+        scale: 0.01
+        range: [-327.68, 327.67]
+        unit: deg
+        doc: The front wheels' steer angle to hold (+ left)
+      dv_brake_pressure:
+        bits: 32+8
+        scale: 0.5
+        range: [0.0, 127.5]
+        unit: bar
+        doc: Brake pressure for the DSB to hold
+      dv_mission_finished:
+        bits: 40+1
+        range: [0, 1]
+        unit: bool
+        doc: The stack's mission is done; the VCU brakes and, at a standstill, finishes it
+      dv_counter:
+        bits: 48+4
+        range: [0, 15]
+        doc: Rolling counter, +1 each frame
+      dv_checksum:
+        bits: 56+8
+        range: [0, 255]
+        doc: CRC-8 SAE J1850 over the ID (2 bytes, little endian) and bytes 0-6
+  vcu_dv_status:
+    id: 0xCF
+    length: 8
+    bus: daq
+    senders: [vcu]
+    every: 10ms
+    doc: The Driverless System Status (FSAE DV 2026 DO.1.1) and the VCU's half of a driverless run, 100 Hz
+      (firmware/vcu/docs/driverless.md)
+    signals:
+      vcu_dv_state:
+        bits: 0+3
+        range: [0, 7]
+        choices: {0: 'off', 1: ready, 2: driving, 3: emergency, 4: finished}
+        doc: The Driverless System Status
+      vcu_dv_mission:
+        bits: 3+3
+        range: [0, 7]
+        choices: {0: none, 1: manual, 2: inspection, 3: ebs test, 4: acceleration, 5: skidpad, 6: autocross,
+          7: trackdrive}
+        doc: The mission the switch selects, or the one locked in while the DV relay is closed
+      vcu_dv_reason:
+        bits: 6+4
+        range: [0, 15]
+        choices: {0: none, 1: remote stop, 2: stack silent, 3: dsb fault, 4: steering fault, 5: dsms off,
+          6: mission changed, 7: brake released, 8: ebs triggered}
+        doc: Why the last run went to Emergency, kept until the next run starts
+      vcu_dv_relay_closed:
+        bits: 10+1
+        range: [0, 1]
+        unit: bool
+        doc: The VCU is closing the Driverless System relay
+      vcu_dv_stack_drives:
+        bits: 11+1
+        range: [0, 1]
+        unit: bool
+        doc: The stack's commands go to the actuators
+      vcu_dv_hold_brakes:
+        bits: 12+1
+        range: [0, 1]
+        unit: bool
+        doc: The VCU is holding the DSB's pressure itself
+      vcu_dv_ebs:
+        bits: 13+2
+        range: [0, 3]
+        choices: {0: unavailable, 1: armed, 2: activated}
+        doc: The EBS, as its monitor reports it
+      vcu_dv_dsms:
+        bits: 15+1
+        range: [0, 1]
+        unit: bool
+        doc: The Driverless System Master Switch is on
+      vcu_dv_remote_stop:
+        bits: 16+1
+        range: [0, 1]
+        unit: bool
+        doc: The remote stop has opened the shutdown circuit
+      vcu_dv_go:
+        bits: 17+1
+        range: [0, 1]
+        unit: bool
+        doc: The remote stop's Go button
+      vcu_dv_stack_alive:
+        bits: 18+1
+        range: [0, 1]
+        unit: bool
+        doc: dv_drive_command is fresh and valid
+      vcu_dv_rejected_frames:
+        bits: 24+8
+        range: [0, 255]
+        doc: dv_drive_command frames rejected since boot (stops at 255)
+  vcu_dv_actuators:
+    id: 0xD0
+    length: 8
+    bus: inverter
+    senders: [vcu]
+    every: 10ms
+    stale_after: 50ms     # an actuator that hears nothing stops: the steering idles, the DSB releases
+    protect: {crc8: vcu_dv_actuators_checksum, counter: vcu_dv_actuators_counter}
+    doc: 'The VCU''s commands to the Driverless System''s actuators, 100 Hz (firmware/vcu/docs/driverless.md).
+      The steering is enabled only in Driving (FSAE DV DT.2.1.2); the DSB holds pressure in Driverless Mode
+      until the stack drives. No hardware yet: the big sim''s stub actuators take it'
+    signals:
+      vcu_dv_steering_enable:
+        bits: 0+1
+        range: [0, 1]
+        unit: bool
+        doc: The steering actuator may move; off, it idles so the driver steers
+      vcu_dv_steering_target:
+        bits: 8+16
+        signed: true
+        scale: 0.01
+        range: [-327.68, 327.67]
+        unit: deg
+        doc: The front wheels' steer angle to hold (+ left)
+      vcu_dv_brake_target:
+        bits: 24+8
+        scale: 0.5
+        range: [0.0, 127.5]
+        unit: bar
+        doc: Brake pressure for the DSB to build
+      vcu_dv_actuators_counter:
+        bits: 48+4
+        range: [0, 15]
+        doc: Rolling counter, +1 each frame
+      vcu_dv_actuators_checksum:
+        bits: 56+8
+        range: [0, 255]
+        doc: CRC-8 SAE J1850 over the ID (2 bytes, little endian) and bytes 0-6

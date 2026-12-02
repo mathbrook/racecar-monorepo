@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package ksu.autonomy.v1;
+
+import "ksu/autonomy/v1/header.proto";
+
+// A process saying it's alive, a few times a second.
+message Heartbeat {
+  Header header = 1;
+  // Who: "stack", "plant", "replay"
+  string node = 2;
+  // The build's revision
+  string revision = 3;
+}

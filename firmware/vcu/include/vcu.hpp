@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "accumulator.hpp"
+#include "driverless.hpp"
 #include "drivetrain.hpp"
 #include "freshness.hpp"
 #include "inverter.hpp"
@@ -81,6 +82,8 @@ private:
     ksu::can::Rx<ksu::can::precharge_status> precharge;
     // VectorNav's speed, for the split by axle load and regen
     ksu::can::Rx<ksu::can::vectornav_velocity> vn_velocity;
+    // The autonomy stack's drive request (driverless.hpp)
+    ksu::can::Rx<ksu::can::dv_drive_command> dv_command;
   } in;
   uint8_t torque_mode = 0; // Legacy
 
@@ -131,6 +134,8 @@ private:
     ksu::can::Tx<ksu::can::vcu_traction_control> traction;
     ksu::can::Tx<ksu::can::vcu_pi_status> pi_status;
     ksu::can::Tx<ksu::can::vcu_motor_torque_commands> motor_torque;
+    ksu::can::Tx<ksu::can::vcu_dv_status> dv_status;
+    ksu::can::Tx<ksu::can::vcu_dv_actuators> dv_actuators;
   } out;
 
   state state_last_tick = STARTUP; // To spot transitions in tick()
@@ -144,6 +149,14 @@ public:
   Accumulator *accumulator;
   TractionControl traction;
   PiSupervisor pi;
+  // The Driverless System Status (docs/driverless.md). `dv_hardware`: its
+  // inputs that aren't on CAN yet (the DSMS, the mission switch, the EBS and
+  // DSB, the remote stop, the steering), set by the board or the sim; tick()
+  // fills in the rest (the stack, the TS, the standstill) and keeps the
+  // outputs in `dv_out`
+  dv::DriverlessSystem driverless;
+  dv::Inputs dv_hardware;
+  dv::Outputs dv_out;
 
   canMan *acc_can;
   canMan *inv_can;
@@ -221,6 +234,12 @@ public:
   void send_board_readings_messages();
   void send_traction_control_message();
   void send_pi_status_message();
+  void send_dv_status_message();
+  // The actuators' commands: the stack's while it drives, the VCU's hold
+  // before that, nothing otherwise (docs/driverless.md)
+  void send_dv_actuators_message();
+  // dv_drive_command's torque, held to the drivetrain's most (its units)
+  double dv_torque_request() const;
   // The hub cars: what each motor was sent (vcu_motor_torque_commands)
   void send_motor_torque_message();
   // Which of FL, FR, RL, RR the car has: bit n for vehicle::Position n

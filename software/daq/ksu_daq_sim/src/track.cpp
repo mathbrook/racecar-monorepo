@@ -32,7 +32,7 @@ std::optional<Track> Track::load(const std::string& path, std::string& error) {
     t.closed = j.value("closed", true);
     for (const auto& cone : j.value("cones", nlohmann::json::array())) {
       t.cones.push_back({cone.at("x").get<double>(), cone.at("y").get<double>(), cone.value("side", ""),
-                         cone.value("role", "")});
+                         cone.value("role", ""), cone.value("color", "")});
     }
     t.cone_radius = j.value("cone_radius_m", 0.15);
     const auto origin = j.at("origin_lon_lat").get<std::vector<double>>();
@@ -61,7 +61,9 @@ std::vector<size_t> Track::cones_touching(double x, double y, double psi, double
   std::vector<size_t> out;
   const double c = std::cos(psi), s = std::sin(psi);
   for (size_t i = 0; i < cones.size(); ++i) {
-    if (cones[i].role != "course") {
+    // Every cone that marks the course counts, a DV track's lane and timing cones too (their
+    // penalties include the gates' cones); not ac18's start chute, which isn't on the lap
+    if (cones[i].role == "start chute") {
       continue;
     }
     // The cone in the car's frame, and its distance from the footprint

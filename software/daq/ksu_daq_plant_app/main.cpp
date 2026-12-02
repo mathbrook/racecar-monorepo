@@ -11,10 +11,15 @@
 //   - a Foxglove view: the track (its road, cones and start line) and the car in 3D
 //     (/plant/track, /plant/car, /tf), where it is on the earth for a Map panel (/plant/fix), and
 //     its state (/plant/state); sim/big-sim.layout.json lays them out
+//   - with --mission, the Driverless System's hardware as stubs (ksu_daq/sim/dv_hardware.hpp):
+//     the DSMS and mission switch, the remote stop, the steering actuator, the DSB and the EBS,
+//     talking to the VCU's SIL (firmware/vcu docs/driverless.md). Nobody's in the car: the
+//     steering is the actuator's, the brakes the DSB's or the EBS's
 // The model has no sensor models: what goes out is exact, with only the frames' resolution.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
+#include "ksu_daq/sim/dv_hardware.hpp"
 #include "ksu_daq/sim/gamepad.hpp"
 #include "ksu_daq/sim/plan_follower.hpp"
 #include "ksu_daq/sim/plant_model.hpp"
@@ -62,8 +67,16 @@ using ksu_daq::comms::SocketCanSender;
 using ksu_daq::sim::Gamepad;
 using ksu_daq::sim::PlantModel;
 using ksu_daq::sim::Track;
+namespace dv = ksu_daq::sim::dv;
 
 constexpr double kPi = std::numbers::pi;
+// The brake pressure that makes the car's max_brake_torque: a stand-in until the DSB is
+// designed
+constexpr double kFullBrakeBar = 100;
+// How long the VCU's frames to the stub hardware are trusted: its SIM_VCU_OUTPUTS (10 ms)
+// and vcu_dv_actuators (its stale_after)
+constexpr int64_t kVcuOutputsStaleNs = 100'000'000;
+constexpr int64_t kActuatorsStaleNs = int64_t(ksu::can::vcu_dv_actuators::kStaleAfterMs) * 1'000'000;
 constexpr int64_t kTickNs = 1'000'000;
 constexpr double kPedalMapNm = 230;     // the VCU's pedal map without TC: pedal x the EMRAX's peak
 constexpr double kSteeringWheelMax = 2.0;  // rad of steering wheel at full stick
@@ -86,6 +99,11 @@ struct Options {
   int laps = 0;  // with autodrive: stop after this many, passing or failing
   double lap_min = 0, lap_max = 1e9;
   std::string record;  // an MCAP of the Foxglove channels
+  // Driverless: the mission (none: the driver's car), and the remote stop's scripted presses
+  std::optional<dv::Mission> mission;
+  double go_after = 6;  // press Go once Ready this long (0: only from the gamepad)
+  double stop_at = -1;  // press Stop this long into the run (< 0: never)
+  int go_button = 0, stop_button = 2;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -106,6 +124,13 @@ void usage(const char* program, std::ostream& out) {
       << "                            out, no cones, every lap inside --lap-window\n"
       << "      --lap-window MIN:MAX  the lap times --laps accepts, s\n"
       << "      --record FILE         also write the Foxglove channels to an MCAP\n"
+      << "      --mission NAME        with --to-vcu, a driverless run: the DSMS on and NAME on the\n"
+      << "                            mission switch (inspection, ebs-test, acceleration, skidpad,\n"
+      << "                            autocross, trackdrive), the stub actuators and remote stop\n"
+      << "      --go-after SEC        press Go once the status light's been yellow and steady (Ready)\n"
+      << "                            this long (default 6; 0: only the gamepad's Go button)\n"
+      << "      --stop-at SEC         press Stop SEC into the run\n"
+      << "      --go-button N         (default 0)   --stop-button N (default 2): the remote stop\n"
       << "      --steer-axis N        (default 0)   --throttle-axis N (default 5)\n"
       << "      --brake-axis N        (default 2)   --reset-button N  (default 1: back to the start)\n"
       << "      --plant FILE          the plant layout (default the " KSU_VEHICLE " build's)\n"
@@ -124,7 +149,7 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
-            Host, LapsOpt, LapWindow, Record };
+            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -148,6 +173,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"laps", required_argument, nullptr, LapsOpt},
     {"lap-window", required_argument, nullptr, LapWindow},
     {"record", required_argument, nullptr, Record},
+    {"mission", required_argument, nullptr, MissionOpt},
+    {"go-after", required_argument, nullptr, GoAfter},
+    {"stop-at", required_argument, nullptr, StopAt},
+    {"go-button", required_argument, nullptr, GoButton},
+    {"stop-button", required_argument, nullptr, StopButton},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0},
   };
@@ -184,6 +214,14 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         break;
       }
       case Record: o.record = optarg; break;
+      case MissionOpt:
+        o.mission = dv::mission_from_name(optarg);
+        ok = o.mission.has_value() && *o.mission != dv::Mission::kManual;
+        break;
+      case GoAfter: ok = parse(optarg, o.go_after) && o.go_after >= 0; break;
+      case StopAt: ok = parse(optarg, o.stop_at) && o.stop_at >= 0; break;
+      case GoButton: ok = parse(optarg, o.go_button); break;
+      case StopButton: ok = parse(optarg, o.stop_button); break;
       case 'p': ok = parse(optarg, o.port); break;
       case 'h':
         usage(argv[0], std::cout);
@@ -211,6 +249,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   }
   if (o.laps > 0 && !o.autodrive) {
     std::cerr << argv[0] << ": --laps needs --autodrive\n";
+    exit_code = 2;
+    return std::nullopt;
+  }
+  if (o.mission && (o.to_vcu.empty() || o.autodrive)) {
+    std::cerr << argv[0] << ": --mission needs --to-vcu, and nobody drives: not with --autodrive\n";
     exit_code = 2;
     return std::nullopt;
   }
@@ -419,15 +462,20 @@ foxglove::messages::SceneUpdate track_scene(const Track& track, const ksu_daq::s
   }
 
   for (const auto& c : track.cones) {
+    // A DV track's cones are coloured as the rules have them (DD.1.1), the large orange ones
+    // bigger (285 x 505 mm against 228 x 325). FSAE Michigan's are all orange; blue left and
+    // yellow right read better here
+    const std::string color = !c.color.empty() ? c.color : c.role != "course" ? "orange" : c.side == "left" ? "blue" : "yellow";
+    const bool large = color == "orange_large";
+    const double base = large ? 0.285 : 2 * track.cone_radius, height = large ? 0.505 : 0.32;
     foxglove::messages::CylinderPrimitive cone;
-    cone.pose = foxglove::messages::Pose{foxglove::messages::Vector3{c.x, c.y, 0.16}, foxglove::messages::Quaternion{0, 0, 0, 1}};
-    cone.size = foxglove::messages::Vector3{2 * track.cone_radius, 2 * track.cone_radius, 0.32};
+    cone.pose = foxglove::messages::Pose{foxglove::messages::Vector3{c.x, c.y, height / 2}, foxglove::messages::Quaternion{0, 0, 0, 1}};
+    cone.size = foxglove::messages::Vector3{base, base, height};
     cone.bottom_scale = 1;
     cone.top_scale = 0.15;
-    // FSAE Michigan's cones are orange; blue left and yellow right read better here
-    cone.color = c.role != "course" ? foxglove::messages::Color{1, 0.45, 0, 1}
-                 : c.side == "left" ? foxglove::messages::Color{0.1, 0.3, 1, 1}
-                                    : foxglove::messages::Color{1, 0.85, 0, 1};
+    cone.color = color == "blue"     ? foxglove::messages::Color{0.1, 0.3, 1, 1}
+                 : color == "yellow" ? foxglove::messages::Color{1, 0.85, 0, 1}
+                                     : foxglove::messages::Color{1, 0.45, 0, 1};
     e.cylinders.push_back(cone);
   }
   foxglove::messages::LinePrimitive line;
@@ -578,9 +626,24 @@ int main(int argc, char** argv) {
   std::atomic<uint64_t> vcu_frames{0};
   // Its state machine from vcu_status (sent on every bus), -1 until heard
   std::atomic<int> vcu_state{-1};
+  // Its commands to the Driverless System's actuators: each good vcu_dv_actuators (its CRC and
+  // counter checked, as an actuator would) and when it came
+  ksu::can::Rx<ksu::can::vcu_dv_actuators> actuators_rx;  // the reader's thread only
+  std::atomic<bool> act_steer_enable{false};
+  std::atomic<double> act_steer_deg{0}, act_brake_bar{0};
+  std::atomic<int64_t> act_heard_ns{0};
   SocketCanReader reader(o.inv, [&](const CanFrame& f) {
     if (ksu::can::vcu_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
       vcu_state.store(m.vcu_statemachine_state);
+    }
+    if (!f.extended && f.id == ksu::can::vcu_dv_actuators::kId &&
+        actuators_rx.on_frame(f.data.data(), f.len, uint32_t(monotonic_ns() / 1'000'000)) ==
+            ksu::can::Rx<ksu::can::vcu_dv_actuators>::OK) {
+      const auto& m = actuators_rx.msg;
+      act_steer_enable.store(m.vcu_dv_steering_enable);
+      act_steer_deg.store(m.vcu_dv_steering_target);
+      act_brake_bar.store(m.vcu_dv_brake_target);
+      act_heard_ns.store(monotonic_ns());
     }
 #ifdef KSU_CAN_HAS_M192_Command_Message
     if (ksu::can::M192_Command_Message m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
@@ -592,6 +655,29 @@ int main(int argc, char** argv) {
 #endif
   });
   reader.start();
+
+  // With --mission: the stub hardware, and what the VCU's pins tell it (SIM_VCU_OUTPUTS, from
+  // its SIL on the --to-vcu interface)
+  std::optional<dv::DvHardware> dv_hw;
+  std::atomic<uint8_t> vcu_out0{0}, vcu_out1{0};
+  std::atomic<int64_t> vcu_out_heard_ns{0};
+  std::unique_ptr<SocketCanReader> vcu_out_reader;
+  if (o.mission) {
+    dv_hw.emplace();
+    dv_hw->select(*o.mission);
+    dv_hw->set_dsms(true);
+    vcu_out_reader = std::make_unique<SocketCanReader>(o.to_vcu, [&](const CanFrame& f) {
+      if (!f.extended && f.id == dv::kSimVcuOutputs && f.len == 8) {
+        vcu_out0.store(f.data[0]);
+        vcu_out1.store(f.data[1]);
+        vcu_out_heard_ns.store(monotonic_ns());
+      }
+    });
+    vcu_out_reader->start();
+    spdlog::info("driverless: {} selected, the DSMS on; Go {}{}", dv::mission_name(*o.mission),
+                 o.go_after > 0 ? fmt::format("{:.0f} s after Ready", o.go_after) : "from the gamepad",
+                 o.stop_at >= 0 ? fmt::format(", Stop at {:.0f} s", o.stop_at) : "");
+  }
 #ifndef KSU_CAN_HAS_M192_Command_Message
   if (!o.torque_from_gamepad && !driver) {
     spdlog::warn("ksu_daq_plant: {} has no Cascadia M192 command frame; hub-motor CAN feedback/commands aren't wired yet",
@@ -669,6 +755,12 @@ int main(int argc, char** argv) {
   constexpr uint64_t kReadyWithinTicks = 15'000;
   std::vector<std::string> failures;
   bool finished = false;
+  // Driverless: when the light went steady yellow (-1: it isn't), the buttons held, what was
+  // last logged
+  double ready_since = -1;
+  bool go_held = false, stop_held = false, stop_sent = false;
+  dv::VcuOutputs dv_last_pins;
+  dv::Ebs dv_last_ebs = dv::Ebs::kUnavailable;
   int sig = 0;
   while (!finished && (sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
     next += kTickNs;
@@ -683,9 +775,12 @@ int main(int argc, char** argv) {
     auto& in = plant->inputs();
     double steer = 0, brake = 0, throttle = 0;
     if (pad && pad->poll()) {
-      steer = -pad->axis(o.steer_axis);                   // stick left (negative) steers left (+)
-      brake = (pad->axis(o.brake_axis) + 1) / 2;          // triggers rest at -1
-      throttle = (pad->axis(o.throttle_axis) + 1) / 2;
+      // Driverless, nobody drives: the gamepad is only the remote stop's buttons (below)
+      if (!dv_hw) {
+        steer = -pad->axis(o.steer_axis);                   // stick left (negative) steers left (+)
+        brake = (pad->axis(o.brake_axis) + 1) / 2;          // triggers rest at -1
+        throttle = (pad->axis(o.throttle_axis) + 1) / 2;
+      }
       const bool reset = pad->button(o.reset_button);
       if (reset && !reset_held) {
         start();
@@ -747,6 +842,81 @@ int main(int argc, char** argv) {
         d.dash_button5status = !ready;
         send(*dash, d);
       }
+    }
+
+    // A driverless run: the stub hardware takes the VCU's latest commands, the DSO and the
+    // remote stop press their buttons, and the hardware tells the VCU what it sees. Nobody's in
+    // the car, so the steering is the actuator's (or straight ahead) and the brakes the DSB's
+    // or the EBS's. (Ready to drive still comes from the RTD button above, until the VCU has
+    // the driverless start sequence)
+    if (dv_hw) {
+      const int64_t now_ns = monotonic_ns();
+      const double run_s = double(tick) * 1e-3;
+      const uint8_t out[8] = {vcu_out0.load(), vcu_out1.load(), 0, 0, 0, 0, 0, 0};
+      const dv::VcuOutputs pins =
+          now_ns - vcu_out_heard_ns.load() < kVcuOutputsStaleNs ? dv::decode_vcu_outputs(out) : dv::VcuOutputs{};
+      dv::VcuCommands c;
+      c.relay_closed = pins.relay_closed;
+      c.actuators_fresh = now_ns - act_heard_ns.load() <= kActuatorsStaleNs;
+      c.steering_enable = act_steer_enable.load();
+      c.steering_target_deg = act_steer_deg.load();
+      c.brake_target_bar = act_brake_bar.load();
+
+      // The DSO presses Go once the light's been yellow and steady (Ready) for --go-after, and
+      // again after as long if it's still Ready. Stop at --stop-at. Or the gamepad's buttons
+      const bool steady_yellow = pins.light == dv::Light::kYellow && pins.light_lit;
+      if (!steady_yellow) {
+        ready_since = -1;
+      } else if (ready_since < 0) {
+        ready_since = run_s;
+      }
+      if (o.go_after > 0 && ready_since >= 0 && run_s - ready_since >= o.go_after) {
+        spdlog::info("t {:.2f} s: remote stop: Go", run_s);
+        dv_hw->press_go();
+        ready_since = run_s;
+      }
+      if (o.stop_at >= 0 && !stop_sent && run_s >= o.stop_at) {
+        spdlog::info("t {:.2f} s: remote stop: Stop", run_s);
+        dv_hw->press_stop();
+        stop_sent = true;
+      }
+      if (pad && pad->connected()) {
+        const bool go = pad->button(o.go_button), stop = pad->button(o.stop_button);
+        if (go && !go_held) {
+          spdlog::info("t {:.2f} s: remote stop: Go (gamepad)", run_s);
+          dv_hw->press_go();
+        }
+        if (stop && !stop_held) {
+          spdlog::info("t {:.2f} s: remote stop: Stop (gamepad)", run_s);
+          dv_hw->press_stop();
+        }
+        go_held = go;
+        stop_held = stop;
+      }
+
+      dv_hw->step(1e-3, c);
+      if (tick % 10 == 0) {
+        vcu_inputs->send(dv::kSimDvInputs, false, dv_hw->vcu_inputs().data(), 8);
+      }
+
+      // What changed, for the log: the DV relay, the EBS, the status light's colour
+      if (pins.relay_closed != dv_last_pins.relay_closed) {
+        spdlog::info("t {:.2f} s: the DV relay {}", run_s, pins.relay_closed ? "closed" : "open");
+      }
+      if (pins.light != dv_last_pins.light) {
+        static constexpr const char* kLights[] = {"off", "yellow", "blue"};
+        spdlog::info("t {:.2f} s: the status light {}", run_s, kLights[size_t(pins.light)]);
+      }
+      if (dv_hw->ebs() != dv_last_ebs) {
+        static constexpr const char* kEbs[] = {"unavailable", "armed", "activated"};
+        spdlog::info("t {:.2f} s: the EBS {}", run_s, kEbs[size_t(dv_hw->ebs())]);
+        dv_last_ebs = dv_hw->ebs();
+      }
+      dv_last_pins = pins;
+
+      in[size_t(s->steer)] = dv_hw->steering_engaged() ? dv_hw->steering_deg() * kPi / 180 : 0.0;
+      in[size_t(s->brake_torque)] = std::max(in[size_t(s->brake_torque)],
+                                             std::min(1.0, dv_hw->brake_bar() / kFullBrakeBar) * max_brake);
     }
 
     // Driving a VCU, the car holds where it starts until the VCU first lets it go
@@ -811,6 +981,19 @@ int main(int argc, char** argv) {
       st["pedals"] = {{"throttle", throttle}, {"brake", brake}};
       if (vcu_inputs) {
         st["vcu_state"] = vcu_state.load();
+      }
+      if (dv_hw) {
+        st["dv"] = {{"mission", dv::mission_name(dv_hw->mission())},
+                    {"relay_closed", dv_last_pins.relay_closed},
+                    {"light", int(dv_last_pins.light)},
+                    {"light_lit", dv_last_pins.light_lit},
+                    {"alert_sound", dv_last_pins.alert_sound},
+                    {"ebs", int(dv_hw->ebs())},
+                    {"shutdown_closed", dv_hw->shutdown_closed()},
+                    {"stopped", dv_hw->stopped()},
+                    {"steering_engaged", dv_hw->steering_engaged()},
+                    {"steering_deg", dv_hw->steering_deg()},
+                    {"brake_bar", dv_hw->brake_bar()}};
       }
       if (driver) {
         st["driver"] = {{"pedal", cmd.pedal}, {"brake", cmd.brake}, {"steering_wheel", cmd.steering_wheel},

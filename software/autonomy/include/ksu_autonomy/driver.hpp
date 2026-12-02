@@ -1,0 +1,65 @@
+#pragma once
+
+// The stack's first driver (sim/AUTONOMY.md, step 2): software/daq's path follower (kmslap's,
+// on its lap plan), driving through the VCU. It knows the track, and where the car is from
+// the VectorNav on the DAQ bus, which the sim sends exactly: perfect knowledge, as step 2
+// has it. Step 3 swaps the VectorNav's pose for the stack's own estimate.
+//
+// It drives only while the VCU says so (vcu_dv_status's stack_drives). On a lap plan, after
+// its laps it says the mission is finished and asks for the brakes; the VCU stops the car and
+// finishes it. On a DV event's line (kmslap export-dv: open, from the staging point to past
+// the stop), the plan itself brakes to a stop in the event's stop zone; once past the finish
+// and stopped, it says the mission is finished, and the VCU finishes it.
+
+#include "ksu_daq/sim/plan_follower.hpp"
+
+namespace ksu_autonomy {
+
+// The VectorNav as the car sends it: position, NED velocity, heading clockwise from north,
+// body rates and accelerations (x forward, y right, z down)
+struct VectorNav {
+  double lat_deg = 0, lon_deg = 0;
+  double v_north = 0, v_east = 0;  // m/s
+  double yaw_deg = 0;
+  double yaw_rate = 0;  // rad/s about z (down)
+  double accel_y = 0;   // m/s^2, + right
+};
+
+// The track's frame (x east, y north, m; heading counter-clockwise from east; the body's y
+// left), with its origin where the track says (tracks/<name>.json, an equirectangular
+// projection as kmslap makes it)
+ksu_daq::sim::DriverObs to_track_frame(const VectorNav& vn, double origin_lat_deg, double origin_lon_deg);
+
+// What goes into dv_drive_command
+struct DriveCommand {
+  double torque_nm = 0;  // the VCU's units: what full pedal would ask for
+  double steer_deg = 0;  // the front wheels, + left
+  double brake_bar = 0;
+  bool mission_finished = false;
+};
+
+// Full brake pedal, as pressure: the big sim's kFullBrakeBar (ksu_daq_plant)
+constexpr double kFullBrakeBar = 100;
+
+class Driver {
+ public:
+  // laps: on a lap plan, how many before the mission's done (0: done as soon as it's
+  // driving). An open plan ends itself
+  Driver(ksu_daq::sim::PlanFollower follower, double steer_ratio, int laps)
+      : follower_(std::move(follower)), steer_ratio_(steer_ratio), laps_(laps) {}
+
+  // Every 10 ms. driving: the VCU lets the stack drive. The follower only runs while it does
+  DriveCommand step(double t, bool driving, const ksu_daq::sim::DriverObs& obs);
+
+  bool finished() const { return finished_; }
+  int laps_done() const { return follower_.laps_done(); }
+  const ksu_daq::sim::PlanFollower& follower() const { return follower_; }
+
+ private:
+  ksu_daq::sim::PlanFollower follower_;
+  double steer_ratio_;
+  int laps_;
+  bool finished_ = false;
+};
+
+}  // namespace ksu_autonomy

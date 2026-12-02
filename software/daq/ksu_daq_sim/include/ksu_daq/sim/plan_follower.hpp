@@ -18,8 +18,12 @@ namespace ksu_daq::sim {
 
 struct Plan {
   std::vector<double> s, x, y, heading, k, v, a_target, steer_ff, beta_ff, yaw_ff;
-  double length = 0;  // of the closed loop
+  double length = 0;  // of the closed loop, or the open line
   double lap_time = 0;
+  // A lap (closed), or a line from a start to a stop (open: the DV events' plans, kmslap
+  // export-dv), with where along it the finish is (-1: none given)
+  bool closed = true;
+  double s_finish = -1;
   // follower gains (the plan's follower.gains). lateral: "lqr" (the speed-scheduled LQR below)
   // or "pid" (k_lateral, k_heading, k_yaw), each with the plan's feedforward and the integral
   std::string lateral = "lqr";

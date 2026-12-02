@@ -1,0 +1,185 @@
+# The Driverless System
+
+The VCU's half of a driverless run, to the FSAE Driverless Supplement 2026: the
+Driverless System Status, the Driverless System relay in the shutdown circuit, when the
+autonomy stack may drive, and how a mission finishes. The plan it belongs to is
+[sim/AUTONOMY.md](../../../sim/AUTONOMY.md). The code is `include/driverless.hpp` (the
+state machine, no hardware) and its use in `VCU::tick()`. Tests:
+`test/test_driverless`, each citing the rule it checks.
+
+The VCU stays in charge: the stack asks, the VCU decides. The only way the VCU stops the
+car is to open the DV relay. That opens the shutdown circuit, and the EBS (hardware)
+brakes. So every fault ends the same way: relay open, EBS activated, Emergency.
+
+## The status
+
+DO.1.1.1's flowchart, as `DriverlessSystem::step()` answers it every pass:
+
+```mermaid
+flowchart TD
+    start([each pass]) --> ebs{EBS activated?<br/>opened after the startup check}
+    ebs -- yes --> fin{"mission finished (the VCU ended it),<br/>at a standstill,<br/>not opened by the remote stop,<br/>no Emergency since"}
+    fin -- yes --> F[Finished]
+    fin -- no --> E[Emergency]
+    ebs -- no --> rtd{ready to drive?<br/>Go after 5 s in Ready}
+    rtd -- yes --> D[Driving]
+    rtd -- no --> rdy{"DV relay closed, a DV mission,<br/>DSMS on, EBS armed, DSB good,<br/>TS active, brakes engaged"}
+    rdy -- yes --> R[Ready]
+    rdy -- no --> O[Off]
+```
+
+The same, as the transitions a run goes through:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Off
+    Off --> Ready: DSMS on, DV mission, EBS armed,<br/>DSB good, brakes held, TS active
+    Ready --> Driving: Go, after 5 s in Ready,<br/>the stack alive (DD.3.2.2)
+    Ready --> Emergency: any fault opens the relay
+    Driving --> Finished: the mission done at a standstill,<br/>the VCU opens the relay, EBS activates
+    Driving --> Emergency: any fault, or the remote stop
+    Finished --> Emergency: the remote stop
+    Emergency --> Off: EBS released (deactivation points)
+    Finished --> Off: EBS released
+    Off --> [*]
+```
+
+Two things the flowchart leaves open, and how they're decided here:
+
+- **Finished is only a mission the VCU ended.** If a fault opens the circuit while the car
+  happens to be stopped, that's still Emergency.
+- **Emergency holds until the EBS is released.** Letting go of the remote stop doesn't
+  turn it back into Finished.
+
+The DV relay closes once per DSMS cycle. After an Emergency, the run starts over only once
+the DSMS is off and the EBS released.
+
+## A run
+
+```mermaid
+sequenceDiagram
+    participant DSO
+    participant RES as Remote stop
+    participant VCU
+    participant Stack as Autonomy stack
+    participant EBS as EBS / DSB
+
+    DSO->>VCU: mission switch, DSMS on
+    VCU->>EBS: hold brakes (hold_brakes)
+    EBS-->>VCU: startup check passed (armed), pressure held
+    VCU->>VCU: close the DV relay (mission locked)
+    DSO->>VCU: TS on
+    Note over VCU: Ready (yellow steady)
+    Stack->>VCU: dv_drive_command, 100 Hz
+    Note over VCU: at least 5 s
+    RES->>VCU: Go
+    Note over VCU: Driving (yellow flashing)
+    VCU->>Stack: vcu_dv_status: stack_drives
+    Stack->>VCU: torque, steering, brake requests
+    Stack->>VCU: mission finished
+    VCU->>EBS: hold brakes
+    Note over VCU: at a standstill
+    VCU->>VCU: open the DV relay
+    EBS-->>VCU: activated
+    Note over VCU: Finished (blue steady)
+```
+
+## Faults
+
+Each fault opens the relay. The first cause is kept and sent as `vcu_dv_reason` until the
+next run's relay closes.
+
+| Reason | When |
+|---|---|
+| remote stop | the remote stop opened the circuit |
+| stack silent | while driving, `dv_drive_command` stale (over its `stale_after`, 50 ms), or a bad frame (CRC, counter, reserved bits) |
+| DSB fault | the DSB's monitoring fails (DT.3.1.3) |
+| steering fault | the steering actuator reports a fault while driving |
+| DSMS off | the DSMS switched off with the relay closed |
+| mission changed | the mission switch moved with the relay closed |
+| brake released | the brakes let go before driving |
+| EBS triggered | the EBS activated without the VCU opening the relay (power loss, the TS's own shutdown) |
+
+In Emergency, the status lights flash blue at 2 Hz, and the alert sound plays at 2 Hz,
+50% duty, for 9 s (DT.1.4.2: 1-5 Hz, 8-10 s).
+
+## The torque request
+
+In Driving, the stack's torque takes the pedal's place, and everything after it is the
+same: the brake rule, traction control, the Pi's ceiling, then the drivetrain's power and
+torque limits. With the DSMS on, the pedal never makes torque, because there's no driver
+in Driverless Mode.
+
+```mermaid
+flowchart TD
+    rtd{VCU ready to drive?} -- no --> zero[0]
+    rtd -- yes --> drives{"stack_drives?<br/>(Driving, the relay closed,<br/>not finishing)"}
+    drives -- yes --> stack["dv_drive_command's torque,<br/>held to 0 .. max_request()"]
+    drives -- no --> dsms{DSMS on?}
+    dsms -- yes --> zero
+    dsms -- no --> pedal[the pedal's request]
+    stack --> req[the request]
+    pedal --> req
+    zero --> req
+    req --> brake{"brake pressed?<br/>(regen travel)"}
+    brake -- yes --> regen[no drive torque; regen]
+    brake -- no --> tc[traction control] --> pi["the Pi's ceiling"] --> dt["the drivetrain's limits<br/>(power, torque, motors)"]
+```
+
+The Driverless System steps before the torque is worked out. A stack that's gone quiet,
+or a mission that's finishing, gives no torque from that same pass.
+
+## On CAN
+
+The stack's messages are on the DAQ bus. The actuators' command is on the inverter bus
+(`protocols/can/spec/messages.yaml`):
+
+```mermaid
+flowchart LR
+    stack[Autonomy stack] -- "dv_drive_command 0x12, 100 Hz<br/>torque, steer angle, brake pressure,<br/>mission finished; counter + CRC" --> vcu[VCU]
+    vcu -- "vcu_dv_status 0xCF, 100 Hz<br/>status, mission, reason, relay,<br/>stack_drives, EBS, DSMS, remote stop" --> stack
+    vcu -- "vcu_dv_actuators 0xD0, 100 Hz, inverter bus<br/>steering enable + target, brake target;<br/>counter + CRC" --> act[Steering actuator, DSB]
+    hw[DSMS, mission switch, EBS, DSB,<br/>remote stop, steering] -. "not on CAN yet:<br/>VCU::dv_hardware" .-> vcu
+```
+
+`vcu_dv_actuators` sends:
+- **Steering:** enabled, and the stack's angle (held to ±30°), only while the stack
+  drives.
+- **Brakes:** the stack's pressure while it drives; 20 bar while the VCU holds the brakes;
+  otherwise nothing.
+
+Both numbers are stand-ins until the actuators are designed.
+
+### In the big sim
+
+The hardware isn't designed, so the big sim's stub actuators play it. They talk to the
+VCU's SIL over two sim-only frames on `vcan_sim` (`lib/vcu_sim/sim_inputs.hpp`), next to
+the pedals' frame:
+
+```mermaid
+flowchart LR
+    plant["the plant's stubs<br/>(steering, DSB, EBS, remote stop,<br/>DSMS and mission switch)"] -- "SIM_DV_INPUTS 0x702<br/>vcan_sim" --> sil["vcu-sil<br/>→ VCU::dv_hardware"]
+    sil -- "SIM_VCU_OUTPUTS 0x710<br/>the DV relay, the lights, the sound" --> plant
+    sil -- "vcu_dv_actuators 0xD0<br/>vcan_inv" --> plant
+    plant -- "VectorNav<br/>vcan_daq" --> stack["ksu_autonomy_driver<br/>(software/autonomy)"]
+    stack -- "dv_drive_command 0x12<br/>vcan_daq" --> sil
+    sil -- "vcu_dv_status 0xCF<br/>vcan_daq" --> stack
+```
+
+The stack's first driver, `ksu_autonomy_driver`, is autodrive's path follower on the
+plan's line. It reads where the car is from the VectorNav, which the plant sends exactly:
+perfect knowledge, as step 2 has it. It drives while `vcu_dv_status` says it may. After its
+lap, it sets `dv_mission_finished`, and the VCU brakes the car to a standstill and finishes
+the mission.
+
+If `SIM_DV_INPUTS` goes unheard for 500 ms, everything reads off: the DSMS off and the EBS
+unavailable. With the relay closed, that's an Emergency.
+
+## Not done yet
+
+- **The DV start sequence.** For now the TS goes active the manual way, with the RTD
+  button. In the big sim, the plant still presses it.
+- **The hardware's own signals.** The DSMS, the mission switch, the EBS, the DSB, the
+  remote stop and the steering arrive through `VCU::dv_hardware`. In the big sim, the
+  plant's stubs set it over `SIM_DV_INPUTS`. On the car, it'll be the board's pins and
+  the actuators' CAN, once they're designed.

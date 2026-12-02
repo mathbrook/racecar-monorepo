@@ -20,6 +20,53 @@ PlayStation pad) back to the start. A DualSense (PS5) works as it is: its axes a
 plant's defaults. The VCU's rules apply, so throttle over 25% with the brake on cuts the
 torque until the throttle is back under 5% (EV.4.7).
 
+### Driverless
+
+    nix run .#big-sim -- --mission acceleration               # nobody driving: Go, 75 m, stop
+    nix run .#big-sim -- --mission skidpad                    # two laps right, two left
+    nix run .#big-sim -- --mission autocross                  # a generated course
+    nix run .#big-sim -- --mission autocross --track dv_autocross_2   # another, or ac18
+    nix run .#big-sim -- --mission ebs-test --stop-at 20      # Go, then the remote stop
+    nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
+
+`--mission NAME` is a driverless run with nobody in the car. The plant plays the
+Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.hpp`):
+- **The DSO:** switches the DSMS on and selects NAME.
+- **The hardware:** the DSB holds pressure and the EBS arms, then the VCU closes the DV
+  relay.
+- **The remote stop:** Go is pressed once the light's been steady yellow (Ready) for
+  `--go-after` seconds (default 6). Stop is pressed at `--stop-at`. On a gamepad, button 0
+  is Go and button 2 is Stop.
+- **The car:** the steering is the actuator's, the brakes the DSB's or the EBS's.
+
+How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
+
+Each mission runs on its event's track, built to the rules by kmslap (`kmslap export-dv`,
+`analysis/kmslap/events/dv_tracks.py`):
+
+| Mission | Track | What happens (run by hand) |
+|---|---|---|
+| acceleration (and ebs-test, inspection) | `dv_acceleration`: 75 m, 4.9 m wide, a 75 m exit lane | 22 m/s through the finish, stopped 37 m past it |
+| skidpad | `dv_skidpad`: the figure of eight, 17 cones inside each inner circle | two laps right and two left at about 10 m/s, out the way it came in, stopped 12 m past the line |
+| autocross | `dv_autocross_1` (and `_2`, `_3`): generated, 200-500 m, no turn under a 9 m diameter | a lap in about 35 s within 0.35 m of the line, stopped on the track |
+| trackdrive | `ac18` | 10 laps |
+
+```mermaid
+flowchart LR
+    rules["the rules:<br/>D.9, D.10, DD.4"] --> kmslap["kmslap export-dv<br/>(dv_tracks.py)"]
+    kmslap -- "tracks/dv_*.json<br/>cones by colour, timing lines, stop" --> plant["ksu_daq_plant<br/>(starts the car where<br/>it's staged)"]
+    kmslap -- "plans/dv_*_rwd_emrax.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver"]
+    plant -- VectorNav --> stack
+    stack -- dv_drive_command --> vcu[VCU]
+    vcu -- vcu_dv_status --> stack
+```
+
+The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ
+bus. It knows the track and its plan: perfect knowledge, for now. At Go it drives the line.
+The plan brakes it to a stop in the event's stop zone, then it says the mission's done and
+the VCU goes to Finished (blue). With `--stop-at`, the remote stop ends it in Emergency
+instead (flashing blue). The plant's `/plant/state` has the hardware's state under `dv`.
+
 To watch it, open Foxglove and connect to `ws://localhost:8770` (Open connection, Foxglove
 WebSocket), then Layout, Import from file: `sim/big-sim.layout.json`. You get a chase camera
 on the car, the whole track from above, the car on a satellite map (the track sits at its
@@ -38,7 +85,7 @@ be watched the same way.
 | Process | From | Plays |
 |---|---|---|
 | `vcu-sil --driver vcan_sim` | `firmware/vcu` (`.#sil`) | the VCU: its firmware as a Linux program |
-| `ksu_daq_plant --to-vcu vcan_sim` | `software/daq` | the car's physics (kmslap's double-track model), the inverter's feedback, the driver (autodrive or a gamepad), and the dash's RTD button |
+| `ksu_daq_plant --to-vcu vcan_sim` | `software/daq` | the car's physics (kmslap's double-track model), the inverter's feedback, the driver (autodrive or a gamepad), and the dash's RTD button; with `--mission`, the Driverless System's stub hardware instead of a driver |
 | `ksu_daq_bms_sim --acu` | `software/daq` | the pack and its Orion BMS, and the ACU (always healthy) |
 | `ksu_daq_control` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor |
 | `ksu_daq` | `software/daq` | the logger |
@@ -70,6 +117,9 @@ one (tried 2026-11-29), so it stays a novelty. Everything below is judged by aut
    `vehicle_params/` and `plans/` are kmslap exports committed by hand (`e2296c2`, plans
    `-dirty`). Build them from `analysis/` in Nix, as the DBC is built from `protocols/can`.
 6. **4WD**: the plant only speaks Cascadia; DTI hub motors need their frames.
+
+Past these, autonomy: FSAE Driverless missions on virtual sensors, with nobody driving. Its plan is
+in [AUTONOMY.md](AUTONOMY.md).
 
 ## Progress
 

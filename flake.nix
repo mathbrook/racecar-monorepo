@@ -16,10 +16,11 @@
     vcu.url = "path:./firmware/vcu";
     daq.url = "path:./software/daq";
     os.url = "path:./software/os";
+    autonomy.url = "path:./software/autonomy";
     nixpkgs.follows = "daq/nixpkgs";
   };
 
-  outputs = { nixpkgs, can, vcu, daq, os, ... }:
+  outputs = { nixpkgs, can, vcu, daq, os, autonomy, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -42,11 +43,13 @@
         vcu-sil = vcu.packages.${system}.sil;
         vcu-sil-4wd_dti = vcu.packages.${system}."sil-4wd_dti";
         os-virtual = os.packages.${system}.virtual;
-      } // prefixed "daq" daq.checks.${system};
+      } // prefixed "daq" daq.checks.${system}
+        // prefixed "autonomy" autonomy.checks.${system};
 
       # The VCU's firmware driving the virtual car: `nix run .#big-sim` (sim/README.md)
       packages.${system}.big-sim = pkgs.callPackage ./sim/big-sim.nix {
         inherit (daq.packages.${system}) ksu_daq;
+        inherit (autonomy.packages.${system}) ksu_autonomy;
         vcu-sil = vcu.packages.${system}.sil;
       };
 

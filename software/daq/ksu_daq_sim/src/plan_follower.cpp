@@ -47,6 +47,8 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
     Plan p;
     p.length = j.at("plan").at("line_length_m").get<double>();
     p.lap_time = j.at("plan").value("lap_time_s", 0.0);
+    p.closed = j.at("plan").value("closed", true);
+    p.s_finish = j.at("plan").value("s_finish", -1.0);
     const auto& g = j.at("follower").at("gains");
     p.lateral = g.value("lateral", "lqr");
     if (p.lateral != "lqr" && p.lateral != "pid") {
@@ -150,6 +152,10 @@ std::optional<PlanFollower> PlanFollower::create(Plan plan, const models::Vehicl
 
 // Path.ahead: the first point at least dist past point i, around the loop
 size_t PlanFollower::ahead(size_t i, double dist) const {
+  if (!plan_.closed) {  // an open line stops at its end
+    const double s = std::min(plan_.s[i] + dist, plan_.s.back());
+    return std::min(size_t(std::lower_bound(plan_.s.begin(), plan_.s.end(), s) - plan_.s.begin()), plan_.s.size() - 1);
+  }
   const double rem = pymod(plan_.s[i] + dist, plan_.length);
   return size_t(std::lower_bound(plan_.s.begin(), plan_.s.end(), rem) - plan_.s.begin()) % plan_.s.size();
 }
@@ -158,10 +164,13 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
   const auto& p = plan_;
   const size_t n = p.s.size();
 
-  // The nearest point, searching forward from the last
+  // The nearest point, searching forward from the last (on an open line, to its end)
   size_t best = i_;
   double best_d = INFINITY;
   for (size_t k = 0; k < 200; ++k) {
+    if (!p.closed && i_ + k >= n) {
+      break;
+    }
     const size_t j = (i_ + k) % n;
     const double d = std::hypot(p.x[j] - o.X, p.y[j] - o.Y);
     if (d < best_d) {
@@ -169,7 +178,7 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
       best = j;
     }
   }
-  if (best + n / 2 < i_) {
+  if (p.closed && best + n / 2 < i_) {
     ++laps_done_;
     lap_times_.push_back(t);
   }
