@@ -2090,3 +2090,41 @@ messages:
         bits: 24+8
         range: [0, 255]
         doc: dv_drive_command frames rejected since boot (stops at 255)
+  vcu_dv_actuators:
+    id: 0xD0
+    length: 8
+    bus: inverter
+    senders: [vcu]
+    every: 10ms
+    stale_after: 50ms     # an actuator that hears nothing stops: the steering idles, the DSB releases
+    protect: {crc8: vcu_dv_actuators_checksum, counter: vcu_dv_actuators_counter}
+    doc: 'The VCU''s commands to the Driverless System''s actuators, 100 Hz (firmware/vcu/docs/driverless.md).
+      The steering is enabled only in Driving (FSAE DV DT.2.1.2); the DSB holds pressure in Driverless Mode
+      until the stack drives. No hardware yet: the big sim''s stub actuators take it'
+    signals:
+      vcu_dv_steering_enable:
+        bits: 0+1
+        range: [0, 1]
+        unit: bool
+        doc: The steering actuator may move; off, it idles so the driver steers
+      vcu_dv_steering_target:
+        bits: 8+16
+        signed: true
+        scale: 0.01
+        range: [-327.68, 327.67]
+        unit: deg
+        doc: The front wheels' steer angle to hold (+ left)
+      vcu_dv_brake_target:
+        bits: 24+8
+        scale: 0.5
+        range: [0.0, 127.5]
+        unit: bar
+        doc: Brake pressure for the DSB to build
+      vcu_dv_actuators_counter:
+        bits: 48+4
+        range: [0, 15]
+        doc: Rolling counter, +1 each frame
+      vcu_dv_actuators_checksum:
+        bits: 56+8
+        range: [0, 255]
+        doc: CRC-8 SAE J1850 over the ID (2 bytes, little endian) and bytes 0-6

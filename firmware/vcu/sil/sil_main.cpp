@@ -72,6 +72,18 @@ public:
       inputs.on_frame(m, now_ms);
   }
 
+  // One frame of the SIL's own (sim_inputs.hpp's SIM_VCU_OUTPUTS): dropped
+  // if the interface is busy, the next one's 10 ms behind
+  void send_frame(uint32_t id, const uint8_t data[8]) {
+    can_frame f{};
+    f.can_id = id;
+    f.can_dlc = 8;
+    memcpy(f.data, data, 8);
+    if (write(fd, &f, sizeof(f)) != sizeof(f) && errno != EAGAIN &&
+        errno != ENOBUFS)
+      die("write");
+  }
+
   // Everything the VCU sent this loop, out on the interface
   void send_from(sim::Bus &bus) {
     for (const auto &m : bus.tx)
@@ -207,6 +219,7 @@ int main(int argc, char **argv) {
   size_t transitions_seen = 0;
   uint32_t last_fake = 0;
   bool driver_fresh = false;
+  uint32_t last_outputs = 0;
 
   while (!stop) {
     const uint32_t now = monotonic_ms() - start;
@@ -237,6 +250,13 @@ int main(int argc, char **argv) {
     acc.send_from(car->acc());
     inv.send_from(car->inv());
     daq.send_from(car->daq());
+    // What the VCU's Driverless System pins would do, to the stub hardware
+    if (driver && now - last_outputs >= 10) {
+      uint8_t d[8];
+      sim::encode_outputs(car->vcu.dv_out, d);
+      driver->send_frame(sim::SIM_VCU_OUTPUTS, d);
+      last_outputs = now;
+    }
 
     for (; transitions_seen < car->transitions.size(); transitions_seen++) {
       const auto &t = car->transitions[transitions_seen];

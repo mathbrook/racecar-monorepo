@@ -131,14 +131,40 @@ or a mission that's finishing, gives no torque from that same pass.
 
 ## On CAN
 
-Both messages are on the DAQ bus (`protocols/can/spec/messages.yaml`):
+The stack's messages are on the DAQ bus. The actuators' command is on the inverter bus
+(`protocols/can/spec/messages.yaml`):
 
 ```mermaid
 flowchart LR
     stack[Autonomy stack] -- "dv_drive_command 0x12, 100 Hz<br/>torque, steer angle, brake pressure,<br/>mission finished; counter + CRC" --> vcu[VCU]
     vcu -- "vcu_dv_status 0xCF, 100 Hz<br/>status, mission, reason, relay,<br/>stack_drives, EBS, DSMS, remote stop" --> stack
+    vcu -- "vcu_dv_actuators 0xD0, 100 Hz, inverter bus<br/>steering enable + target, brake target;<br/>counter + CRC" --> act[Steering actuator, DSB]
     hw[DSMS, mission switch, EBS, DSB,<br/>remote stop, steering] -. "not on CAN yet:<br/>VCU::dv_hardware" .-> vcu
 ```
+
+`vcu_dv_actuators` sends:
+- **Steering:** enabled, and the stack's angle (held to ±30°), only while the stack
+  drives.
+- **Brakes:** the stack's pressure while it drives; 20 bar while the VCU holds the brakes;
+  otherwise nothing.
+
+Both numbers are stand-ins until the actuators are designed.
+
+### In the big sim
+
+The hardware isn't designed, so the big sim's stub actuators play it. They talk to the
+VCU's SIL over two sim-only frames on `vcan_sim` (`lib/vcu_sim/sim_inputs.hpp`), next to
+the pedals' frame:
+
+```mermaid
+flowchart LR
+    plant["the plant's stubs<br/>(steering, DSB, EBS, remote stop,<br/>DSMS and mission switch)"] -- "SIM_DV_INPUTS 0x702<br/>vcan_sim" --> sil["vcu-sil<br/>→ VCU::dv_hardware"]
+    sil -- "SIM_VCU_OUTPUTS 0x710<br/>the DV relay, the lights, the sound" --> plant
+    sil -- "vcu_dv_actuators 0xD0<br/>vcan_inv" --> plant
+```
+
+If `SIM_DV_INPUTS` goes unheard for 500 ms, everything reads off: the DSMS off and the EBS
+unavailable. With the relay closed, that's an Emergency.
 
 ## Not done yet
 

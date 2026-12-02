@@ -123,6 +123,8 @@ void VCU::tick(uint32_t now) {
     send_pi_status_message();
   if (out.dv_status.due(now))
     send_dv_status_message();
+  if (out.dv_actuators.due(now))
+    send_dv_actuators_message();
   if (out.motor_torque.due(now) && drivetrain->count() > 1)
     send_motor_torque_message();
   if (out.status.due(now))

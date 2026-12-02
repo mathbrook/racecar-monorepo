@@ -86,6 +86,11 @@ constexpr uint32_t FLASH_HALF_PERIOD_MS = 250; // 2 Hz
 constexpr uint32_t INSPECTION_DRIVE_MS = 26000;
 // At a standstill below this speed, m/s (the VCU's, from VectorNav)
 constexpr double STANDSTILL_SPEED_MS = 0.1;
+// vcu_dv_actuators: the pressure the DSB holds when the VCU holds the
+// brakes, bar, and the most the steering is sent either way, deg at the
+// front wheels. Both stand-ins until the actuators are designed
+constexpr double HOLD_BRAKE_BAR = 20;
+constexpr double STEER_LIMIT_DEG = 30;
 
 // What the VCU knows each pass, from its own inputs, the dash, the remote
 // stop and the stack

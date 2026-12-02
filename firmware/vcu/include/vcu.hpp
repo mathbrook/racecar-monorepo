@@ -135,6 +135,7 @@ private:
     ksu::can::Tx<ksu::can::vcu_pi_status> pi_status;
     ksu::can::Tx<ksu::can::vcu_motor_torque_commands> motor_torque;
     ksu::can::Tx<ksu::can::vcu_dv_status> dv_status;
+    ksu::can::Tx<ksu::can::vcu_dv_actuators> dv_actuators;
   } out;
 
   state state_last_tick = STARTUP; // To spot transitions in tick()
@@ -234,6 +235,9 @@ public:
   void send_traction_control_message();
   void send_pi_status_message();
   void send_dv_status_message();
+  // The actuators' commands: the stack's while it drives, the VCU's hold
+  // before that, nothing otherwise (docs/driverless.md)
+  void send_dv_actuators_message();
   // dv_drive_command's torque, held to the drivetrain's most (its units)
   double dv_torque_request() const;
   // The hub cars: what each motor was sent (vcu_motor_torque_commands)

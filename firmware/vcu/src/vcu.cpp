@@ -681,6 +681,23 @@ void VCU::send_dv_status_message() {
   daq_can->send_controller_message(frame(out.dv_status));
 }
 
+void VCU::send_dv_actuators_message() {
+  auto clamp = [](double v, double lo, double hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  };
+  const auto &cmd = in.dv_command.msg;
+  auto &m = out.dv_actuators.msg;
+  m.vcu_dv_steering_enable = dv_out.stack_drives;
+  m.vcu_dv_steering_target =
+      dv_out.stack_drives ? clamp(cmd.dv_steering_angle, -dv::STEER_LIMIT_DEG,
+                                  dv::STEER_LIMIT_DEG)
+                          : 0.0;
+  m.vcu_dv_brake_target = dv_out.stack_drives ? cmd.dv_brake_pressure
+                          : dv_out.hold_brakes ? dv::HOLD_BRAKE_BAR
+                                               : 0.0;
+  inv_can->send_controller_message(frame(out.dv_actuators));
+}
+
 double VCU::dv_torque_request() const {
   const double nm = in.dv_command.msg.dv_torque_request;
   const double most = drivetrain->max_request();

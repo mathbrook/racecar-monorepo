@@ -6,6 +6,7 @@
 
 #include <driverless.hpp>
 #include <sim_car.hpp>
+#include <sim_inputs.hpp>
 
 using sim::Car;
 
@@ -18,10 +19,13 @@ struct FakeStack {
   bool talking = true;
   bool finished = false;
   double torque_nm = 50;
+  double steer_deg = 0, brake_bar = 0;
   double speed_ms = 0;
 
   void send() {
     tx.msg.dv_torque_request = torque_nm;
+    tx.msg.dv_steering_angle = steer_deg;
+    tx.msg.dv_brake_pressure = brake_bar;
     tx.msg.dv_mission_finished = finished;
     can_message m;
     m.id = ksu::can::dv_drive_command::kId;
@@ -243,4 +247,110 @@ TEST_CASE("the DSMS off: the driver's car, the pedal as before") {
   stack.run(car, 200);
   CHECK(request_nm() > 0);
   CHECK(commanded_nm(car) > 0);
+}
+
+namespace {
+
+struct Actuators {
+  bool steering_enable;
+  double steering_deg, brake_bar;
+};
+
+// The last vcu_dv_actuators, on the inverter bus
+Actuators actuators() {
+  ksu::can::vcu_dv_actuators m;
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN2), &m));
+  return {bool(m.vcu_dv_steering_enable), m.vcu_dv_steering_target,
+          m.vcu_dv_brake_target};
+}
+
+} // namespace
+
+TEST_CASE("[DT.2.1.2] vcu_dv_actuators: steering only in Driving, the "
+          "brakes held before it") {
+  Car car;
+  FakeStack stack;
+  stack.steer_deg = 12;
+  stack.brake_bar = 7;
+
+  SUBCASE("the DSMS off: nothing") {
+    stack.run(car, 200);
+    const Actuators a = actuators();
+    CHECK_FALSE(a.steering_enable);
+    CHECK(a.brake_bar == 0);
+  }
+  SUBCASE("Ready: the VCU holds the brakes, the steering idles") {
+    stage(car, stack, dv::Mission::SKIDPAD);
+    REQUIRE(car.vcu.dv_out.status == dv::Status::READY);
+    const Actuators a = actuators();
+    CHECK_FALSE(a.steering_enable);
+    CHECK(a.steering_deg == 0);
+    CHECK(a.brake_bar == doctest::Approx(dv::HOLD_BRAKE_BAR));
+  }
+  SUBCASE("Driving: the stack's, the steering held to its limit") {
+    driving(car, stack);
+    stack.run(car, 100);
+    Actuators a = actuators();
+    CHECK(a.steering_enable);
+    CHECK(a.steering_deg == doctest::Approx(12).epsilon(0.01));
+    CHECK(a.brake_bar == doctest::Approx(7).epsilon(0.01));
+    stack.steer_deg = -90;
+    stack.run(car, 100);
+    a = actuators();
+    CHECK(a.steering_deg == doctest::Approx(-dv::STEER_LIMIT_DEG));
+
+    // Finishing: the steering idles, the VCU holds the brakes
+    stack.finished = true;
+    stack.run(car, 100);
+    a = actuators();
+    CHECK_FALSE(a.steering_enable);
+    CHECK(a.brake_bar == doctest::Approx(dv::HOLD_BRAKE_BAR));
+  }
+}
+
+TEST_CASE("the SIL's Driverless System frames: in to dv_hardware, out the "
+          "VCU's pins") {
+  Car car;
+  sim::SimInputs inputs;
+  dv::Inputs hw;
+  hw.mission = dv::Mission::AUTOCROSS;
+  hw.dsms_on = true;
+  hw.dsb_ok = true;
+  hw.brakes_engaged = false;
+  hw.go = true;
+  hw.remote_stop = true;
+  hw.steering_ok = false;
+  hw.ebs = dv::Ebs::ARMED;
+  can_message m;
+  m.id = sim::SIM_DV_INPUTS;
+  m.length = 8;
+  sim::encode_dv(hw, m.buf.byte);
+  REQUIRE(inputs.on_frame(m, 1000));
+
+  inputs.apply(car, 1100);
+  const dv::Inputs &got = car.vcu.dv_hardware;
+  CHECK(got.mission == dv::Mission::AUTOCROSS);
+  CHECK(got.dsms_on);
+  CHECK(got.dsb_ok);
+  CHECK_FALSE(got.brakes_engaged);
+  CHECK(got.go);
+  CHECK(got.remote_stop);
+  CHECK_FALSE(got.steering_ok);
+  CHECK(got.ebs == dv::Ebs::ARMED);
+  CHECK_FALSE(inputs.fresh(1100)); // the pedals' frame is its own
+
+  // Not heard for the timeout: all off
+  inputs.apply(car, 1000 + sim::SIM_INPUTS_TIMEOUT_MS + 1);
+  CHECK_FALSE(car.vcu.dv_hardware.dsms_on);
+  CHECK(car.vcu.dv_hardware.ebs == dv::Ebs::UNAVAILABLE);
+
+  dv::Outputs o;
+  o.close_relay = true;
+  o.light = dv::Light::BLUE;
+  o.light_lit = true;
+  o.alert_sound = true;
+  uint8_t d[8];
+  sim::encode_outputs(o, d);
+  CHECK(d[0] == 0x07);
+  CHECK(d[1] == uint8_t(dv::Light::BLUE));
 }
