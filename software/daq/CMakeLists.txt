@@ -74,7 +74,7 @@ target_include_directories(ksu_daq_plant_model PUBLIC plant)
 target_compile_options(ksu_daq_plant_model PRIVATE -O2 -ffp-contract=off -fno-fast-math -w)
 
 add_library(ksu_daq_sim STATIC ksu_daq_sim/src/plant_model.cpp ksu_daq_sim/src/track.cpp ksu_daq_sim/src/gamepad.cpp
-  ksu_daq_sim/src/plan_follower.cpp)
+  ksu_daq_sim/src/plan_follower.cpp ksu_daq_sim/src/dv_hardware.cpp)
 target_include_directories(ksu_daq_sim PUBLIC ksu_daq_sim/include)
 target_link_libraries(ksu_daq_sim PUBLIC ksu_daq_plant_model ksu_daq_models PRIVATE nlohmann_json::nlohmann_json)
 
@@ -110,6 +110,10 @@ if(BUILD_TESTING)
   target_link_libraries(plant_test PRIVATE ksu_daq_sim GTest::gtest_main)
   target_compile_definitions(plant_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
   gtest_discover_tests(plant_test)
+
+  add_executable(dv_hardware_test tests/dv_hardware_test.cpp)
+  target_link_libraries(dv_hardware_test PRIVATE ksu_daq_sim GTest::gtest_main)
+  gtest_discover_tests(dv_hardware_test)
 
   add_executable(socket_can_test tests/socket_can_test.cpp)
   target_link_libraries(socket_can_test PRIVATE ksu_daq_comms GTest::gtest_main)
