@@ -3,7 +3,8 @@
 // the VCU's half of a driverless run: when it closes the Driverless System
 // relay in the shutdown circuit, when the stack may drive, when a mission is
 // finished, and what the status lights and the alert sound show.
-// sim/AUTONOMY.md has the plan; tests cite the rule they check.
+// docs/driverless.md has the diagrams, sim/AUTONOMY.md the plan; tests cite
+// the rule they check.
 //
 // The VCU stays in charge: the stack asks, this decides. Its only way to stop
 // the car is the relay: opening it opens the shutdown circuit, and the EBS
@@ -61,7 +62,7 @@ enum class Ebs : uint8_t {
 enum class Reason : uint8_t {
   NONE = 0,
   REMOTE_STOP = 1,     // the remote stop opened the circuit
-  STACK_SILENT = 2,    // the stack stopped sending while driving
+  STACK_SILENT = 2,    // while driving, the stack's commands stale or bad
   DSB_FAULT = 3,       // the DSB's monitoring failed
   STEERING_FAULT = 4,
   DSMS_OFF = 5,        // the DSMS switched off with the relay closed
@@ -83,6 +84,8 @@ constexpr uint32_t FLASH_HALF_PERIOD_MS = 250; // 2 Hz
 // DO.1.3.2: the inspection mission goes to Finished 25-30 s after Go. The
 // stack's drive ends here; Finished follows once the drivetrain stops
 constexpr uint32_t INSPECTION_DRIVE_MS = 26000;
+// At a standstill below this speed, m/s (the VCU's, from VectorNav)
+constexpr double STANDSTILL_SPEED_MS = 0.1;
 
 // What the VCU knows each pass, from its own inputs, the dash, the remote
 // stop and the stack

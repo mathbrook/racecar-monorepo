@@ -331,5 +331,10 @@ where the stub actuators live with the Cascadia and ACU models.
   Emergency holds until the EBS is released, and the relay closes once per DSMS cycle.
 - Inputs and outputs are plain structs, not wired into `VCU` or CAN yet. 29 native test
   cases against a small bench (the circuit, the EBS, the DSB, the TS), each citing its rule.
-  Next: `dv_status` and `dv_drive_command` in `protocols/can`, then the plant's stub
+  On CAN, in the VCU: `dv_drive_command` (0x12, from the stack, CRC and counter, 50 ms
+  stale) and `vcu_dv_status` (0xCF), on the DAQ bus. The VCU steps the state machine
+  every pass; the hardware not on CAN yet comes in through `VCU::dv_hardware`. Seven more
+  test cases drive a run through the whole firmware over CAN. Diagrams:
+  `firmware/vcu/docs/driverless.md` (mermaid, kept up to date as this goes).
+  Next: the stack's torque in place of the pedal in Driving, then the plant's stub
   actuators and remote stop.

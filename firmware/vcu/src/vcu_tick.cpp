@@ -93,9 +93,27 @@ void VCU::tick(uint32_t now) {
   if (regen_share > 0)
     torque_nm = -regen_share * drivetrain->max_regen_request();
 
+  // The Driverless System Status: the board's and the sim's inputs, plus the
+  // stack's command, the TS and whether the car's stopped (VectorNav's speed;
+  // not stopped while it's quiet)
+  {
+    dv::Inputs dvi = dv_hardware;
+    dvi.stack_alive = in.dv_command.valid(now);
+    dvi.stack_finished =
+        dvi.stack_alive && in.dv_command.msg.dv_mission_finished;
+    dvi.ts_active = current_state == TRACTIVE_SYSTEM_ENERGIZED ||
+                    current_state == TRACTIVE_SYSTEM_ENABLED ||
+                    current_state == READY_TO_DRIVE;
+    dvi.standstill = vn_fresh && vn_speed < dv::STANDSTILL_SPEED_MS &&
+                     vn_speed > -dv::STANDSTILL_SPEED_MS;
+    dv_out = driverless.step(dvi, now);
+  }
+
   // Each of ours when the spec's rate says it's due
   if (out.pi_status.due(now))
     send_pi_status_message();
+  if (out.dv_status.due(now))
+    send_dv_status_message();
   if (out.motor_torque.due(now) && drivetrain->count() > 1)
     send_motor_torque_message();
   if (out.status.due(now))
