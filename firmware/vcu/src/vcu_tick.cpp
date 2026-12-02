@@ -51,17 +51,42 @@ void VCU::tick(uint32_t now) {
   if (updater)
     updater->poll(now);
 
-  // Traction control runs all the time, so its estimates (speed, accel
-  // bias while parked) are ready when the driver is. Only ready to drive
-  // has a torque request for it to work on
-  driver_nm = current_state == READY_TO_DRIVE
-                  ? pedals->get_torque_request(pedals->get_travel(),
-                                               drivetrain->max_request())
-                  : 0.0;
   // The split by axle load needs the car's motion: none if VectorNav's
   // quiet, which leaves it at the static weight
   const bool vn_fresh = in.vn_velocity.fresh(now);
   drivetrain->set_motion(vn_fresh ? vn_speed : 0, vn_fresh ? vn_accel : 0);
+
+  // The Driverless System Status (docs/driverless.md): the board's and the
+  // sim's inputs, plus the stack's command, the TS and whether the car's
+  // stopped (VectorNav's speed; not stopped while it's quiet). Before the
+  // torque: a stack that's gone quiet stops driving this same pass
+  {
+    dv::Inputs dvi = dv_hardware;
+    dvi.stack_alive = in.dv_command.valid(now);
+    dvi.stack_finished =
+        dvi.stack_alive && in.dv_command.msg.dv_mission_finished;
+    dvi.ts_active = current_state == TRACTIVE_SYSTEM_ENERGIZED ||
+                    current_state == TRACTIVE_SYSTEM_ENABLED ||
+                    current_state == READY_TO_DRIVE;
+    dvi.standstill = vn_fresh && vn_speed < dv::STANDSTILL_SPEED_MS &&
+                     vn_speed > -dv::STANDSTILL_SPEED_MS;
+    dv_out = driverless.step(dvi, now);
+  }
+
+  // Traction control runs all the time, so its estimates (speed, accel
+  // bias while parked) are ready when the driver is. Only ready to drive
+  // has a torque request for it to work on: the pedal's, or in Driverless
+  // Mode the stack's while the Driverless System lets it drive, never the
+  // pedal's (no driver). Either way the same limits, traction control and
+  // the Pi's ceiling follow
+  driver_nm = 0.0;
+  if (current_state == READY_TO_DRIVE) {
+    if (dv_out.stack_drives)
+      driver_nm = dv_torque_request();
+    else if (!dv_hardware.dsms_on)
+      driver_nm = pedals->get_torque_request(pedals->get_travel(),
+                                             drivetrain->max_request());
+  }
 
   // Regen (docs/regen.md), on a car with regen brake travel: the brake
   // pedal's share of the most, in ready to drive only. EV.3.3.3: none at
@@ -92,22 +117,6 @@ void VCU::tick(uint32_t now) {
                       drivetrain->max_request());
   if (regen_share > 0)
     torque_nm = -regen_share * drivetrain->max_regen_request();
-
-  // The Driverless System Status: the board's and the sim's inputs, plus the
-  // stack's command, the TS and whether the car's stopped (VectorNav's speed;
-  // not stopped while it's quiet)
-  {
-    dv::Inputs dvi = dv_hardware;
-    dvi.stack_alive = in.dv_command.valid(now);
-    dvi.stack_finished =
-        dvi.stack_alive && in.dv_command.msg.dv_mission_finished;
-    dvi.ts_active = current_state == TRACTIVE_SYSTEM_ENERGIZED ||
-                    current_state == TRACTIVE_SYSTEM_ENABLED ||
-                    current_state == READY_TO_DRIVE;
-    dvi.standstill = vn_fresh && vn_speed < dv::STANDSTILL_SPEED_MS &&
-                     vn_speed > -dv::STANDSTILL_SPEED_MS;
-    dv_out = driverless.step(dvi, now);
-  }
 
   // Each of ours when the spec's rate says it's due
   if (out.pi_status.due(now))

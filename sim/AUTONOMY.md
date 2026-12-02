@@ -329,12 +329,14 @@ where the stub actuators live with the Cascadia and ACU models.
   `dv_status`: the remote stop, the stack going quiet, the DSB, the steering, the DSMS or
   mission switch moving, the brakes letting go, or the EBS activating on its own.
   Emergency holds until the EBS is released, and the relay closes once per DSMS cycle.
-- Inputs and outputs are plain structs, not wired into `VCU` or CAN yet. 29 native test
-  cases against a small bench (the circuit, the EBS, the DSB, the TS), each citing its rule.
-  On CAN, in the VCU: `dv_drive_command` (0x12, from the stack, CRC and counter, 50 ms
-  stale) and `vcu_dv_status` (0xCF), on the DAQ bus. The VCU steps the state machine
-  every pass; the hardware not on CAN yet comes in through `VCU::dv_hardware`. Seven more
-  test cases drive a run through the whole firmware over CAN. Diagrams:
-  `firmware/vcu/docs/driverless.md` (mermaid, kept up to date as this goes).
-  Next: the stack's torque in place of the pedal in Driving, then the plant's stub
-  actuators and remote stop.
+- The state machine is plain inputs and outputs, tested against a small bench (the
+  circuit, the EBS, the DSB, the TS), each test citing its rule.
+- On CAN: `dv_drive_command` (0x12, from the stack, CRC and counter, 50 ms stale) and
+  `vcu_dv_status` (0xCF), on the DAQ bus.
+- In the VCU: it steps the state machine every pass, before the torque. In Driving, the
+  stack's torque replaces the pedal (held to the drivetrain's most), with the same brake
+  rule, traction control, Pi ceiling and limits after it. With the DSMS on, the pedal
+  makes no torque. The hardware not on CAN yet comes in through `VCU::dv_hardware`. Test
+  cases run missions through the whole firmware over CAN.
+- Diagrams: `firmware/vcu/docs/driverless.md` (mermaid, kept up to date as this goes).
+- Next: the plant's stub actuators and remote stop, setting `dv_hardware` from the sim.

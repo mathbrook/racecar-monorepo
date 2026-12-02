@@ -103,6 +103,32 @@ next run's relay closes.
 In Emergency, the status lights flash blue at 2 Hz, and the alert sound plays at 2 Hz,
 50% duty, for 9 s (DT.1.4.2: 1-5 Hz, 8-10 s).
 
+## The torque request
+
+In Driving, the stack's torque takes the pedal's place, and everything after it is the
+same: the brake rule, traction control, the Pi's ceiling, then the drivetrain's power and
+torque limits. With the DSMS on, the pedal never makes torque, because there's no driver
+in Driverless Mode.
+
+```mermaid
+flowchart TD
+    rtd{VCU ready to drive?} -- no --> zero[0]
+    rtd -- yes --> drives{"stack_drives?<br/>(Driving, the relay closed,<br/>not finishing)"}
+    drives -- yes --> stack["dv_drive_command's torque,<br/>held to 0 .. max_request()"]
+    drives -- no --> dsms{DSMS on?}
+    dsms -- yes --> zero
+    dsms -- no --> pedal[the pedal's request]
+    stack --> req[the request]
+    pedal --> req
+    zero --> req
+    req --> brake{"brake pressed?<br/>(regen travel)"}
+    brake -- yes --> regen[no drive torque; regen]
+    brake -- no --> tc[traction control] --> pi["the Pi's ceiling"] --> dt["the drivetrain's limits<br/>(power, torque, motors)"]
+```
+
+The Driverless System steps before the torque is worked out. A stack that's gone quiet,
+or a mission that's finishing, gives no torque from that same pass.
+
 ## On CAN
 
 Both messages are on the DAQ bus (`protocols/can/spec/messages.yaml`):
@@ -116,9 +142,8 @@ flowchart LR
 
 ## Not done yet
 
-- **Using the stack's requests.** In Driving, `dv_drive_command`'s torque, steering and brake
-  requests aren't used yet. The torque should replace the pedal within the VCU's limits;
-  steering and the DSB come with their actuators.
+- **The stack's steering and brake requests.** In Driving, `dv_drive_command`'s torque is
+  used; its steering angle and brake pressure aren't yet. They come with their actuators.
 - **The DV start sequence.** For now the TS goes active the manual way, with the RTD button.
 - **The hardware's own signals.** The DSMS, the mission switch, the EBS, the DSB, the
   remote stop and the steering arrive through `VCU::dv_hardware`. The sim's stub

@@ -680,3 +680,9 @@ void VCU::send_dv_status_message() {
   m.vcu_dv_rejected_frames = in.dv_command.bad_frames();
   daq_can->send_controller_message(frame(out.dv_status));
 }
+
+double VCU::dv_torque_request() const {
+  const double nm = in.dv_command.msg.dv_torque_request;
+  const double most = drivetrain->max_request();
+  return nm < 0 ? 0 : (nm > most ? most : nm);
+}

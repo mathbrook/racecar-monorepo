@@ -17,10 +17,11 @@ struct FakeStack {
   ksu::can::Tx<ksu::can::dv_drive_command> tx;
   bool talking = true;
   bool finished = false;
+  double torque_nm = 50;
   double speed_ms = 0;
 
   void send() {
-    tx.msg.dv_torque_request = 50;
+    tx.msg.dv_torque_request = torque_nm;
     tx.msg.dv_mission_finished = finished;
     can_message m;
     m.id = ksu::can::dv_drive_command::kId;
@@ -147,4 +148,99 @@ TEST_CASE("a driverless run through the firmware: Ready, Go, Driving") {
     CHECK(s.status == int(dv::Status::FINISHED));
     CHECK(s.reason == int(dv::Reason::NONE));
   }
+}
+
+namespace {
+
+// The torque request the VCU took this pass (the pedal's or the stack's),
+// from vcu_pi_status
+double request_nm() {
+  ksu::can::vcu_pi_status m;
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN3), &m));
+  return m.vcu_pi_driver_torque;
+}
+
+double commanded_nm(Car &car) {
+  Car::InverterCommand cmd{};
+  REQUIRE(car.last_inverter_command(&cmd));
+  return cmd.torque_nm;
+}
+
+// Staged, Go, Driving, rolling
+void driving(Car &car, FakeStack &stack) {
+  stage(car, stack, dv::Mission::AUTOCROSS);
+  stack.run(car, dv::READY_BEFORE_GO_MS);
+  press_go(car, stack);
+  REQUIRE(car.vcu.dv_out.stack_drives);
+  car.vcu.dv_hardware.brakes_engaged = false;
+  stack.speed_ms = 5;
+}
+
+} // namespace
+
+TEST_CASE("Driving: the stack's torque in place of the pedal") {
+  Car car;
+  FakeStack stack;
+  driving(car, stack);
+
+  stack.torque_nm = 40;
+  stack.run(car, 200);
+  CHECK(request_nm() == doctest::Approx(40).epsilon(0.01));
+  CHECK(commanded_nm(car) > 0);
+  CHECK(commanded_nm(car) <= doctest::Approx(40).epsilon(0.01));
+
+  SUBCASE("held to the drivetrain's most") {
+    stack.torque_nm = 6000;
+    stack.run(car, 200);
+    CHECK(request_nm() ==
+          doctest::Approx(car.drivetrain.max_request()).epsilon(0.01));
+  }
+  SUBCASE("the pedal adds nothing") {
+    stack.torque_nm = 0;
+    car.set_throttle(1.0);
+    stack.run(car, 200);
+    CHECK(request_nm() == 0);
+    CHECK(commanded_nm(car) == 0);
+  }
+  SUBCASE("the stack going quiet: no torque from the pass it's stale") {
+    stack.talking = false;
+    uint32_t waited = 0;
+    while (car.vcu.dv_out.stack_drives && waited < 1000) {
+      stack.run(car, 1);
+      waited++;
+    }
+    CHECK(waited <= ksu::can::dv_drive_command::kStaleAfterMs + 10);
+    stack.run(car, 10); // the next request and inverter command out
+    CHECK(request_nm() == 0);
+    CHECK(commanded_nm(car) == 0);
+  }
+  SUBCASE("finished: no torque, whatever the stack asks") {
+    stack.finished = true;
+    stack.run(car, 200);
+    CHECK(request_nm() == 0);
+    CHECK(commanded_nm(car) == 0);
+  }
+}
+
+TEST_CASE("Driverless Mode: no torque from the pedal before Driving") {
+  Car car;
+  FakeStack stack;
+  stage(car, stack, dv::Mission::ACCELERATION);
+  REQUIRE(car.vcu.dv_out.status == dv::Status::READY);
+  REQUIRE(car.vcu.get_current_state() == READY_TO_DRIVE);
+  car.set_throttle(1.0);
+  stack.run(car, 500);
+  CHECK(request_nm() == 0);
+  CHECK(commanded_nm(car) == 0);
+}
+
+TEST_CASE("the DSMS off: the driver's car, the pedal as before") {
+  Car car;
+  FakeStack stack;
+  stack.talking = false;
+  car.drive_to_rtd();
+  car.set_throttle(0.5);
+  stack.run(car, 200);
+  CHECK(request_nm() > 0);
+  CHECK(commanded_nm(car) > 0);
 }

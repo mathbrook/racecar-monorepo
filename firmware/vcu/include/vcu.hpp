@@ -234,6 +234,8 @@ public:
   void send_traction_control_message();
   void send_pi_status_message();
   void send_dv_status_message();
+  // dv_drive_command's torque, held to the drivetrain's most (its units)
+  double dv_torque_request() const;
   // The hub cars: what each motor was sent (vcu_motor_torque_commands)
   void send_motor_torque_message();
   // Which of FL, FR, RL, RR the car has: bit n for vehicle::Position n
