@@ -1,0 +1,127 @@
+"""The FSAE Driverless tracks (kmslap/events/dv_tracks.py) against the rules they're built
+to: each test names its rule."""
+import math
+
+import numpy as np
+import pytest
+
+from kmslap.car.drivetrain import variant
+from kmslap.events import dv_tracks as D
+
+CAR = variant("rwd_emrax")
+
+
+def cones(t, color=None, role=None):
+    return np.array([(c.x, c.y) for c in t.cones
+                     if (color is None or c.color == color) and (role is None or c.role == role)])
+
+
+def point_at(t, s):
+    return np.interp(s, t.line.s, t.line.x), np.interp(s, t.line.s, t.line.y)
+
+
+def test_acceleration_layout_D_9_1():
+    t = D.acceleration(CAR)
+    start, finish = t.lines
+    assert finish.s[0] - start.s[0] == pytest.approx(D.ACCEL_LENGTH, abs=0.01)     # D.9.1.1
+    blue, yellow = cones(t, D.BLUE), cones(t, D.YELLOW)
+    # D.9.1.2: at least 4.9 m between the cones' inner edges; blue on the left
+    gap = blue[:, 1].min() - yellow[:, 1].max() - D.SMALL_CONE_BASE
+    assert gap >= D.ACCEL_WIDTH - 1e-9
+    assert (blue[:, 1] > 0).all() and (yellow[:, 1] < 0).all()
+    # D.9.1.3: about every 6 m
+    assert np.diff(np.sort(blue[:, 0])).max() <= D.ACCEL_CONE_STEP
+    # DD.4.2.2: the car's nose 0.30 m behind the starting line
+    assert t.line.x[0] + D.nose_ahead(CAR) == pytest.approx(-D.ACCEL_STAGE)
+    # DD.4.2.4: an exit lane (orange) for the 75 m stop, and the line runs past it
+    lane = cones(t, D.ORANGE, "lane")
+    assert lane[:, 0].max() >= D.ACCEL_LENGTH + D.ACCEL_STOP - D.ACCEL_CONE_STEP
+    assert t.s_stop < t.line.length
+    # DD.1.1 d: large orange before and after both lines
+    timing = cones(t, D.ORANGE_LARGE)
+    for x in (0.0, D.ACCEL_LENGTH):
+        assert (np.abs(timing[:, 0] - x - 0.5) < 1e-9).sum() == 2
+        assert (np.abs(timing[:, 0] - x + 0.5) < 1e-9).sum() == 2
+
+
+def test_skidpad_layout_D_10_1():
+    t = D.skidpad(CAR)
+    c = D.SKIDPAD_CENTRES / 2
+    for cy, inner_color in ((-c, D.YELLOW), (c, D.BLUE)):
+        inner = cones(t, inner_color)
+        inner = inner[np.abs(np.hypot(inner[:, 0], inner[:, 1] - cy) - D.SKIDPAD_INNER) < 1e-9]
+        assert len(inner) == D.SKIDPAD_INNER_CONES                                   # DD.4.3.1
+        outer_color = D.BLUE if inner_color == D.YELLOW else D.YELLOW
+        outer = cones(t, outer_color)
+        outer = outer[np.abs(np.hypot(outer[:, 0], outer[:, 1] - cy) - D.SKIDPAD_OUTER) < 1e-9]
+        assert len(outer) == D.SKIDPAD_OUTER_CONES                                   # D.10.1.2
+        # ...on the far side, clear of the 3 m lanes through the middle
+        assert (np.abs(outer[:, 1]) >= D.SKIDPAD_LANE / 2).all()
+    # The driven line: in along +x, and every point on one of the two circles or a lane
+    x, y = t.line.x, t.line.y
+    on_right = np.abs(np.hypot(x, y + c) - (D.SKIDPAD_INNER + D.SKIDPAD_OUTER) / 2) < 0.05
+    on_left = np.abs(np.hypot(x, y - c) - (D.SKIDPAD_INNER + D.SKIDPAD_OUTER) / 2) < 0.05
+    on_lane = np.abs(y) < 0.05
+    assert (on_right | on_left | on_lane).all()
+
+
+def test_skidpad_runs_right_twice_then_left_twice_D_10_2_3():
+    t = D.skidpad(CAR)
+    (line,) = t.lines
+    assert len(line.s) == 5                     # in, and the end of each of four laps
+    lap = 2 * math.pi * 9.125
+    assert np.diff(line.s) == pytest.approx([lap] * 4, abs=0.5)
+    for i, turn in enumerate((-1, -1, 1, 1)):  # right (clockwise) twice, then left
+        mid = (line.s[i] + line.s[i + 1]) / 2
+        k = np.interp(mid, t.line.s, t.line.k)
+        assert np.sign(k) == turn
+        # each lap comes back through the start/stop line at the origin
+        assert np.hypot(*point_at(t, line.s[i + 1])) < 0.2
+    # Out the way it came in (D.10.2.3 f), stopping inside 25 m (DD.4.3.4)
+    assert t.line.heading[-1] % (2 * math.pi) == pytest.approx(0, abs=0.05)
+    assert t.stop_within == D.SKIDPAD_STOP
+    # DD.4.3.2: the nose 15 m from the starting line
+    assert t.line.x[0] + D.nose_ahead(CAR) == pytest.approx(-D.SKIDPAD_STAGE)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 7, 11])
+def test_autocross_courses_keep_to_DD_4_4_1(seed):
+    t = D.autocross(CAR, seed)
+    lap = t.lap
+    assert D.AUTOX_LENGTH[0] <= lap.length <= D.AUTOX_LENGTH[1]                  # e
+    assert D.longest_straight(lap) <= D.AUTOX_MAX_STRAIGHT                        # a
+    assert (t.w_left + t.w_right).min() >= D.AUTOX_MIN_WIDTH                     # c
+    assert np.abs(lap.k).max() <= 1 / D.AUTOX_MIN_RADIUS                         # d
+    assert D.min_clearance(lap, t.w_left[0]) >= 3.0                               # no overlap
+    # DD.4.4.3: the front wheels 6 m behind the line; the lap starts at it
+    start, finish = t.lines[0].s
+    assert start == pytest.approx(D.AUTOX_STAGE + D.front_axle_ahead(CAR), abs=0.5)
+    assert finish - start == pytest.approx(lap.length, rel=0.01)
+    assert t.s_stop < t.line.length                                              # DD.4.4.4
+
+
+def test_autocross_cones_blue_left_yellow_right_DD_1_1():
+    t = D.autocross(CAR, 3)
+    lap = t.lap
+    nx, ny = -np.sin(lap.heading), np.cos(lap.heading)
+    for c in t.cones:
+        if c.color not in (D.BLUE, D.YELLOW):
+            continue
+        i = int(np.argmin(np.hypot(lap.x - c.x, lap.y - c.y)))
+        left = (c.x - lap.x[i]) * nx[i] + (c.y - lap.y[i]) * ny[i] > 0
+        assert left == (c.color == D.BLUE)
+    # ...no more than 5 m apart along each side
+    blue = cones(t, D.BLUE)
+    gaps = np.hypot(*np.diff(np.r_[blue, blue[:1]], axis=0).T)
+    assert gaps.max() <= 5.5
+
+
+def test_autocross_is_the_same_for_the_same_seed():
+    a, b = D.autocross(CAR, 5), D.autocross(CAR, 5)
+    assert np.array_equal(a.line.x, b.line.x)
+    assert D.autocross(CAR, 6).lap.length != a.lap.length
+
+
+def test_autocross_narrower_than_the_rules_is_refused():
+    with pytest.raises(ValueError):
+        D.autocross(CAR, 1, width=2.5)

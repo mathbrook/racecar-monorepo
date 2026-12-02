@@ -334,6 +334,20 @@ def export_plan(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
                lateral.value if lateral else None, soc)
 
 
+@app.command("export-dv")
+def export_dv(seed: Annotated[Optional[list[int]], typer.Option("--seed", help="an autocross course per seed "
+                                                                 "(repeatable; default 1, 2, 3)")] = None,
+              drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
+              grip: Annotated[float, typer.Option(help="the plans' fraction of the tires' grip")] = 0.7,
+              out: Out = None):
+    """The FSAE Driverless tracks for ksu_daq's plant and the stack's driver: acceleration
+    and skidpad from the rules' layouts, generated autocross courses, each with its cones
+    coloured and a plan to drive it (tracks/dv_*.json, plans/dv_*_<drivetrain>.{csv,json})."""
+    from pathlib import Path
+    from kmslap.car.export_plant import write_dv
+    write_dv(seed or [1, 2, 3], drivetrain.value, grip, Path(_into(dirs.out("export-dv", out))))
+
+
 @app.command("torque-bench")
 def torque_bench(car: Annotated[list[Drivetrain], typer.Option("--car", "-c", help="variants (repeatable)")] = [],
                  mode: Annotated[list[TorqueMode], typer.Option("--mode", "-m", help="modes (repeatable)")] = [],
