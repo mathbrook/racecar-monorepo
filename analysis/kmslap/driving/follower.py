@@ -49,6 +49,27 @@ def cornering_stiffness(car: Car, tire=None, v: float = 15.0, frac: float = 0.0)
     return out[0], out[1]
 
 
+def steady_state_feedforward(car: Car, k, v, tire=None):
+    """(steer at the road wheels rad, body slip rad, yaw rate rad/s) holding the car on
+    curvature k (1/m) at speed v (m/s), arrays: the single-track model on the tires' own
+    lateral curves (no load transfer), each axle at the slip angle that makes its share of
+    m v^2 k. Steer L k + a_f - a_r, body slip lr k - a_r: past kinematic by the understeer.
+    Past an axle's peak it holds the peak's slip angle."""
+    from kmslap.car.tire import default_tire
+    tire = tire or default_tire()
+    k, v = np.asarray(k, float), np.asarray(v, float)
+    lr = car.front_weight * car.wheelbase                       # CG to the rear axle
+    speeds = np.arange(0.0, max(float(v.max()), 1.0) + 1.0)     # the curves every 1 m/s
+    curves = [[_lateral_curve(tire, fz) for fz in _tire_loads(car, s)] for s in speeds]
+    slip = np.zeros((2, len(k)))
+    for n, (kn, vn) in enumerate(zip(k, v)):
+        for axle, share in ((0, lr / car.wheelbase), (1, 1 - lr / car.wheelbase)):
+            a, fy = curves[min(int(round(vn)), len(speeds) - 1)][axle]
+            peak = int(np.argmax(fy)) + 1
+            slip[axle, n] = math.copysign(np.interp(car.mass * vn ** 2 * abs(kn) * share / 2, fy[:peak], a[:peak]), kn)
+    return car.wheelbase * k + slip[0] - slip[1], lr * k - slip[1], v * k
+
+
 def peak_lateral_accel(car: Car, tire=None, v: float = 15.0) -> float:
     """m/s^2 the four tires' peak lateral forces give (no load transfer)."""
     from kmslap.car.tire import default_tire

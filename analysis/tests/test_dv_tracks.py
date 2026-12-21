@@ -57,12 +57,14 @@ def test_skidpad_layout_D_10_1():
         assert len(outer) == D.SKIDPAD_OUTER_CONES                                   # D.10.1.2
         # ...on the far side, clear of the 3 m lanes through the middle
         assert (np.abs(outer[:, 1]) >= D.SKIDPAD_LANE / 2).all()
-    # The driven line: in along +x, and every point on one of the two circles or a lane
+    # The driven line: in along +x, and every point on one of the two circles or a lane, but
+    # where it eases between the circles at the crossover
     x, y = t.line.x, t.line.y
     on_right = np.abs(np.hypot(x, y + c) - (D.SKIDPAD_INNER + D.SKIDPAD_OUTER) / 2) < 0.05
     on_left = np.abs(np.hypot(x, y - c) - (D.SKIDPAD_INNER + D.SKIDPAD_OUTER) / 2) < 0.05
     on_lane = np.abs(y) < 0.05
-    assert (on_right | on_left | on_lane).all()
+    crossing = np.hypot(x, y) < D.SKIDPAD_CROSSOVER / 2
+    assert (on_right | on_left | on_lane | crossing).all()
     # D.10.1.3: the lanes run up to the outer circles, not across them; every cone is clear
     # of the driven line by about half the 3 m lane, so a car driving it hits none
     xy = cones(t)
@@ -83,10 +85,26 @@ def test_skidpad_runs_right_twice_then_left_twice_D_10_2_3():
         # each lap comes back through the start/stop line at the origin
         assert np.hypot(*point_at(t, line.s[i + 1])) < 0.2
     # Out the way it came in (D.10.2.3 f), stopping inside 25 m (DD.4.3.4)
-    assert t.line.heading[-1] % (2 * math.pi) == pytest.approx(0, abs=0.05)
+    assert math.remainder(t.line.heading[-1], 2 * math.pi) == pytest.approx(0, abs=0.05)
     assert t.stop_within == D.SKIDPAD_STOP
     # DD.4.3.2: the nose 15 m from the starting line
     assert t.line.x[0] + D.nose_ahead(CAR) == pytest.approx(-D.SKIDPAD_STAGE)
+
+
+def test_skidpad_crossover_eases_from_circle_to_circle():
+    # Right round one circle to left round the other, the steering never has to jump: the
+    # curvature changes smoothly, no faster than a 2/r swing over 1.5 m (at once, before), and tightens
+    # past the circle's by at most half (staying on both circles, it has to, a little)
+    t = D.skidpad(CAR)
+    r = (D.SKIDPAD_INNER + D.SKIDPAD_OUTER) / 2
+    (line,) = t.lines
+    turning = (t.line.s > line.s[0] + 1) & (t.line.s < line.s[-1] - 1)  # not the lanes' ends
+    dk_ds = np.abs(np.diff(t.line.k)) / np.diff(t.line.s)
+    assert dk_ds[turning[1:]].max() <= (2 / r) / 1.5
+    assert np.abs(t.line.k[turning]).max() <= 1.5 / r
+    # ...and the crossover is where the laps cross the start/stop line
+    i = np.searchsorted(t.line.s, line.s[2])
+    assert t.line.k[i] == pytest.approx(0, abs=0.01)
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3, 7, 11])
@@ -130,3 +148,24 @@ def test_autocross_is_the_same_for_the_same_seed():
 def test_autocross_narrower_than_the_rules_is_refused():
     with pytest.raises(ValueError):
         D.autocross(CAR, 1, width=2.5)
+
+
+def test_dv_plans_feedforward_is_the_steady_state_car():
+    # The DV plans' feedforward: kinematic when slow; at small slip the single-track model
+    # (Milliken, RCVD ch. 5): steer L k + K_us a_y, body slip lr k - a_r, the rear tires
+    # making their share of m a_y. At speed the body slip falls well below lr k
+    from kmslap.driving.follower import cornering_stiffness, steady_state_feedforward
+    L, lr = CAR.wheelbase, CAR.front_weight * CAR.wheelbase
+    k, v = np.array([1 / 50.0, 1 / 50.0, 1 / 9.125]), np.array([0.1, 5.0, 10.0])
+    steer, beta, yaw = steady_state_feedforward(CAR, k, v)
+    assert steer[0] == pytest.approx(L * k[0], rel=1e-3)
+    assert beta[0] == pytest.approx(lr * k[0], rel=1e-3)
+    cf, cr = cornering_stiffness(CAR, v=v[1])
+    a_y = v[1] ** 2 * k[1]
+    k_us = CAR.mass / L * (lr / (2 * cf) - (L - lr) / (2 * cr))
+    assert steer[1] == pytest.approx(L * k[1] + k_us * a_y, abs=1e-3 * L * k[1])
+    assert beta[1] == pytest.approx(lr * k[1] - CAR.mass * a_y * (L - lr) / L / (2 * cr), rel=0.05)
+    assert beta[2] < 0.5 * lr * k[2]                        # skidpad, 1.1 g
+    assert np.allclose(yaw, v * k)
+    # ...and the same the other way round
+    assert steady_state_feedforward(CAR, -k, v)[1] == pytest.approx(-beta)

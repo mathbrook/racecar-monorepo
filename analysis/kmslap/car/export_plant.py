@@ -37,6 +37,7 @@ from kmslap.car.params import provenance
 
 CFLAGS = ["-O2", "-ffp-contract=off", "-fPIC", "-shared"]
 BEST_LATERAL = {"ac18": "lqr", "michigan2026": "pid"}
+DV_STEER_PREVIEW = 0.1      # s: the DV plans' steer looks this far ahead (the stack's steering lag)
 HOLD = 10                   # steps each scripted input is held (2 ms at the sim's dt)
 SECONDS = 3.0
 
@@ -440,9 +441,12 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
 
     The plans aren't minimum-time (the solvers want a loop): the line as the track gives
     it, its speeds from the car's grip (kmslap's speed_profile: from a standstill, braking
-    to a stop halfway into the stop zone), and the feedforward kinematic (steer L k, body
-    slip lr k, yaw rate v k). The follower's gains are the plans' usual, with its LQR."""
-    from kmslap.driving.follower import PathFollower, peak_lateral_accel
+    to a stop halfway into the stop zone), and the feedforward the steady-state
+    single-track car on its tires at those speeds (steady_state_feedforward: the understeer on
+    top of the kinematic L k). The follower's gains are the plans' usual, with its LQR, but its
+    steer looks DV_STEER_PREVIEW ahead: a steady-state steer doesn't lead, as a minimum-time
+    plan's does, and the stack's steering lags (the CAN round trip, the actuator's rate)."""
+    from kmslap.driving.follower import PathFollower, peak_lateral_accel, steady_state_feedforward
     from kmslap.driving.paths import speed_profile
     from kmslap.events import dv_tracks as D
     from kmslap.events import track as T
@@ -463,14 +467,13 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
         v[line.s >= stop_at] = 0.0
         for i in range(len(v) - 2, -1, -1):        # brake to that stop
             v[i] = min(v[i], np.sqrt(v[i + 1] ** 2 + 2 * 0.6 * PathFollower.brake_max * (line.s[i + 1] - line.s[i])))
-        lr = (1 - car.front_weight) * car.wheelbase
-        steer_ff, beta_ff, yaw_ff = car.wheelbase * line.k, lr * line.k, v * line.k
+        steer_ff, beta_ff, yaw_ff = steady_state_feedforward(car, line.k, v)
         f = PathFollower(line, speed=v, car=car, lateral="lqr", steer_ff=steer_ff, beta_ff=beta_ff, yaw_ff=yaw_ff,
-                         steer_preview=0.0, k_lateral=0.08, k_heading=1.0)
+                         steer_preview=DV_STEER_PREVIEW, k_lateral=0.08, k_heading=1.0)
         moving = v > 0.05
         run_time = float(np.sum(np.diff(line.s)[moving[:-1]] / np.maximum(v[:-1][moving[:-1]], 0.05)))
         info = {"grip": grip, "regen": False, "soc": 1.0, "lap_time_s": run_time, "converged": True,
-                "solver": "kmslap speed_profile (quasi-steady), kinematic feedforward",
+                "solver": "kmslap speed_profile (quasi-steady), steady-state feedforward",
                 "closed": False, "line_length_m": float(line.length), "kind": t.kind,
                 "s_finish": t.s_finish, "s_stop": t.s_stop}
         paths += plan_files(out / "plans" / f"{t.name}_{drivetrain}", t.name, drivetrain, car, f, line, v,

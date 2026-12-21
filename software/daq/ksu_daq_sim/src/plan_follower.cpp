@@ -60,6 +60,7 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
     p.k_yaw = g.at("k_yaw").get<double>();
     p.k_lateral_i = g.at("k_lateral_i").get<double>();
     p.speed_preview = g.at("speed_preview").get<double>();
+    p.steer_preview = g.value("steer_preview", 0.0);
     p.speed_kp = g.at("speed_kp").get<double>();
     p.speed_ki = g.at("speed_ki").get<double>();
     p.accel_max = g.at("accel_max").get<double>();
@@ -196,7 +197,9 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
   const double beta = lr * p.k[i] + (p.beta_ff[i] - lr * p.k[i]) * slip;
   h = h - beta;  // the body's planned heading
   const double e_head = pymod(o.psi - h + kPi, 2 * kPi) - kPi;
-  const size_t j = ahead(i, 0.0);  // the plan's steer already leads: no preview
+  // A minimum-time plan's steer already leads (steer_preview 0); a DV plan's is kinematic, and
+  // looks ahead by the steering's lag
+  const size_t j = ahead(i, p.steer_preview * o.vx);
   const double kin = car_.wheelbase * p.k[j];
   const double delta_ff = kin + (p.steer_ff[j] - kin) * slip;
   const double yaw_ref = p.yaw_ff[i] * ratio;

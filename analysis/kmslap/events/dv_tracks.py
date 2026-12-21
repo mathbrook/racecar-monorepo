@@ -50,6 +50,7 @@ SKIDPAD_INNER_CONES = 17    # DD.4.3.1
 SKIDPAD_OUTER_CONES = 13    # D.10.1.2
 SKIDPAD_STAGE = 15.0        # m, foremost part from the starting line (DD.4.3.2)
 SKIDPAD_STOP = 25.0         # m past the finish (DD.4.3.4)
+SKIDPAD_CROSSOVER = 10.0    # m of line easing from one circle to the other (|x| < 5 m)
 
 AUTOX_LENGTH = (200.0, 500.0)   # m, a lap (DD.4.4.1)
 AUTOX_MAX_STRAIGHT = 80.0       # m
@@ -163,16 +164,27 @@ def skidpad(car) -> DvTrack:
     """The figure of eight with its circles' centres at (0, +-9.125): they meet at the
     origin, where the start/stop line runs between the centres (x = 0). In along +x, two
     laps clockwise round the right circle (centre (0, -9.125)), two anticlockwise round
-    the left, out along +x."""
+    the left, out along +x. From one circle to the other the line eases its curvature over
+    SKIDPAD_CROSSOVER m: no car turns its steering from right lock to left at once."""
     r = (SKIDPAD_INNER + SKIDPAD_OUTER) / 2          # the driven circle, 9.125 m
     c = SKIDPAD_CENTRES / 2
     x0 = -SKIDPAD_STAGE - nose_ahead(car)
     out_len = SKIDPAD_STOP + 10.0
-    line = Path.from_segments([("straight", -x0), ("arc", r, -720.0), ("arc", r, 720.0), ("straight", out_len)],
-                              start=(x0, 0.0), step=0.25)
-    lap = 2 * math.pi * r
-    s0 = -x0                                          # the start/stop line, first crossing
-    crossings = [s0 + i * lap for i in range(5)]
+    # For |x| < a the line blends the two circles (a quintic smoothstep in x): they stay
+    # exact outside it, and it crosses the start/stop line at the origin heading +x
+    a = SKIDPAD_CROSSOVER / 2
+    phi = math.asin(a / r)                            # where each circle is a from the y axis
+    right = Path.from_segments([("straight", -x0), ("arc", r, -(720.0 - math.degrees(phi)))],
+                               start=(x0, 0.0), step=0.25)
+    bx = np.linspace(-a, a, int(2 * a / 0.25) + 1)
+    u = (bx + a) / (2 * a)
+    w = u ** 3 * (10 - 15 * u + 6 * u ** 2)
+    sag = c - np.sqrt(r ** 2 - bx ** 2)               # each circle's distance off the x axis
+    by = (2 * w - 1) * sag
+    left = Path.from_segments([("arc", r, 720.0 - math.degrees(phi)), ("straight", out_len)],
+                              start=(bx[-1], by[-1]), heading=phi, step=0.25)
+    line = Path(np.concatenate([right.x, bx[1:], left.x[1:]]), np.concatenate([right.y, by[1:], left.y[1:]]))
+    crossings = _crossings_of_y_axis(line)            # in, and the end of each lap
     s_finish = crossings[-1]
 
     cones = []
@@ -210,6 +222,16 @@ def skidpad(car) -> DvTrack:
     return DvTrack("dv_skidpad", "skidpad", line, w, w.copy(), cones,
                    [TimingLine("start/stop", (0.0, c), (0.0, -c), crossings)],
                    s_finish, SKIDPAD_STOP, "FSAE D.10.1-2 and DV DD.4.3")
+
+
+def _crossings_of_y_axis(path: Path, near: float = 2.0) -> list[float]:
+    """Where along `path` it crosses x = 0 heading +x within `near` m of the origin."""
+    out = []
+    for i in np.flatnonzero((path.x[:-1] < 0) & (path.x[1:] >= 0)):
+        f = -path.x[i] / (path.x[i + 1] - path.x[i])
+        if abs(path.y[i] + f * (path.y[i + 1] - path.y[i])) < near:
+            out.append(float(path.s[i] + f * (path.s[i + 1] - path.s[i])))
+    return out
 
 
 def _closed_spline(px, py, step: float = 0.5, smooth: float = 0.0) -> Path:

@@ -29,6 +29,7 @@ struct Plan {
   std::string lateral = "lqr";
   double k_lateral = 0.08, k_heading = 1.0, k_yaw = 0.06;
   double k_lateral_i = 0.05, speed_preview = 0.3, speed_kp = 2, speed_ki = 1, accel_max = 6, brake_max = 16;
+  double steer_preview = 0;  // s of travel the steer feedforward looks ahead (0: the plan's leads)
   double peak_torque = 230, max_steering_wheel = 2.0943951023931953, slide_lo = 0.12217304763960307,
          slide_hi = 0.20943951023931956;
   // the LQR's gains [speed][ay fraction][e_lat, e_lat_rate, e_head, yaw error], and the
