@@ -393,6 +393,19 @@ where the stub actuators live with the Cascadia and ACU models.
   crossover from the right circle to the left (lap 2 to 3) the plan's curvature flips at
   once, the car, still yawing right, runs 0.63 m wide of the left circle and clips the
   throat where the exit lane meets the outer cones. The laps are 5.8 s, the stop 11.7 m.
-- Next: skidpad clean through the crossover (a curvature transition in the plan, or the
-  follower looking ahead of it); the EBS test and inspection on their own terms (they
-  borrow the acceleration track); spare cones (DD.1.2.1).
+- Skidpad clean (tq #9): three things put the car wide at the crossover.
+  - The line flipped from right lock to left at once. It now blends the two circles over
+    10 m: exact circles outside that, the crossing at the origin, at most about 106 deg/s
+    of steering at the wheels (the stub actuator does 180).
+  - The DV plans' body slip was kinematic, lr k: 5.1 deg on the skidpad where the car
+    holds 1.5. The follower aimed inward of where the car points and sat 0.1-0.35 m
+    outside the line, its integral carrying the wrong sign into the left circle. The plans
+    now take the steady-state single-track car on its tires (kmslap
+    `steady_state_feedforward`). The steer barely changes: this car is near neutral.
+  - Their steer looks 0.1 s ahead (`steer_preview`, which daq's follower now honours) for
+    the stack's steering lag.
+  - Now: within 0.05 m of the line on both circles, about 0.1 m through the crossover,
+    0.43 m from the nearest cone, timed laps 5.76 s. Acceleration, the three autocross
+    courses and autodrive's ac18 lap (59.47 s) still pass.
+- Next (on tq): the EBS test and inspection on their own terms (they borrow the
+  acceleration track); faults to Emergency; the CI smoke test; spare cones (DD.1.2.1).

@@ -2,14 +2,14 @@
  "schema": 1,
  "track": "dv_autocross_2",
  "drivetrain": "rwd_emrax",
- "generated_by": "kmslap export-plan, python-data-analysis f16f492",
+ "generated_by": "kmslap export-plan, python-data-analysis a0dbf31",
  "plan": {
   "grip": 0.7,
   "regen": false,
   "soc": 1.0,
   "lap_time_s": 30.271758376039944,
   "converged": true,
-  "solver": "kmslap speed_profile (quasi-steady), kinematic feedforward",
+  "solver": "kmslap speed_profile (quasi-steady), steady-state feedforward",
   "closed": false,
   "line_length_m": 452.9829610836484,
   "kind": "autocross",
@@ -30,7 +30,7 @@
  },
  "follower": {
   "gains": {
-   "steer_preview": 0.0,
+   "steer_preview": 0.1,
    "k_lateral": 0.08,
    "k_lateral_i": 0.05,
    "k_heading": 1.0,

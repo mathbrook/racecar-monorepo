@@ -2,19 +2,19 @@
  "schema": 1,
  "track": "dv_skidpad",
  "drivetrain": "rwd_emrax",
- "generated_by": "kmslap export-plan, python-data-analysis f16f492",
+ "generated_by": "kmslap export-plan, python-data-analysis a0dbf31",
  "plan": {
   "grip": 0.7,
   "regen": false,
   "soc": 1.0,
-  "lap_time_s": 26.46999288595391,
+  "lap_time_s": 26.580480286532612,
   "converged": true,
-  "solver": "kmslap speed_profile (quasi-steady), kinematic feedforward",
+  "solver": "kmslap speed_profile (quasi-steady), steady-state feedforward",
   "closed": false,
-  "line_length_m": 281.04079011386216,
+  "line_length_m": 281.0855387115226,
   "kind": "skidpad",
-  "s_finish": 246.04798371205487,
-  "s_stop": 271.0479837120549
+  "s_finish": 246.0855387115238,
+  "s_stop": 271.0855387115238
  },
  "columns": {
   "s": "m, arc length along the line",
@@ -30,7 +30,7 @@
  },
  "follower": {
   "gains": {
-   "steer_preview": 0.0,
+   "steer_preview": 0.1,
    "k_lateral": 0.08,
    "k_lateral_i": 0.05,
    "k_heading": 1.0,
