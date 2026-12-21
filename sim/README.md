@@ -28,6 +28,7 @@ torque until the throttle is back under 5% (EV.4.7).
     nix run .#big-sim -- --mission autocross --track dv_autocross_2   # another, or ac18
     nix run .#big-sim -- --mission ebs-test --stop-at 20      # Go, then the remote stop
     nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
+    nix run .#big-sim -- --private --mission skidpad --check  # scored: pass or fail
 
 `--mission NAME` is a driverless run with nobody in the car. The plant plays the
 Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.hpp`):
@@ -38,6 +39,12 @@ Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.h
   `--go-after` seconds (default 6). Stop is pressed at `--stop-at`. On a gamepad, button 0
   is Go and button 2 is Stop.
 - **The car:** the steering is the actuator's, the brakes the DSB's or the EBS's.
+
+With `--check` (acceleration, skidpad, autocross on their DV tracks), the plant scores the
+run as the officials would (`ksu_daq/sim/dv_score.hpp`): Ready within a minute of staging,
+the time between the lines (skidpad's laps 2 and 4), cones down or out, off course, the
+stop inside the zone and Finished within 30 s of it. It stops when the run's over and
+exits 0 if it passed, the way `--laps` does.
 
 How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
 
@@ -59,6 +66,8 @@ flowchart LR
     plant -- VectorNav --> stack
     stack -- dv_drive_command --> vcu[VCU]
     vcu -- vcu_dv_status --> stack
+    vcu -- vcu_dv_status --> plant
+    plant -- "--check: scored<br/>(dv_score.hpp)" --> verdict["pass or fail"]
 ```
 
 The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ

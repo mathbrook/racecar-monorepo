@@ -14,12 +14,14 @@
 //   - with --mission, the Driverless System's hardware as stubs (ksu_daq/sim/dv_hardware.hpp):
 //     the DSMS and mission switch, the remote stop, the steering actuator, the DSB and the EBS,
 //     talking to the VCU's SIL (firmware/vcu docs/driverless.md). Nobody's in the car: the
-//     steering is the actuator's, the brakes the DSB's or the EBS's
+//     steering is the actuator's, the brakes the DSB's or the EBS's; with --check, the run
+//     scored as the officials would (ksu_daq/sim/dv_score.hpp), passing or failing
 // The model has no sensor models: what goes out is exact, with only the frames' resolution.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
 #include "ksu_daq/sim/dv_hardware.hpp"
+#include "ksu_daq/sim/dv_score.hpp"
 #include "ksu_daq/sim/gamepad.hpp"
 #include "ksu_daq/sim/plan_follower.hpp"
 #include "ksu_daq/sim/plant_model.hpp"
@@ -32,6 +34,7 @@
 #include <foxglove/messages.hpp>
 #include <foxglove/server.hpp>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/ranges.h>
 #include <spdlog/spdlog.h>
 
 #include <getopt.h>
@@ -64,6 +67,7 @@ namespace {
 using ksu_daq::comms::CanFrame;
 using ksu_daq::comms::SocketCanReader;
 using ksu_daq::comms::SocketCanSender;
+using ksu_daq::sim::DvStatus;
 using ksu_daq::sim::Gamepad;
 using ksu_daq::sim::PlantModel;
 using ksu_daq::sim::Track;
@@ -103,6 +107,7 @@ struct Options {
   std::optional<dv::Mission> mission;
   double go_after = 6;  // press Go once Ready this long (0: only from the gamepad)
   double stop_at = -1;  // press Stop this long into the run (< 0: never)
+  bool check = false;   // score the run, passing or failing
   int go_button = 0, stop_button = 2;
 };
 
@@ -130,6 +135,9 @@ void usage(const char* program, std::ostream& out) {
       << "      --go-after SEC        press Go once the status light's been yellow and steady (Ready)\n"
       << "                            this long (default 6; 0: only the gamepad's Go button)\n"
       << "      --stop-at SEC         press Stop SEC into the run\n"
+      << "      --check               with --mission on its DV track (kmslap export-dv): score the run as\n"
+      << "                            the officials would (Ready in time, the time, cones, off course,\n"
+      << "                            the stop, Finished), stop when it's over, exit 0 if it passed\n"
       << "      --go-button N         (default 0)   --stop-button N (default 2): the remote stop\n"
       << "      --steer-axis N        (default 0)   --throttle-axis N (default 5)\n"
       << "      --brake-axis N        (default 2)   --reset-button N  (default 1: back to the start)\n"
@@ -149,7 +157,7 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
-            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton };
+            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -176,6 +184,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"mission", required_argument, nullptr, MissionOpt},
     {"go-after", required_argument, nullptr, GoAfter},
     {"stop-at", required_argument, nullptr, StopAt},
+    {"check", no_argument, nullptr, Check},
     {"go-button", required_argument, nullptr, GoButton},
     {"stop-button", required_argument, nullptr, StopButton},
     {"help", no_argument, nullptr, 'h'},
@@ -220,6 +229,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         break;
       case GoAfter: ok = parse(optarg, o.go_after) && o.go_after >= 0; break;
       case StopAt: ok = parse(optarg, o.stop_at) && o.stop_at >= 0; break;
+      case Check: o.check = true; break;
       case GoButton: ok = parse(optarg, o.go_button); break;
       case StopButton: ok = parse(optarg, o.stop_button); break;
       case 'p': ok = parse(optarg, o.port); break;
@@ -254,6 +264,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   }
   if (o.mission && (o.to_vcu.empty() || o.autodrive)) {
     std::cerr << argv[0] << ": --mission needs --to-vcu, and nobody drives: not with --autodrive\n";
+    exit_code = 2;
+    return std::nullopt;
+  }
+  if (o.check && !o.mission) {
+    std::cerr << argv[0] << ": --check needs --mission\n";
     exit_code = 2;
     return std::nullopt;
   }
@@ -618,6 +633,23 @@ int main(int argc, char** argv) {
     spdlog::critical("autodrive: {}", e.what());
     return 1;
   }
+  // With --check, the run scored on the mission's own DV track, from the VCU's status
+  std::optional<ksu_daq::sim::DvScore> score;
+  std::atomic<int> dv_status{0};
+  std::unique_ptr<SocketCanReader> dv_status_reader;
+  if (o.check) {
+    if (track->kind.empty() || track->kind != dv::mission_name(*o.mission)) {
+      spdlog::critical("--check: {} isn't a {} track (kmslap export-dv)", track->name, dv::mission_name(*o.mission));
+      return 1;
+    }
+    score.emplace(*track);
+    dv_status_reader = std::make_unique<SocketCanReader>(o.daq, [&](const CanFrame& f) {
+      if (ksu::can::vcu_dv_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
+        dv_status.store(m.vcu_dv_state);
+      }
+    });
+    dv_status_reader->start();
+  }
   spdlog::info("ksu_daq_plant: {} ({}) on {}, {} cones; CAN {} and {}; Foxglove {}:{}", plant->vehicle(),
                plant->generated_by(), track->name, track->cones.size(), o.inv, o.daq, o.host, o.port);
 
@@ -761,6 +793,7 @@ int main(int argc, char** argv) {
   bool go_held = false, stop_held = false, stop_sent = false;
   dv::VcuOutputs dv_last_pins;
   dv::Ebs dv_last_ebs = dv::Ebs::kUnavailable;
+  DvStatus dv_last_status = DvStatus::kOff;
   int sig = 0;
   while (!finished && (sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
     next += kTickNs;
@@ -937,6 +970,18 @@ int main(int argc, char** argv) {
       for (const size_t c : track->cones_touching(x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], 1.4, 0.7)) {
         cones_hit.insert(c);
       }
+      if (score) {
+        const DvStatus status = DvStatus(dv_status.load());
+        if (status != dv_last_status) {
+          static constexpr const char* kStatus[] = {"Off", "Ready", "Driving", "Emergency", "Finished"};
+          spdlog::info("t {:.2f} s: {}, {:.1f} m along the line", double(tick) * 1e-3,
+                       size_t(status) < 5 ? kStatus[size_t(status)] : "?", score->along());
+          dv_last_status = status;
+        }
+        score->step(double(tick) * 1e-3, x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], x[size_t(s->vx)],
+                    status);
+        finished = score->done();
+      }
       if (driver && driver->laps_done() > laps_seen) {
         laps_seen = driver->laps_done();
         const double crossed = driver->lap_times().back();
@@ -1020,15 +1065,41 @@ int main(int argc, char** argv) {
     ++tick;
   }
 
-  if (finished) {
+  if (score && finished) {
+    spdlog::info("the run's over");
+  } else if (finished) {
     spdlog::info("stopping after {} laps", laps_seen);
   } else {
     spdlog::info("{}: stopping", strsignal(sig));
   }
   reader.stop();
+  if (dv_status_reader) {
+    dv_status_reader->stop();
+  }
   server->stop();
   if (recording) {
     recording->close();
+  }
+  if (score) {
+    const auto r = score->result();
+    const auto opt = [](const std::optional<double>& v, const char* unit) {
+      return v ? fmt::format("{:.2f} {}", *v, unit) : std::string("-");
+    };
+    spdlog::info("{}: Ready after {}, time {}{}, {} cones, stopped {} past the finish, Finished {} after",
+                 track->name, opt(r.ready_after_s, "s"), opt(r.run_time_s, "s"),
+                 r.lap_times_s.empty() ? "" : fmt::format(" (laps {:.2f})", fmt::join(r.lap_times_s, ", ")),
+                 r.cones.size(), opt(r.stopped_at_m, "m"), opt(r.finished_after_stop_s, "s"));
+    for (const size_t c : r.cones) {
+      const auto& cone = track->cones[c];
+      spdlog::info("cone {} down or out: {} {} at ({:.2f}, {:.2f})", c, cone.color, cone.role, cone.x, cone.y);
+    }
+    for (const auto& f : r.failures) {
+      spdlog::error("FAIL: {}", f);
+    }
+    if (r.passed()) {
+      spdlog::info("PASS: {}", dv::mission_name(*o.mission));
+    }
+    return r.passed() ? 0 : 1;
   }
   if (o.laps == 0) {
     return 0;

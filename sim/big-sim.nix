@@ -5,6 +5,7 @@
 #   nix run .#big-sim -- --gamepad          # the first gamepad plugged in
 #   nix run .#big-sim -- --private --for 70 # no sudo, no Foxglove: a headless run
 #   nix run .#big-sim -- --laps 1           # one lap, then pass or fail (CI runs this)
+#   nix run .#big-sim -- --private --mission skidpad --check   # a driverless run, scored
 #
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
@@ -20,7 +21,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
-                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC]]
+                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -42,6 +43,9 @@ writeShellApplication {
       --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
       --go-after SEC press Go once the VCU's been Ready this long (default 6; 0: gamepad only)
       --stop-at SEC  press Stop SEC into the run
+      --check        score the run as the officials would (acceleration, skidpad, autocross
+                     on their DV tracks): Ready in time, the time, cones, off course, the
+                     stop and Finished. Stop when it's over: exit 0 if it passed
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
     Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
@@ -56,6 +60,7 @@ writeShellApplication {
     laps=0
     lap_window=""
     mission=""
+    check=0
     track=""
     dv_args=()
     args=("$@")
@@ -70,6 +75,7 @@ writeShellApplication {
         --mission) [[ $# -ge 2 ]] || usage; mission=$2; shift 2 ;;
         --track) [[ $# -ge 2 ]] || usage; track=$2; shift 2 ;;
         --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
+        --check) check=1; dv_args+=("$1"); shift ;;
         *) usage ;;
       esac
     done
@@ -78,7 +84,7 @@ writeShellApplication {
       exit 1
     fi
     if (( ''${#dv_args[@]} )) && [[ -z $mission ]]; then
-      echo "--go-after and --stop-at are for --mission" >&2
+      echo "--go-after, --stop-at and --check are for --mission" >&2
       exit 1
     fi
     if [[ -n $track && -z $mission ]]; then
@@ -179,8 +185,8 @@ writeShellApplication {
       ws://localhost:8765  the logger: everything on the DAQ bus, as on the car
     Recordings: $dir/recordings. Ctrl-C stops it all.
     EOF
-    if (( laps )); then
-      # The plant decides: it stops after the laps, passing or failing
+    if (( laps || check )); then
+      # The plant decides: it stops after the laps or the run, passing or failing
       status=0
       ( set -o pipefail; ${ksu_daq}/bin/ksu_daq_plant "''${plant_args[@]}" 2>&1 | sed -u "s/^/[plant] /" ) || status=$?
       exit "$status"

@@ -376,5 +376,23 @@ where the stub actuators live with the Cascadia and ACU models.
     laps a generated course in about 35 s within 0.35 m of the line. Each ends Finished.
 - Not done: the EBS test and inspection missions' own runs (they borrow the acceleration
   track for now), and spare cones near the track (DD.1.2.1).
-- Next: `big-sim --mission` as a check: each mission to Finished with a pass or fail,
-  scored as the event (time, cones, off course, where it stopped).
+
+### 2026-12-21: the missions scored
+
+- `big-sim --mission NAME --check`: the plant scores the run as the officials would
+  (`software/daq` `ksu_daq/sim/dv_score.hpp`, from the plant's truth and `vcu_dv_status`):
+  Ready within the minute (DD.3.1.5), the time between the lines (skidpad: four laps, 2 and
+  4 timed), cones down or out, off course (all four wheels out, DD.2.1.2), the stop inside
+  the zone and Finished within 30 s of it (DD.2.1.3). It stops when the run's over and exits
+  0 if it passed. The scorer's tests drive the exported tracks and break each rule.
+- Skidpad's lanes ran in to 6 m from the centre line, across the circles: they now end
+  where the outer circles meet them (kmslap, with a test that every cone is half a lane
+  off the line).
+- Run by hand: acceleration passes (4.45 s, stopped 36.5 m past the finish); autocross
+  passes (dv_autocross_1, 31.5 s, no cones). **Skidpad fails on 2 cones:** at the
+  crossover from the right circle to the left (lap 2 to 3) the plan's curvature flips at
+  once, the car, still yawing right, runs 0.63 m wide of the left circle and clips the
+  throat where the exit lane meets the outer cones. The laps are 5.8 s, the stop 11.7 m.
+- Next: skidpad clean through the crossover (a curvature transition in the plan, or the
+  follower looking ahead of it); the EBS test and inspection on their own terms (they
+  borrow the acceleration track); spare cones (DD.1.2.1).
