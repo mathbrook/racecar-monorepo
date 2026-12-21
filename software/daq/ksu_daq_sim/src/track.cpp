@@ -23,6 +23,15 @@ std::optional<Track> Track::load(const std::string& path, std::string& error) {
     t.x = c.at("x").get<std::vector<double>>();
     t.y = c.at("y").get<std::vector<double>>();
     t.heading = c.value("heading", std::vector<double>{});
+    t.s = c.value("s", std::vector<double>{});
+    t.w_left = j.value("w_left", std::vector<double>{});
+    t.w_right = j.value("w_right", std::vector<double>{});
+    t.kind = j.value("kind", "");
+    for (const auto& line : j.value("lines", nlohmann::json::array())) {
+      t.lines.push_back({line.value("name", ""), line.at("s").get<std::vector<double>>()});
+    }
+    t.s_finish = j.value("s_finish", -1.0);
+    t.stop_within = j.value("stop_within_m", 0.0);
     for (const auto& [key, xs, ys] : {std::tuple{"left_edge", &t.left_x, &t.left_y}, std::tuple{"right_edge", &t.right_x, &t.right_y}}) {
       if (j.contains(key)) {
         *xs = j.at(key).at("x").get<std::vector<double>>();

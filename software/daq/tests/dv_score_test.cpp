@@ -40,7 +40,7 @@ double at(const Track& t, double s, const std::vector<double>& ys) {
 // How a run goes: Ready at `ready_at`, Go at 7 s, along the line at `speed`, off it by
 // `lateral(s)`, stopping `stop_past` m past the finish, the VCU's final status after
 // `finished_after_stop`
-struct Run {
+struct Drive {
   double speed = 10;
   double stop_past = 10;
   double ready_at = 1;
@@ -88,7 +88,7 @@ std::string failures(const DvScoreResult& r) {
 
 TEST(DvScore, ACleanAccelerationRunPasses) {
   const Track t = load("dv_acceleration");
-  const auto r = Run{}.drive(t);
+  const auto r = Drive{}.drive(t);
   EXPECT_TRUE(r.passed()) << failures(r);
   ASSERT_TRUE(r.run_time_s);
   EXPECT_NEAR(*r.run_time_s, 75.0 / 10, 0.05);  // the 75 m at 10 m/s
@@ -100,7 +100,7 @@ TEST(DvScore, ACleanAccelerationRunPasses) {
 
 TEST(DvScore, StoppingPastTheZoneIsAnUnsafeStop_DD_2_1_3_a) {
   const Track t = load("dv_acceleration");
-  Run run;
+  Drive run;
   run.stop_past = 76;  // 75 allowed (DD.4.2.4)
   const auto r = run.drive(t);
   EXPECT_FALSE(r.passed());
@@ -109,16 +109,16 @@ TEST(DvScore, StoppingPastTheZoneIsAnUnsafeStop_DD_2_1_3_a) {
 
 TEST(DvScore, NotFinishedWithin30sOfStoppingIsAnUnsafeStop_DD_2_1_3_b) {
   const Track t = load("dv_acceleration");
-  Run run;
+  Drive run;
   run.finished_after_stop = 31;
   const auto r = run.drive(t);
   EXPECT_FALSE(r.passed());
-  EXPECT_NE(failures(r).find("not Finished"), std::string::npos) << failures(r);
+  EXPECT_NE(failures(r).find("unsafe stop (DD.2.1.3 b)"), std::string::npos) << failures(r);
 }
 
 TEST(DvScore, AllFourWheelsOutIsOffCourse_DD_2_1_2) {
   const Track t = load("dv_acceleration");
-  Run run;
+  Drive run;
   // Across the right edge (2.56 m to the cones' centres) for 10 m mid-run, wheels and all
   run.lateral = [](double s) { return s > 40 && s < 50 ? -3.5 : 0.0; };
   const auto r = run.drive(t);
@@ -129,7 +129,7 @@ TEST(DvScore, AllFourWheelsOutIsOffCourse_DD_2_1_2) {
 
 TEST(DvScore, BrushingTheEdgeKnocksConesDown) {
   const Track t = load("dv_acceleration");
-  Run run;
+  Drive run;
   run.lateral = [](double s) { return s > 20 && s < 60 ? 2.0 : 0.0; };  // its side on the blue cones
   const auto r = run.drive(t);
   EXPECT_FALSE(r.cones.empty());
@@ -139,7 +139,7 @@ TEST(DvScore, BrushingTheEdgeKnocksConesDown) {
 
 TEST(DvScore, AnEmergencyIsntAFinish) {
   const Track t = load("dv_acceleration");
-  Run run;
+  Drive run;
   run.final_status = DvStatus::kEmergency;
   const auto r = run.drive(t);
   EXPECT_NE(failures(r).find("ended emergency"), std::string::npos) << failures(r);
@@ -147,7 +147,7 @@ TEST(DvScore, AnEmergencyIsntAFinish) {
 
 TEST(DvScore, ReadyWithinAMinuteOfStaging_DD_3_1_5) {
   const Track t = load("dv_acceleration");
-  Run run;
+  Drive run;
   run.ready_at = 1e9;
   const auto r = run.drive(t);
   EXPECT_NE(failures(r).find("not Ready within 60 s"), std::string::npos) << failures(r);
@@ -155,7 +155,7 @@ TEST(DvScore, ReadyWithinAMinuteOfStaging_DD_3_1_5) {
 
 TEST(DvScore, SkidpadTimesItsFourLapsAndTheTimedTwo_D_10_2_3) {
   const Track t = load("dv_skidpad");
-  const auto r = Run{}.drive(t);
+  const auto r = Drive{}.drive(t);
   EXPECT_TRUE(r.passed()) << failures(r);
   ASSERT_EQ(r.lap_times_s.size(), 4u);
   const double lap = 2 * M_PI * 9.125 / 10;  // the driven circle at 10 m/s
@@ -168,7 +168,7 @@ TEST(DvScore, SkidpadTimesItsFourLapsAndTheTimedTwo_D_10_2_3) {
 
 TEST(DvScore, SkidpadNeverFinishingItsLapsFails) {
   const Track t = load("dv_skidpad");
-  Run run;
+  Drive run;
   run.stop_past = -60;  // stops a lap short
   const auto r = run.drive(t);
   EXPECT_FALSE(r.passed());
