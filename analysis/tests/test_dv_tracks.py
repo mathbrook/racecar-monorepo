@@ -63,6 +63,11 @@ def test_skidpad_layout_D_10_1():
     on_left = np.abs(np.hypot(x, y - c) - (D.SKIDPAD_INNER + D.SKIDPAD_OUTER) / 2) < 0.05
     on_lane = np.abs(y) < 0.05
     assert (on_right | on_left | on_lane).all()
+    # D.10.1.3: the lanes run up to the outer circles, not across them; every cone is clear
+    # of the driven line by about half the 3 m lane, so a car driving it hits none
+    xy = cones(t)
+    gaps = np.hypot(xy[:, None, 0] - x[None, :], xy[:, None, 1] - y[None, :]).min(axis=1)
+    assert gaps.min() >= D.SKIDPAD_LANE / 2 - 0.1
 
 
 def test_skidpad_runs_right_twice_then_left_twice_D_10_2_3():

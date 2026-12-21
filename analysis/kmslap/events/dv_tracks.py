@@ -192,12 +192,14 @@ def skidpad(car) -> DvTrack:
             arc = np.linspace(-end, math.pi + end, SKIDPAD_OUTER_CONES)
         for a in arc:
             cones.append(Cone(SKIDPAD_OUTER * math.cos(a), cy + SKIDPAD_OUTER * math.sin(a), outer))
-    # The entry and exit lanes, small orange, 3 m wide
+    # The entry and exit lanes, small orange, 3 m wide, up to where the outer circles meet
+    # their edges: closer in, the circles cross the lanes
     half = SKIDPAD_LANE / 2 + SMALL_CONE_BASE / 2
-    entry = Path.from_segments([("straight", -x0 - 6.0)], start=(x0, 0.0), step=0.5)
+    x_lane = math.sqrt(SKIDPAD_OUTER ** 2 - (c - half) ** 2)
+    entry = Path.from_segments([("straight", -x0 - x_lane)], start=(x0, 0.0), step=0.5)
     cones += _edge_cones(entry, half, ORANGE, 5.0, 0.0, entry.length, "lane")
     cones += _edge_cones(entry, -half, ORANGE, 5.0, 0.0, entry.length, "lane")
-    exit_ = Path.from_segments([("straight", SKIDPAD_STOP)], start=(6.0, 0.0), step=0.5)
+    exit_ = Path.from_segments([("straight", SKIDPAD_STOP)], start=(x_lane, 0.0), step=0.5)
     cones += _edge_cones(exit_, half, ORANGE, 5.0, 0.0, exit_.length, "lane")
     cones += _edge_cones(exit_, -half, ORANGE, 5.0, 0.0, exit_.length, "lane")
     # The start/stop line: large orange before and after it, at the lane's edges
