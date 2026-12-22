@@ -230,3 +230,14 @@ def test_ebs_test_plan_holds_40_kmh_after_reaching_it_in_20_m():
     s, v = plan["s"], plan["v"]
     assert np.interp(track["s_ebs_m"], s, v) >= D.EBS_SPEED
     assert v.max() == pytest.approx(D.EBS_PLAN_SPEED, abs=0.01)
+
+
+def test_inspection_goes_nowhere_DO_1_3():
+    # DO.1.3: wheels off the ground, drivetrain and steering exercised: a place to stand, with
+    # no course, and no finish or stop to reach
+    t = D.inspection(CAR)
+    assert t.kind == "inspection"
+    assert t.cones == [] and t.lines == []
+    assert t.s_finish < 0 and t.stop_within == 0
+    assert np.allclose(t.line.y, 0) and t.line.length >= D.INSPECTION_LINE - 1e-9
+    assert t.line.x[0] + D.nose_ahead(CAR) == pytest.approx(-D.ACCEL_STAGE)     # staged as acceleration is

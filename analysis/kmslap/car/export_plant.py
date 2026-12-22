@@ -455,13 +455,16 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
     car = variant(drivetrain)
     origin = T.michigan_ac18().origin      # the DV tracks sit at the ac18 course's place on the earth
     a_lat = grip * peak_lateral_accel(car, v=15.0)
-    tracks = [D.acceleration(car), D.ebs_test(car), D.skidpad(car)] + [D.autocross(car, s) for s in seeds]
+    tracks = [D.acceleration(car), D.ebs_test(car), D.inspection(car), D.skidpad(car)] + [D.autocross(car, s) for s in seeds]
     paths = []
     for t in tracks:
         p = out / "tracks" / f"{t.name}.json"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(dv_track_json(t, origin)) + "\n")
         paths.append(p)
+        if t.kind == "inspection":      # the car doesn't go anywhere: no plan
+            print(f"  {t.name}: tracks/{t.name}.json ({len(t.cones)} cones)")
+            continue
 
         line = t.line
         stop_at = t.s_finish + t.stop_within / 2

@@ -20,6 +20,7 @@ at; the 2026 main rules weren't to hand):
     40 km/h within 20 m of where it's staged, then the remote stop is pressed and it must stop
     within 8.5 m. The plan holds 41 km/h on to the line's finish so the speed is there when
     the plant presses Stop; the plant's decision, not the track's.
+  - Inspection (DO.1.3): the car on stands, going nowhere: a short line to stand on, no cones.
   - Autocross (DD.4.4): one lap of 200-500 m, straights at most 80 m, at least 3 m wide,
     turns down to a 9 m diameter. Staged with the front wheels 6 m behind the starting
     line; stopped within 30 m past the finish, on the track.
@@ -67,6 +68,8 @@ EBS_STOP = 8.5              # m from where the remote stop is pressed
 EBS_PLAN_SPEED = 41 / 3.6   # m/s, what the plan holds: a km/h over, for the follower's lag
 EBS_RUN = 50.0              # m, the starting line to where the plan brakes
 
+INSPECTION_LINE = 10.0      # m, the place the car stands on (DO.1.3)
+
 AUTOX_LENGTH = (200.0, 500.0)   # m, a lap (DD.4.4.1)
 AUTOX_MAX_STRAIGHT = 80.0       # m
 AUTOX_MIN_WIDTH = 3.0           # m
@@ -104,7 +107,7 @@ class DvTrack:
     """A DV event's course: its cones, and the line the car drives (open, from where it's
     staged to where it must have stopped), with the track's width either side of it."""
     name: str
-    kind: str                   # acceleration, ebs-test, skidpad, autocross
+    kind: str                   # acceleration, ebs-test, inspection, skidpad, autocross
     line: Path
     w_left: np.ndarray
     w_right: np.ndarray
@@ -247,6 +250,18 @@ def ebs_test(car) -> DvTrack:
     return DvTrack("dv_ebs_test", "ebs-test", line, np.full(n, half), np.full(n, half), cones,
                    [TimingLine("start", (0.0, half), (0.0, -half), [s_start])],
                    s_finish, EBS_STOP, "DV DI.2.2, laid as FSAE D.9.1", s_ebs=EBS_ACCEL_WITHIN)
+
+
+def inspection(car) -> DvTrack:
+    """DO.1.3: the car stays where it's staged, on stands (wheels off the ground), and turns
+    its drivetrain slowly and sweeps its steering. The track is the place: a short line along
+    +x with no cones, and no finish or stop (the car goes nowhere)."""
+    x0 = -ACCEL_STAGE - nose_ahead(car)
+    line = Path.from_segments([("straight", INSPECTION_LINE)], start=(x0, 0.0), step=0.5)
+    n = len(line.s)
+    half = ACCEL_WIDTH / 2
+    return DvTrack("dv_inspection", "inspection", line, np.full(n, half), np.full(n, half), [], [],
+                   -1.0, 0.0, "DV DO.1.3")
 
 
 def skidpad(car) -> DvTrack:
