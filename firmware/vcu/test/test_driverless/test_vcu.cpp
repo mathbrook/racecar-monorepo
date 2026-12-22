@@ -347,6 +347,120 @@ TEST_CASE("leaving Driverless Mode while Ready: the DSMS off is a fault, and "
   CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
 }
 
+namespace {
+// Go given, the buzzer playing
+void go_and_buzz(Car &car, FakeStack &stack) {
+  stack.run(car, dv::READY_BEFORE_GO_MS);
+  car.vcu.dv_hardware.go = true;
+  stack.run(car, 100);
+  car.vcu.dv_hardware.go = false;
+  REQUIRE(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENABLED);
+}
+} // namespace
+
+TEST_CASE("[DD.3.2.2][DT.2.1.2] Driving, the TS lost and back: no ready to "
+          "drive without a new Go, and no steering meanwhile") {
+  Car car;
+  FakeStack stack;
+  driving(car, stack);
+  stack.run(car, 200);
+  REQUIRE(car.vcu.dv_out.stack_drives);
+
+  car.precharge_state(0); // the TS drops out
+  stack.run(car, 100);
+  CHECK_FALSE(car.vcu.dv_out.stack_drives);
+  CHECK_FALSE(car.vcu.dv_out.close_relay);
+  CHECK(car.vcu.driverless.reason() == dv::Reason::TS_LOST);
+  CHECK_FALSE(actuators_steering_enabled());
+
+  car.make_ts_healthy(); // and it comes back; the EBS never fired
+  stack.run(car, RTD_BUZZER_DURATION_MS + 1000);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  CHECK_FALSE(car.vcu.dv_out.stack_drives);
+  CHECK_FALSE(actuators_steering_enabled());
+}
+
+TEST_CASE("[DD.3.2.2] the DSMS or the mission switched off during the "
+          "buzzer: not ready to drive") {
+  Car car;
+  FakeStack stack;
+  stage(car, stack, dv::Mission::ACCELERATION);
+  go_and_buzz(car, stack);
+  SUBCASE("the DSMS off") {
+    car.vcu.dv_hardware.dsms_on = false;
+  }
+  SUBCASE("the mission to manual") {
+    car.vcu.dv_hardware.mission = dv::Mission::MANUAL;
+  }
+  SUBCASE("the mission to none") {
+    car.vcu.dv_hardware.mission = dv::Mission::NONE;
+  }
+  car.set_throttle(1.0);
+  stack.run(car, RTD_BUZZER_DURATION_MS + 1000);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  CHECK(commanded_nm(car) == 0);
+}
+
+TEST_CASE("[DD.3.2.2] the mission switched to another driverless mission "
+          "during the buzzer: not ready to drive") {
+  Car car;
+  FakeStack stack;
+  stage(car, stack, dv::Mission::ACCELERATION);
+  go_and_buzz(car, stack);
+  car.vcu.dv_hardware.mission = dv::Mission::SKIDPAD;
+  stack.run(car, RTD_BUZZER_DURATION_MS + 1000);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  CHECK_FALSE(car.vcu.dv_out.stack_drives);
+}
+
+TEST_CASE("[DT.2.1.2] ready to drive by Go, then the DSMS off or the mission "
+          "changed while Driving: the pedal never takes over") {
+  Car car;
+  FakeStack stack;
+  driving(car, stack);
+  stack.run(car, 200);
+  REQUIRE(car.vcu.get_current_state() == READY_TO_DRIVE);
+  SUBCASE("the DSMS off") {
+    car.vcu.dv_hardware.dsms_on = false;
+  }
+  SUBCASE("the mission changed") {
+    car.vcu.dv_hardware.mission = dv::Mission::SKIDPAD;
+  }
+  car.set_throttle(1.0);
+  stack.torque_nm = 0;
+  stack.run(car, 500);
+  CHECK_FALSE(car.vcu.dv_out.stack_drives);
+  CHECK_FALSE(actuators_steering_enabled());
+  CHECK(request_nm() == 0);
+  CHECK(commanded_nm(car) == 0);
+}
+
+TEST_CASE("the run ending (Emergency, Finished): the VCU back to energized, "
+          "inverter off") {
+  Car car;
+  FakeStack stack;
+  driving(car, stack);
+  stack.run(car, 200);
+  REQUIRE(car.vcu.get_current_state() == READY_TO_DRIVE);
+  SUBCASE("Emergency: the remote stop") {
+    car.vcu.dv_hardware.remote_stop = true;
+    stack.run(car, 50);
+    car.vcu.dv_hardware.ebs = dv::Ebs::ACTIVATED;
+    stack.run(car, 100);
+    CHECK(car.vcu.dv_out.status == dv::Status::EMERGENCY);
+  }
+  SUBCASE("Finished") {
+    stack.finished = true;
+    stack.speed_ms = 0;
+    stack.run(car, 600);
+    car.vcu.dv_hardware.ebs = dv::Ebs::ACTIVATED;
+    stack.run(car, 100);
+    CHECK(car.vcu.dv_out.status == dv::Status::FINISHED);
+  }
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  CHECK(commanded_nm(car) == 0);
+}
+
 TEST_CASE("the driver's car (DSMS off) still needs the brake and the RTD "
           "button") {
   Car car;

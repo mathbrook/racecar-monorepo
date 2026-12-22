@@ -91,6 +91,8 @@ private:
   uint16_t ts_error_bits();
   bool buzzer_active = false;
   bool RTD_button_pressed = false;
+  // ENABLED or READY_TO_DRIVE was entered by Go, not the RTD button
+  bool rtd_by_go = false;
   bool bspd_ok_hs = false;
   bool bspd_brake_high = false;
   bool bspd_current_high = false;

@@ -70,6 +70,8 @@ enum class Reason : uint8_t {
   BRAKE_RELEASED = 7,  // the brakes let go before driving
   EBS_TRIGGERED = 8,   // activated without this opening the relay (lost
                        // power, the TS's own shutdown, ...)
+  TS_LOST = 9,         // the VCU left ready to drive while driving (the TS
+                       // dropped out)
 };
 
 enum class Light : uint8_t { OFF = 0, YELLOW = 1, BLUE = 2 };

@@ -79,9 +79,15 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
       open_relay(Reason::STEERING_FAULT);
     else if (driving && !finishing && !in.stack_alive)
       open_relay(Reason::STACK_SILENT);
+    else if (driving && !in.vehicle_ready)
+      open_relay(Reason::TS_LOST);
     else if (in.ebs == Ebs::ACTIVATED)
       open_relay(Reason::EBS_TRIGGERED);
   }
+  // The VCU left ready to drive while driving: the Go that took it there is
+  // spent, whatever the relay did (DD.3.2.2)
+  if (current == Status::DRIVING && !in.vehicle_ready)
+    ready_to_drive = false;
 
   // The DSMS off and the EBS released: the next run starts from scratch
   if (!in.dsms_on && in.ebs == Ebs::UNAVAILABLE)
@@ -141,7 +147,8 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
   out.status = current;
   out.close_relay = relay;
   out.ready_to_drive = ready_to_drive;
-  out.stack_drives =current == Status::DRIVING && relay && !finishing;
+  out.stack_drives = current == Status::DRIVING && relay && !finishing &&
+                     in.vehicle_ready;
   out.hold_brakes =
       in.dsms_on && driverless(in.mission) && !relay_opened && !out.stack_drives;
 

@@ -96,8 +96,9 @@ stateDiagram-v2
     TRACTIVE_SYSTEM_DISABLED --> TRACTIVE_SYSTEM_ENERGIZED: TS active (the TS activation button, DT.1.2.2),<br/>ts_safe(), as in Manual Mode
     TRACTIVE_SYSTEM_ENERGIZED --> TRACTIVE_SYSTEM_ENABLED: Go accepted (DD.3.2.2): the Driverless System<br/>says ready_to_drive. The RTD button is ignored
     TRACTIVE_SYSTEM_ENABLED --> READY_TO_DRIVE: the buzzer's 2.15 s, still safe
-    TRACTIVE_SYSTEM_ENABLED --> TRACTIVE_SYSTEM_ENERGIZED: Driverless Mode and no Go held
-    READY_TO_DRIVE --> TRACTIVE_SYSTEM_ENERGIZED: Driverless Mode and no Go held,<br/>e.g. the DSMS switched on after the RTD button
+    TRACTIVE_SYSTEM_ENABLED --> TRACTIVE_SYSTEM_ENERGIZED: Driverless Mode and no Go held,<br/>or Go took it there and the DSMS went off / the mission left Driverless
+    READY_TO_DRIVE --> TRACTIVE_SYSTEM_ENERGIZED: the same, and when the run ends (Emergency, Finished),<br/>e.g. the DSMS switched on after the RTD button
+    READY_TO_DRIVE --> TRACTIVE_SYSTEM_DISABLED: the TS lost (drop_out); Driving ends with the TS lost reason,<br/>and a new Go is needed
     READY_TO_DRIVE --> [*]: the stack drives (Driving, DT.2.1.2)
 ```
 
@@ -137,6 +138,7 @@ next run's relay closes.
 | DSMS off | the DSMS switched off with the relay closed |
 | mission changed | the mission switch moved with the relay closed |
 | brake released | the brakes let go before driving |
+| TS lost | while driving, the VCU left ready to drive (the TS dropped out); the Go that took it there is spent, and the stack's steering is off |
 | EBS triggered | the EBS activated without the VCU opening the relay (power loss, the TS's own shutdown) |
 
 In Emergency, the status lights flash blue at 2 Hz, and the alert sound plays at 2 Hz,

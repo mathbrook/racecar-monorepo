@@ -76,11 +76,18 @@ void VCU::tick(uint32_t now) {
     // In Driverless Mode ready to drive is only by Go (DD.3.2.2): a car
     // that got there by the RTD button before the DSMS went on, or whose Go
     // is no longer held, goes back to energized. No torque this pass
-    if (dv_hardware.dsms_on && dv::driverless(dv_hardware.mission) &&
-        !dv_out.ready_to_drive &&
-        (current_state == TRACTIVE_SYSTEM_ENABLED ||
-         current_state == READY_TO_DRIVE))
+    // The same when Go took it there and the Driverless System no longer
+    // holds it, or Driverless Mode ended (the DSMS off, the mission
+    // switched): the RTD button's rules (EV.10.6.2) were never met
+    const bool dv_mode =
+        dv_hardware.dsms_on && dv::driverless(dv_hardware.mission);
+    const bool live = current_state == TRACTIVE_SYSTEM_ENABLED ||
+                      current_state == READY_TO_DRIVE;
+    if (live && (dv_mode ? !dv_out.ready_to_drive : rtd_by_go))
       leave_ready_to_drive();
+    if (current_state != TRACTIVE_SYSTEM_ENABLED &&
+        current_state != READY_TO_DRIVE)
+      rtd_by_go = false;
   }
 
   // Traction control runs all the time, so its estimates (speed, accel
@@ -212,6 +219,7 @@ void VCU::tick(uint32_t now) {
     // try_ts_enabled is just looking for the brake and RTD button
     if (try_ts_enabled()) {
       if (set_state(TRACTIVE_SYSTEM_ENABLED)) {
+        rtd_by_go = dv_hardware.dsms_on && dv::driverless(dv_hardware.mission);
         hal::logln("Entering TRACTIVE_SYSTEM_ENABLED");
         hal::logln("Car is preping to Rip");
       } else {

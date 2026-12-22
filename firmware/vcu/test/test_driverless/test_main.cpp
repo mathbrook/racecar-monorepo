@@ -25,6 +25,9 @@ struct Bench {
   uint32_t now = 0;
   bool ts_button = false;
   bool sdc_was_closed = false;
+  // false: the test says when the VCU is in ready to drive (the buzzer gap,
+  // the TS lost)
+  bool auto_vehicle = true;
 
   Bench() {
     in.stack_alive = true;
@@ -42,7 +45,8 @@ struct Bench {
       in.ebs = Ebs::ACTIVATED;
     in.ts_active = sdc_closed && ts_button;
     // The VCU takes the car to ready to drive when asked (the buzzer first)
-    in.vehicle_ready = out.ready_to_drive && in.ts_active;
+    if (auto_vehicle)
+      in.vehicle_ready = out.ready_to_drive && in.ts_active;
     in.brakes_engaged =
         in.ebs == Ebs::ACTIVATED || (out.hold_brakes && in.dsb_ok);
     now += 10;
@@ -231,6 +235,50 @@ TEST_CASE("[DD.3.2.2] Go taken, then the TS lost before ready to drive: Go "
   REQUIRE(b.out.ready_to_drive);
   b.in.ts_active = false;
   b.out = b.dv.step(b.in, b.now + 10);
+  CHECK_FALSE(b.out.ready_to_drive);
+}
+
+TEST_CASE("[DT.2.1.2][DD.3.2.2] Driving, the VCU out of ready to drive: the "
+          "relay opens, and the old Go is gone") {
+  Bench b;
+  b.auto_vehicle = false;
+  b.stage(Mission::ACCELERATION);
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.in.vehicle_ready = true;
+  b.press_go();
+  REQUIRE(b.dv.status() == Status::DRIVING);
+  b.in.standstill = false;
+
+  b.in.vehicle_ready = false; // drop_out()
+  b.tick();
+  CHECK_FALSE(b.out.stack_drives);
+  CHECK_FALSE(b.out.ready_to_drive);
+  b.tick();
+  CHECK_FALSE(b.out.close_relay);
+  CHECK(b.dv.reason() == Reason::TS_LOST);
+
+  // The TS back with the EBS still armed: no Go, no ready to drive
+  b.in.ebs = Ebs::ARMED;
+  b.in.vehicle_ready = true;
+  b.run(1000);
+  CHECK_FALSE(b.out.ready_to_drive);
+  CHECK_FALSE(b.out.stack_drives);
+}
+
+TEST_CASE("[DD.3.2.2] Go taken, the buzzer playing, the car stops being "
+          "ready: no ready to drive asked for any more") {
+  Bench b;
+  b.auto_vehicle = false;
+  b.stage(Mission::ACCELERATION);
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.in.go = true;
+  b.tick();
+  b.in.go = false;
+  b.tick();
+  CHECK(b.out.ready_to_drive); // the buzzer: the VCU isn't there yet
+  CHECK(b.dv.status() == Status::READY);
+  b.in.dsms_on = false;
+  b.run(100);
   CHECK_FALSE(b.out.ready_to_drive);
 }
 

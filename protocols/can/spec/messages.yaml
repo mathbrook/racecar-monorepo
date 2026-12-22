@@ -2044,7 +2044,7 @@ messages:
         bits: 6+4
         range: [0, 15]
         choices: {0: none, 1: remote stop, 2: stack silent, 3: dsb fault, 4: steering fault, 5: dsms off,
-          6: mission changed, 7: brake released, 8: ebs triggered}
+          6: mission changed, 7: brake released, 8: ebs triggered, 9: ts lost}
         doc: Why the last run went to Emergency, kept until the next run starts
       vcu_dv_relay_closed:
         bits: 10+1
