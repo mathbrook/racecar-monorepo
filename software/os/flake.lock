@@ -18,6 +18,22 @@
     },
     "can": {
       "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "can_2": {
+      "inputs": {
         "nixpkgs": "nixpkgs"
       },
       "locked": {
@@ -61,7 +77,7 @@
     "data_acq": {
       "inputs": {
         "can_pkg_flake": [
-          "ksu-ms-dbc"
+          "can"
         ],
         "kms-vcu": "kms-vcu",
         "nixpkgs": [
@@ -170,7 +186,7 @@
     },
     "kms-vcu": {
       "inputs": {
-        "can": "can",
+        "can": "can_2",
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs_2"
       },
@@ -185,22 +201,6 @@
       "parent": [
         "data_acq"
       ]
-    },
-    "ksu-ms-dbc": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "path": "../../protocols/can",
-        "type": "path"
-      },
-      "original": {
-        "path": "../../protocols/can",
-        "type": "path"
-      },
-      "parent": []
     },
     "nixos-images": {
       "inputs": {
@@ -332,10 +332,10 @@
     },
     "root": {
       "inputs": {
+        "can": "can",
         "data_acq": "data_acq",
         "data_offload_app": "data_offload_app",
         "jetpack": "jetpack",
-        "ksu-ms-dbc": "ksu-ms-dbc",
         "nixos-raspberrypi": "nixos-raspberrypi",
         "nixpkgs": [
           "nixos-raspberrypi",

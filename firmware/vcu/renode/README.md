@@ -49,7 +49,7 @@ pedal tests send a handful of frames and take ~25 s.
 
 `test_pedals_hil.py` drives the emulated VCU like a bench: the fake rest of
 the car on CAN (`fakecar.py`: ACU, inverter and dash, encoded with
-ksu-ms-dbc's DBC) takes it to Ready to Drive, then the tests set what's at
+protocols/can's DBC) takes it to Ready to Drive, then the tests set what's at
 the J1 connector, a pedal position or a wiring fault (unplugged, shorted to
 ground, 5 V or GLV), and check the torque commands the firmware sends.
 `board.py` turns that into ADC counts through the board's front end, from

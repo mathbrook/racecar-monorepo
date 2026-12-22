@@ -329,7 +329,7 @@ plus lap time, penalties and settings) and raced against the others (`kmslap rac
 
 `kmslap mcap ac18` (into `out/mcap/ac18.mcap`; `--drivetrain 4wd_dti` for a hub motor car, its inverters in its vehicle's DBC: `cardata/mcap/README.md`) drives the track's minimum-time plan and writes
 the run as the car's logger would record it on the current car: every simulated sensor
-mapped to its message in the latest DBC (`ksu-ms-dbc` `main`), each value put through
+mapped to its message in this checkout's DBC (`protocols/can`), each value put through
 the DBC as a CAN frame would be, in the logger's topics (`<message>_data`) and protobuf
 schema. So the team's Foxglove layouts and scripts read it like a real log. The map
 (`SENSORS` in `kmslap/reporting/mcap_log.py`):
