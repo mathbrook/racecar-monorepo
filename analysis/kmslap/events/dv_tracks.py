@@ -139,7 +139,10 @@ def front_axle_ahead(car) -> float:
 
 def spare_cones(t: DvTrack) -> list[Cone]:
     """The spares near a track (DD.1.2.1), the same for the same track: one cone and a few
-    loose ones together elsewhere, beside the course, clear of the line and of its cones."""
+    loose ones together elsewhere, beside the course, clear of the line and of its cones. A
+    track with no course (inspection, on stands) has none."""
+    if not t.cones:
+        return []
     rng = np.random.default_rng(zlib.crc32(t.name.encode()))
     line = t.line
     edge = max(t.w_left.max(), t.w_right.max()) + SMALL_CONE_BASE / 2
