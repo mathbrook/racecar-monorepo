@@ -2,11 +2,11 @@
 
 Direction for moving controllers (traction, launch, power management, ...)
 off the Teensy onto the car's Raspberry Pi, which today only does DAQ
-(`ksu_daq`), while keeping the car drivable and safe if the Pi dies.
+(`software/daq`), while keeping the car drivable and safe if the Pi dies.
 
 **The VCU side is done** (see "What the VCU does now" below): it takes a
 torque ceiling from the Pi, checks every frame, falls back and hands back
-as described here. Nothing on the Pi yet. Traction control meanwhile runs
+as described here. The Pi side is `ksu_daq_control` in software/daq (see "On the Pi" below). Traction control runs
 on the VCU itself (`docs/traction-control.md`); the Pi's ceiling applies
 after it.
 
@@ -131,22 +131,20 @@ random good and garbage frames never letting more than the driver's
 request through) and `renode/test_pi_supervisor_hil.py` (the real firmware,
 with a fake Pi on vcan). Per-motor torques: `test/4wd_dti/test_pi_motors`.
 
-## Next, on the Pi
+## On the Pi
 
-Being built in ksu_daq (branch `cpp-logger`), as `ksu_daq_control`: a
-controller process, separate from the logger, that reads the DAQ bus,
-sends `pi_torque_command`, and runs as a real-time process (item 6 above).
+`ksu_daq_control` in software/daq: a controller process, separate from the
+logger, that reads the DAQ bus, sends `pi_torque_command`, and runs as a
+real-time process (item 6 above). It is driven against the SIL VCU in the
+big sim (`sim/`). Whether it has run on the real car is not recorded here.
 The VCU end won't need to change for it.
 
 ## Open questions
 
 - Decided 2026-11-28: the Pi is on the DAQ bus, at the VCU's 1 Mbps.
-  protocols/can's `spec/cars.toml` (which software/os sets the car computer's
-  CAN from) had it on the 500 kbps bus; the ksu_daq session is fixing that
-  and building the Pi side, on ksu_daq's `cpp-logger` branch.
-- CAN IDs: `pi_torque_command` (0x010) and `vcu_pi_status` (0x0CD) are on
-  ksu-ms-dbc's `vcu-traction-pi` branch, which the firmware pins; they need
-  merging.
+  protocols/can's `spec/cars.toml` now has the DAQ bus at 1 Mbps too.
+- CAN IDs: `pi_torque_command` (0x010) and `vcu_pi_status` (0x0CD) are
+  defined in `protocols/can/spec/messages.yaml`.
 - Bus load once sensor frames go out at control rate alongside the
   ACC/INV mirroring onto DAQ.
 
