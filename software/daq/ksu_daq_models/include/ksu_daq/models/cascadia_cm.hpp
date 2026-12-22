@@ -1,18 +1,22 @@
 #pragma once
 
 // The Cascadia CM-series inverter's behaviour (CM200DX in the car), one emulation for every
-// simulation: the vehicle state machine, the enable lockout, the command timeout and the
-// torque it delivers. protocols/DESIGN.md "One emulation per device".
+// simulation: the vehicle state machine, the enable lockout, the command timeout, the rolling
+// counter and the torque it delivers. protocols/DESIGN.md "One emulation per device".
 //
 // It knows nothing of CAN. A caller decodes M192 (the command), M167 (bus voltage) and
 // parameter writes into CmInputs, calls step(), and encodes CmOutputs as M170 (states), M171
 // (faults) and M172 (torque feedback). Signal names are the DBC's
 // (protocols/can/spec/devices/cascadia_pm100/gen5-20240625.dbc).
 //
-// Sources: the Cascadia CM/PM CAN protocol manual, as protocols/DESIGN.md "One emulation
-// per device" summarises it. The manual's PDF couldn't be fetched when this was written
-// (cascadiamotion.com 404, manuals.online 403), so what is marked ASSUMED is from DESIGN.md
-// and memory of the manual, not read off it. Check those against the PDF.
+// Source: Cascadia Motion, "CM Software Users Manual", doc 0A-0163-04
+// (https://www.cascadiamotion.com/_files/ugd/b5e2cb_e731a297509a4b2786cea7ef36199b7f.pdf).
+// Section numbers below are its. What is not from it is marked ASSUMED.
+//
+// Not modelled: the pre-charge sequence's own checks (5.2: 3 s maximum pre-charge time, VDC
+// out-of-range and pre-charge timeout faults), the speed mode, the discharge, and every
+// other fault. The car pre-charges outside the inverter (the ACU), so the bus is up when
+// the VSM walks its pre-charge states.
 
 #include <cstdint>
 
@@ -23,14 +27,28 @@ struct CascadiaCmParams {
   // not the EMRAX datasheet's 0.0542. Iq = T / (1.5 * pole_pairs * psi_fw).
   double psi_fw = 0.051;  // Wb, EMRAX 228HV
   int pole_pairs = 10;
-  double default_torque_limit_nm = 230.0;  // what VCU_INV_Torque_Limit_Command = 0 keeps
-  double command_timeout_s = 0.5;          // ASSUMED: the CAN timeout parameter's value
-  int counter_debounce = 20;               // identical nonzero rolling counters in a row (DESIGN.md)
-  double hv_present_v = 30.0;              // DC bus above this starts the VSM on its way to ready
-  double state_dwell_s = 0.05;             // time in each of states 0..4 on the way to ready
+  // Motor_Torque_Limit_EEPROM (Table 45) is per motor. ASSUMED: 230 N m is the EMRAX 228HV's
+  // peak torque, not read from the car's EEPROM. VCU_INV_Torque_Limit_Command lowers it.
+  double default_torque_limit_nm = 230.0;
+  // CAN_Timeout_(/3ms)_EEPROM, default 333 counts of 3 ms = 999 ms (8.7.1, 8.4 Table 45), and
+  // only while CAN_Command_Message_Active = 1.
+  double command_timeout_s = 0.999;
+  bool command_message_active = true;
+  // 8.12: CAN_Debounce_Counter_Max (manual default 20; 0 disables the rolling counter),
+  // _Up_Count (default 5) and _Down_Count (default not stated: ASSUMED 1). The car's VCU never
+  // sets the counter (always 0), so its inverter has the check off: 0 here.
+  int debounce_max = 0;
+  int debounce_up = 5;
+  int debounce_down = 1;
+  // The manual documents no lockout after a fault; ASSUMED off. Set to see the effect.
+  bool lockout_on_fault = false;
+  double hv_present_v = 30.0;  // DC bus above this starts the VSM on its way to ready
+  double state_dwell_s = 0.05; // time in each of states 0..4 on the way to ready
 };
 
-// M170 INV_VSM_State (the DBC's value table)
+// M170 INV_VSM_State (the DBC's value table; 5.1 Table 5). The manual's table calls 7 "Torque
+// Ramp" but 5.6 and its heading say Fault is VSM_State=7, as the DBC does not list. 14 is
+// "Shutdown in process", 15 "Recycle power".
 enum class CmVsm : uint8_t {
   Start = 0,
   PrechargeInit = 1,
@@ -42,21 +60,22 @@ enum class CmVsm : uint8_t {
   Fault = 7,
 };
 
-// M171 INV_Run_Fault_Lo bits. Command lost is DESIGN.md's "RUN fault 0x800".
-constexpr uint16_t kRunFaultCommandLost = 1u << 11;
+// M171 INV_Run_Fault_Lo bits (Appendix D.2)
+constexpr uint16_t kRunFaultHardwareGate = 0x0100;   // not clearable by the Clear Faults command
+constexpr uint16_t kRunFaultCommandLost = 0x0800;    // CAN Command Message Lost
 
 struct CmCommand {  // one received M192
   double torque_nm = 0;
-  double torque_limit_nm = 0;  // 0 = the default
+  double torque_limit_nm = 0;  // 0 = the EEPROM's
   bool enable = false;
   bool direction = false;
-  uint8_t counter = 0;
+  uint8_t counter = 0;  // U4, byte 5 bits 4-7 (8.12)
 };
 
 struct CmInputs {
   const CmCommand* command = nullptr;  // a message that arrived since the last step, if any
   double dc_bus_v = 0;                 // the HV bus at the inverter
-  bool clear_faults = false;           // parameter 20 (fault clear) written 0 since the last step
+  bool clear_faults = false;           // parameter 20 (Clear Faults, 5.6.2) written 0 since the last step
 };
 
 struct CmOutputs {
@@ -85,6 +104,8 @@ class CascadiaCm {
   // Advance dt seconds, with the command received in it (if any)
   const CmOutputs& step(double dt, const CmInputs& in);
   const CmOutputs& out() const { return out_; }
+  // The hardware gate/desaturation fault, which only a power cycle clears (for fault tests)
+  void inject_gate_fault() { fault(kRunFaultHardwareGate); }
 
  private:
   void command(const CmCommand& c);
@@ -96,9 +117,9 @@ class CascadiaCm {
   bool commanded_ = false;  // any command since power-up (or fault clear)
   double since_command_s_ = 0;
   double dwell_s_ = 0;
-  int same_counter_ = 0;
-  bool counter_used_ = false;
-  uint8_t prev_counter_ = 0;
+  bool have_expected_ = false;  // the rolling counter's expected value, set by the first message
+  uint8_t expected_ = 0;
+  int debounce_ = 0;
 };
 
 }  // namespace ksu_daq::models

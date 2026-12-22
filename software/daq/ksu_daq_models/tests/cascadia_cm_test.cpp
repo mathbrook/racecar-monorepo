@@ -1,5 +1,6 @@
-// The Cascadia CM model against the manual's command rules (protocols/DESIGN.md "One
-// emulation per device"; the CM CAN protocol manual's command message and fault sections).
+// The Cascadia CM model against the CM Software Users Manual, doc 0A-0163-04
+// (https://www.cascadiamotion.com/_files/ugd/b5e2cb_e731a297509a4b2786cea7ef36199b7f.pdf).
+// Section numbers in the comments are the manual's.
 #include "ksu_daq/models/cascadia_cm.hpp"
 
 #include <gtest/gtest.h>
@@ -11,9 +12,17 @@ namespace {
 struct Rig {
   CascadiaCm cm;
   double bus = 450;
+  bool counting = false;  // number the commands 0..15 as a VCU using the rolling counter does
+  uint8_t ctr = 0;
+  explicit Rig(CascadiaCmParams p = {}) : cm(p) {}
   const CmOutputs& tick(const CmCommand* c = nullptr, bool clear = false, double dt = 0.01) {
     CmInputs in;
-    in.command = c;
+    CmCommand numbered;
+    if (c) {
+      numbered = *c;
+      if (counting) numbered.counter = ctr++ & 15;
+      in.command = &numbered;
+    }
     in.dc_bus_v = bus;
     in.clear_faults = clear;
     return cm.step(dt, in);
@@ -25,24 +34,24 @@ struct Rig {
   }
   // To the ready state, with the lockout cleared
   void ready() {
-    CmCommand off;
-    run(off, 0.5);
+    run(CmCommand{}, 0.5);
     ASSERT_EQ(cm.out().vsm_state, CmVsm::Ready);
     ASSERT_FALSE(cm.out().enable_lockout);
   }
 };
 
-CmCommand cmd(double nm, bool enable, bool dir = false) {
+CmCommand cmd(double nm, bool enable, bool dir = false, uint8_t counter = 0) {
   CmCommand c;
   c.torque_nm = nm;
   c.enable = enable;
   c.direction = dir;
+  c.counter = counter;
   return c;
 }
 
 }  // namespace
 
-// VSM states: start, pre-charge states, wait, ready (M170 INV_VSM_State value table)
+// Table 5 and 5.2: start, the pre-charge states, wait, ready
 TEST(CascadiaCm, VsmWalksToReadyOnceHvIsUp) {
   Rig r;
   r.bus = 0;
@@ -60,7 +69,7 @@ TEST(CascadiaCm, VsmWalksToReadyOnceHvIsUp) {
   EXPECT_EQ(r.cm.out().inverter_state, 1);
 }
 
-// Enable lockout: after power-up enable=1 does nothing until enable=0 has been seen
+// 8.7.1 Inverter Enable Lockout: a Disable command must be seen before an Enable is accepted
 TEST(CascadiaCm, EnableLockoutAfterPowerUp) {
   Rig r;
   EXPECT_TRUE(r.tick().enable_lockout);
@@ -78,8 +87,7 @@ TEST(CascadiaCm, EnableLockoutAfterPowerUp) {
   EXPECT_EQ(r.cm.out().torque_nm, 50);
 }
 
-// Enabling before the VSM is ready does nothing, and the disable that cleared the lockout
-// is not remembered as an enable
+// An Enable before the VSM is ready (5.5: ready is where the enable is taken) does nothing
 TEST(CascadiaCm, EnableBeforeReadyIgnored) {
   Rig r;
   const CmCommand off = cmd(0, false), on = cmd(20, true);
@@ -89,8 +97,7 @@ TEST(CascadiaCm, EnableBeforeReadyIgnored) {
   EXPECT_EQ(r.cm.out().torque_nm, 0);
 }
 
-// Direction change while enabled: disables silently (no fault), and the lockout wants a
-// disable before enabling again
+// 8.7.1 Sudden Reversal of the Direction Command: disabled without a fault, lockout set again
 TEST(CascadiaCm, DirectionChangeDisablesSilently) {
   Rig r;
   r.ready();
@@ -111,79 +118,145 @@ TEST(CascadiaCm, DirectionChangeDisablesSilently) {
   EXPECT_EQ(r.cm.out().torque_nm, 80);
 }
 
-// Command lost: RUN fault 0x800 when the messages stop, the inverter drops to the fault state
+// 8.7.1 and Appendix D.2: CAN Command Message Lost, run fault 0x00000800, after
+// CAN_Timeout_(/3ms)_EEPROM (default 333 counts = 999 ms) with CAN_Command_Message_Active = 1
 TEST(CascadiaCm, CommandTimeoutFaults) {
   Rig r;
   r.ready();
   r.run(cmd(80, true), 0.05);
   ASSERT_EQ(r.cm.out().torque_nm, 80);
-  for (int i = 0; i < 40; i++) r.tick();  // 0.4 s of silence
+  for (int i = 0; i < 95; i++) r.tick();  // 0.95 s of silence
   EXPECT_FALSE(r.cm.out().faulted());
-  for (int i = 0; i < 20; i++) r.tick();
+  for (int i = 0; i < 10; i++) r.tick();
   EXPECT_EQ(r.cm.out().run_fault_lo, 0x800);
   EXPECT_EQ(r.cm.out().vsm_state, CmVsm::Fault);
   EXPECT_EQ(r.cm.out().torque_nm, 0);
   EXPECT_FALSE(r.cm.out().enable_state);
 }
 
-// Before any command since power-up there is no timeout to lose
+// "The timeout is only active if the CAN Command Message Active is set to 1" (Table 45)
+TEST(CascadiaCm, TimeoutOnlyWhenMessageActive) {
+  CascadiaCmParams p;
+  p.command_message_active = false;
+  Rig r(p);
+  r.ready();
+  for (int i = 0; i < 300; i++) r.tick();
+  EXPECT_FALSE(r.cm.out().faulted());
+}
+
+// No command yet since power-up: nothing to lose
 TEST(CascadiaCm, NoTimeoutBeforeFirstCommand) {
   Rig r;
   for (int i = 0; i < 300; i++) r.tick();
   EXPECT_FALSE(r.cm.out().faulted());
 }
 
-// Fault clear (parameter 20 written 0) is honoured only while disabled
-TEST(CascadiaCm, FaultClearOnlyWhileDisabled) {
+// 5.6.2 Clear Faults Command (parameter 20, write 0). The manual puts no condition on the
+// inverter being disabled (it tells the sender to disable first), so it clears regardless.
+TEST(CascadiaCm, FaultClearRestartsTheVsm) {
   Rig r;
   r.ready();
-  for (int i = 0; i < 70; i++) r.tick();
+  for (int i = 0; i < 120; i++) r.tick();
   ASSERT_EQ(r.cm.out().run_fault_lo, 0x800);
-  // A command with enable=1 is refused in the fault state, so enable_state is false: clear
-  // works, and the lockout stays until a disable is seen again
   r.tick(nullptr, true);
   EXPECT_FALSE(r.cm.out().faulted());
   EXPECT_EQ(r.cm.out().vsm_state, CmVsm::Start);
-  EXPECT_TRUE(r.cm.out().enable_lockout);
   r.run(cmd(0, false), 0.5);
   EXPECT_EQ(r.cm.out().vsm_state, CmVsm::Ready);
-  EXPECT_FALSE(r.cm.out().enable_lockout);
+  // Silent again after the clear, with nothing commanded since: nothing to lose
+  Rig q;
+  q.ready();
+  for (int i = 0; i < 120; i++) q.tick();
+  q.tick(nullptr, true);
+  for (int i = 0; i < 200; i++) q.tick();
+  EXPECT_FALSE(q.cm.out().faulted());
 }
 
-// The fault persists if the clear is sent while commands are still lost? It re-faults
-TEST(CascadiaCm, StillSilentFaultsAgainAfterClear) {
+
+// Appendix D.2: Hardware Gate/Desaturation (0x00000100) can't be cleared with the Clear
+// Faults command (power cycle only)
+TEST(CascadiaCm, GateFaultSurvivesClear) {
   Rig r;
   r.ready();
-  for (int i = 0; i < 70; i++) r.tick();
+  r.cm.inject_gate_fault();
+  EXPECT_EQ(r.cm.out().run_fault_lo & 0x100, 0x100);
+  EXPECT_EQ(r.cm.out().vsm_state, CmVsm::Fault);
   r.tick(nullptr, true);
-  EXPECT_FALSE(r.cm.out().faulted());
-  // Never commanded again since the clear, so nothing to lose
-  for (int i = 0; i < 100; i++) r.tick();
-  EXPECT_FALSE(r.cm.out().faulted());
+  EXPECT_EQ(r.cm.out().run_fault_lo & 0x100, 0x100);
+  EXPECT_EQ(r.cm.out().vsm_state, CmVsm::Fault);
+  EXPECT_EQ(r.cm.out().torque_nm, 0);
 }
 
-// Rolling counter: when used, a counter stuck for 20 messages is the command lost fault
-TEST(CascadiaCm, StuckRollingCounterFaults) {
-  Rig r;
+// 8.12 Rolling Counter: the first message sets the expected value (received + 1); each wrong
+// one adds CAN_Debounce_Up_Count (5), each correct one subtracts the down count; reaching
+// CAN_Debounce_Counter_Max (20) is the CAN Command Message Lost fault, bit 11 of Run Faults
+TEST(CascadiaCm, RollingCounterDebounce) {
+  CascadiaCmParams p;
+  p.debounce_max = 20;
+  Rig r(p);
+  r.counting = true;
   r.ready();
-  CmCommand c = cmd(10, true);
-  for (int i = 1; i <= 30; i++) {  // counting: fine
-    c.counter = static_cast<uint8_t>(i % 16 ? i % 16 : 1);
+  r.run(cmd(10, true), 0.5);  // counting: fine
+  EXPECT_FALSE(r.cm.out().faulted());
+  r.counting = false;
+  // A stuck counter is wrong every time: +5 each, the 4th reaches 20
+  const CmCommand stuck = cmd(10, true, false, 7);
+  r.tick(&stuck);
+  r.tick(&stuck);
+  r.tick(&stuck);
+  EXPECT_FALSE(r.cm.out().faulted());
+  r.tick(&stuck);
+  EXPECT_EQ(r.cm.out().run_fault_lo, 0x800);
+  EXPECT_EQ(r.cm.out().torque_nm, 0);
+}
+
+// A correct counter pays the debounce back down, so rare errors don't accumulate
+TEST(CascadiaCm, RollingCounterRecovers) {
+  CascadiaCmParams p;
+  p.debounce_max = 20;
+  Rig r(p);
+  r.counting = true;
+  r.ready();
+  const CmCommand c = cmd(10, true);
+  for (int rep = 0; rep < 20; rep++) {
+    r.ctr += 3;  // a skipped count: one error, +5
     r.tick(&c);
+    for (int i = 0; i < 5; i++) r.tick(&c);  // five correct: -5
   }
   EXPECT_FALSE(r.cm.out().faulted());
-  for (int i = 0; i < 25; i++) r.tick(&c);  // stuck at the last value
-  EXPECT_EQ(r.cm.out().run_fault_lo, 0x800);
 }
 
-TEST(CascadiaCm, UnusedCounterIsNotChecked) {
+// 8.12: Max = 0 disables the rolling counter. The car's VCU never sets the counter, so its
+// inverter must have it off.
+TEST(CascadiaCm, RollingCounterOffWhenMaxIsZero) {
   Rig r;
   r.ready();
-  r.run(cmd(10, true), 1.0);  // counter 0 throughout
+  r.run(cmd(10, true), 1.0);
   EXPECT_FALSE(r.cm.out().faulted());
 }
 
-// Torque delivered: clamped to the limit command, 0 keeps the default; Iq = T / (1.5 p psi)
+// 8.12: clearing faults resets the rolling counter and the debounce counter
+TEST(CascadiaCm, FaultClearResetsDebounce) {
+  CascadiaCmParams p;
+  p.debounce_max = 20;
+  Rig r(p);
+  r.counting = true;
+  r.ready();
+  r.counting = false;
+  const CmCommand stuck = cmd(10, true, false, 7);
+  for (int i = 0; i < 5; i++) r.tick(&stuck);
+  ASSERT_TRUE(r.cm.out().faulted());
+  r.tick(nullptr, true);
+  ASSERT_FALSE(r.cm.out().faulted());
+  // From zero again: the first message sets the expectation, 3 wrong ones are 15
+  for (int i = 0; i < 4; i++) r.tick(&stuck);
+  EXPECT_FALSE(r.cm.out().faulted());
+  r.tick(&stuck);
+  EXPECT_TRUE(r.cm.out().faulted());
+}
+
+// Table 45: the torque limit is an EEPROM parameter (Motor_Torque_Limit_EEPROM), which
+// VCU_INV_Torque_Limit_Command (M192) can lower; Iq = T / (1.5 p psi) (protocols/DESIGN.md)
 TEST(CascadiaCm, TorqueLimitAndCurrent) {
   Rig r;
   r.ready();
@@ -198,12 +271,11 @@ TEST(CascadiaCm, TorqueLimitAndCurrent) {
   EXPECT_EQ(r.cm.out().torque_nm, -100);
   c.torque_nm = 51;
   r.run(c, 0.02);
-  EXPECT_NEAR(r.cm.out().iq_a, 51 / (1.5 * 10 * 0.051), 1e-9);  // "feedback / Iq = 15 psi_fw"
-  EXPECT_NEAR(r.cm.out().torque_nm / r.cm.out().iq_a, 15 * 0.051, 1e-9);
+  EXPECT_NEAR(r.cm.out().iq_a, 51 / (1.5 * 10 * 0.051), 1e-9);
+  EXPECT_NEAR(r.cm.out().torque_nm / r.cm.out().iq_a, 15 * 0.051, 1e-9);  // feedback / Iq = 15 psi_fw
 }
 
-// Losing HV while running: disabled, nothing delivered, and a disable is needed to start again?
-// The VSM restarts; the lockout is not set by this
+// Losing HV while running: back to the start state, nothing delivered
 TEST(CascadiaCm, HvLossStopsTorque) {
   Rig r;
   r.ready();

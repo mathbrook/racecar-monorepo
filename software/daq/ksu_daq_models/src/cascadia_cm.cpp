@@ -8,14 +8,14 @@ void CascadiaCm::fault(uint16_t run_lo) {
   out_.run_fault_lo |= run_lo;
   out_.vsm_state = CmVsm::Fault;
   out_.enable_state = false;
-  out_.enable_lockout = true;
+  if (p_.lockout_on_fault) out_.enable_lockout = true;
 }
 
 // One received M192
 void CascadiaCm::command(const CmCommand& c) {
   since_command_s_ = 0;
-  // A direction change, enabled or not, makes the inverter want a disable first. Enabled, it
-  // disables silently (no fault).
+  // 8.7.1 Sudden Reversal of the Direction Command: while enabled, the inverter disables
+  // without a fault and sets the lockout again
   if (c.direction != out_.direction) {
     out_.enable_state = false;
     out_.enable_lockout = true;
@@ -23,17 +23,19 @@ void CascadiaCm::command(const CmCommand& c) {
   out_.direction = c.direction;
   commanded_ = true;
 
-  // The rolling counter, once the VCU uses it (a nonzero counter seen): one that stops
-  // changing is a stuck sender
-  if (c.counter != 0) counter_used_ = true;
-  if (counter_used_ && c.counter == prev_counter_) {
-    if (++same_counter_ >= p_.counter_debounce) fault(kRunFaultCommandLost);
-  } else {
-    same_counter_ = 0;
+  // 8.12 Rolling Counter. The first message sets the expected value to received + 1, and so
+  // does every message, right or wrong.
+  if (have_expected_ && p_.debounce_max > 0) {
+    if (c.counter != expected_)
+      debounce_ = std::min(debounce_ + p_.debounce_up, p_.debounce_max);
+    else
+      debounce_ = std::max(debounce_ - p_.debounce_down, 0);
+    if (debounce_ >= p_.debounce_max) fault(kRunFaultCommandLost);  // held at the max
   }
-  prev_counter_ = c.counter;
+  have_expected_ = true;
+  expected_ = (c.counter + 1) & 15;
 
-  // The lockout: enable=1 does nothing until an enable=0 has been seen
+  // 8.7.1 Inverter Enable Lockout: an Enable is ignored until a Disable has been seen
   if (!c.enable) {
     out_.enable_lockout = false;
     out_.enable_state = false;
@@ -44,25 +46,31 @@ void CascadiaCm::command(const CmCommand& c) {
 }
 
 const CmOutputs& CascadiaCm::step(double dt, const CmInputs& in) {
-  // Faults clear only while disabled, and the VSM restarts
-  if (in.clear_faults && !out_.enable_state && out_.faulted()) {
-    out_.run_fault_lo = out_.run_fault_hi = out_.post_fault_lo = out_.post_fault_hi = 0;
-    out_.vsm_state = CmVsm::Start;
-    dwell_s_ = 0;
-    same_counter_ = 0;
+  // 5.6.2 Clear Faults Command: clears the faults, with no condition on the inverter being
+  // disabled, but not the hardware gate fault (Appendix D.2). Resets the rolling counter
+  // and its debounce (8.12). The VSM restarts.
+  if (in.clear_faults && out_.faulted()) {
+    out_.run_fault_lo &= kRunFaultHardwareGate;
+    out_.run_fault_hi = out_.post_fault_lo = out_.post_fault_hi = 0;
+    if (!out_.faulted()) {
+      out_.vsm_state = CmVsm::Start;
+      dwell_s_ = 0;
+    }
+    have_expected_ = false;
+    debounce_ = 0;
     since_command_s_ = 0;
     commanded_ = false;
-    counter_used_ = false;
   }
 
   if (in.command) command(*in.command);
   since_command_s_ += dt;
 
-  // Command lost: commanded since power-up, then silence
-  if (commanded_ && since_command_s_ > p_.command_timeout_s && !(out_.run_fault_lo & kRunFaultCommandLost))
+  // 8.7.1: CAN Command Message Lost after the CAN timeout, once commanded
+  if (p_.command_message_active && commanded_ && since_command_s_ > p_.command_timeout_s &&
+      !(out_.run_fault_lo & kRunFaultCommandLost))
     fault(kRunFaultCommandLost);
 
-  // The vehicle state machine
+  // The vehicle state machine (5)
   if (out_.vsm_state != CmVsm::Fault) {
     if (in.dc_bus_v < p_.hv_present_v) {
       out_.vsm_state = CmVsm::Start;  // no HV: nothing delivered
