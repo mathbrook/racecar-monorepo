@@ -62,4 +62,25 @@ class Driver {
   bool finished_ = false;
 };
 
+// The inspection mission (DO.1.3): the car's on stands, the drivetrain turns slowly and the
+// steering sweeps from side to side, in a sine whose frequency rises. It never says the
+// mission's finished: the VCU ends it 25-30 s after Go
+class InspectionDriver {
+ public:
+  static constexpr double kWheelRpm = 30;      // a slow drivetrain: the rear wheels' speed it holds
+  static constexpr double kTorqueGain = 0.3;   // N m per rpm short of that
+  static constexpr double kTorqueMaxNm = 20;
+  static constexpr double kSteerDeg = 25;      // the front wheels either way (the VCU allows 30)
+  static constexpr double kSweepFromHz = 0.1;  // the sweep's frequency at Go...
+  static constexpr double kSweepToHz = 0.6;    // ...and 24 s later
+  static constexpr double kSweepS = 24;
+
+  // Every 10 ms. driving: the VCU lets the stack drive; the sweep runs from the first driving
+  // step. rear_rpm: the rear wheels' speed (an1_rl_wheelspeed, an1_rr_wheelspeed)
+  DriveCommand step(double t, bool driving, double rear_rpm);
+
+ private:
+  double started_ = -1;
+};
+
 }  // namespace ksu_autonomy

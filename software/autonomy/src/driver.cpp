@@ -1,5 +1,6 @@
 #include "ksu_autonomy/driver.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -52,6 +53,24 @@ DriveCommand Driver::step(double t, bool driving, const ksu_daq::sim::DriverObs&
   out.torque_nm = cmd.pedal * follower_.plan().peak_torque;
   out.steer_deg = cmd.steering_wheel / steer_ratio_ * kDeg;
   out.brake_bar = cmd.brake * kFullBrakeBar;
+  return out;
+}
+
+DriveCommand InspectionDriver::step(double t, bool driving, double rear_rpm) {
+  DriveCommand out;
+  if (!driving) {
+    return out;
+  }
+  if (started_ < 0) {
+    started_ = t;
+  }
+  // A linear chirp: the phase is the integral of the frequency, f0 + (f1 - f0) t / T, and on
+  // at the last frequency after it
+  const double u = std::min(t - started_, kSweepS), late = std::max(t - started_ - kSweepS, 0.0);
+  const double cycles = kSweepFromHz * u + (kSweepToHz - kSweepFromHz) * u * u / (2 * kSweepS) + kSweepToHz * late;
+  const double phase = 2 * std::numbers::pi * cycles;
+  out.torque_nm = std::clamp(kTorqueGain * (kWheelRpm - rear_rpm), 0.0, kTorqueMaxNm);
+  out.steer_deg = kSteerDeg * std::sin(phase);
   return out;
 }
 

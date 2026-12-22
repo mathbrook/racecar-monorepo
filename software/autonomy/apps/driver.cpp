@@ -9,6 +9,7 @@
 #include <cmath>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #include "ksu_autonomy/app.hpp"
@@ -27,9 +28,11 @@
 namespace {
 
 constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track FILE] [--plan FILE]
-                           [--params FILE] [--laps N] [--for SEC]
+                           [--params FILE] [--laps N] [--for SEC] [--inspection]
 
   --can IF       the DAQ bus (default vcan_daq)
+  --inspection   the inspection mission (DO.1.3): sweep the steering and turn the drivetrain
+                 slowly; no track, plan or parameters
   --track FILE   the track (default ac18): where its frame sits on the earth
   --plan FILE    the lap plan (default plans/<track>_)" KSU_VEHICLE R"(.json)
   --params FILE  the car's parameters (default vehicle_params/)" KSU_VEHICLE R"(.toml)
@@ -47,6 +50,7 @@ struct Heard {
   std::chrono::steady_clock::time_point vn_at{}, status_at{};
   bool stack_drives = false;
   int status = 0;
+  double rl_rpm = 0, rr_rpm = 0;  // the rear wheels (an1_rl_wheelspeed, _rr_), for the inspection
 };
 
 }  // namespace
@@ -58,8 +62,10 @@ int main(int argc, char** argv) {
   std::string can_if, track_path, plan_path, params_path;
   int laps = 1;
   double duration = 0;
+  bool inspection = false;
   try {
-    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for"}, {"help"});
+    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for"}, {"help", "inspection"});
+    inspection = args.has("inspection");
     if (args.has("help") || !args.positional().empty()) {
       std::cerr << kUsage;
       return args.has("help") ? 0 : 1;
@@ -76,20 +82,25 @@ int main(int argc, char** argv) {
   }
 
   std::string error;
-  const auto track = ksu_daq::sim::Track::load(track_path, error);
-  auto plan = ksu_daq::sim::Plan::load(plan_path, error);
-  const auto params = ksu_daq::models::VehicleParams::load(params_path, error);
-  if (!track || !plan || !params) {
-    spdlog::critical("{}", error);
-    return 1;
+  std::optional<ksu_daq::sim::Track> track;
+  std::optional<Driver> driver;
+  InspectionDriver inspector;
+  if (!inspection) {
+    track = ksu_daq::sim::Track::load(track_path, error);
+    auto plan = ksu_daq::sim::Plan::load(plan_path, error);
+    const auto params = ksu_daq::models::VehicleParams::load(params_path, error);
+    if (!track || !plan || !params) {
+      spdlog::critical("{}", error);
+      return 1;
+    }
+    const auto* ratio = params->find("steer_ratio");
+    auto follower = ksu_daq::sim::PlanFollower::create(std::move(*plan), *params, error);
+    if (!follower || ratio == nullptr) {
+      spdlog::critical("{}", ratio == nullptr ? "the car's parameters have no steer_ratio" : error);
+      return 1;
+    }
+    driver.emplace(std::move(*follower), ratio->value, laps);
   }
-  const auto* ratio = params->find("steer_ratio");
-  auto follower = ksu_daq::sim::PlanFollower::create(std::move(*plan), *params, error);
-  if (!follower || ratio == nullptr) {
-    spdlog::critical("{}", ratio == nullptr ? "the car's parameters have no steer_ratio" : error);
-    return 1;
-  }
-  Driver driver(std::move(*follower), ratio->value, laps);
 
   install_stop_handlers();
   Heard heard;
@@ -112,6 +123,10 @@ int main(int argc, char** argv) {
       heard.vn.yaw_rate = m.vn_W_z;
     } else if (ksu::can::vectornav_acceleration m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.vn.accel_y = m.vn_accel_y;
+    } else if (ksu::can::an1_rl_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.rl_rpm = m.wheel_rpm;
+    } else if (ksu::can::an1_rr_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.rr_rpm = m.wheel_rpm;
     } else if (ksu::can::vcu_dv_status m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.stack_drives = m.vcu_dv_stack_drives;
       heard.status = m.vcu_dv_state;
@@ -121,7 +136,11 @@ int main(int argc, char** argv) {
   reader.start();
   ksu_daq::comms::SocketCanSender sender(can_if);
   ksu::can::Tx<ksu::can::dv_drive_command> tx;
-  spdlog::info("ksu_autonomy_driver on {}: {} ({} laps), {}", can_if, plan_path, laps, track->name);
+  if (inspection) {
+    spdlog::info("ksu_autonomy_driver on {}: the inspection's sweep", can_if);
+  } else {
+    spdlog::info("ksu_autonomy_driver on {}: {} ({} laps), {}", can_if, plan_path, laps, track->name);
+  }
 
   static constexpr const char* kStatus[] = {"off",      "ready", "driving", "emergency",
                                             "finished", "?",     "?",       "?"};
@@ -136,11 +155,13 @@ int main(int argc, char** argv) {
       break;
     }
     VectorNav vn;
+    double rear_rpm = 0;
     bool drives = false;
     int status = -1;
     {
       std::lock_guard lock(heard.mutex);
       vn = heard.vn;
+      rear_rpm = (heard.rl_rpm + heard.rr_rpm) / 2;
       const bool vn_fresh = now - heard.vn_at < kStale;
       const bool status_fresh = now - heard.status_at < kStale;
       // Drive only knowing where the car is, and that the VCU says to
@@ -153,23 +174,31 @@ int main(int argc, char** argv) {
     }
 
     const double t = std::chrono::duration<double>(now - start).count();
-    const auto obs = to_track_frame(vn, track->origin_lat, track->origin_lon);
-    const DriveCommand cmd = driver.step(t, drives, obs);
-    if (driver.finished() && !was_finished) {
-      if (driver.follower().plan().closed) {
-        spdlog::info("{} laps: the mission's done", driver.laps_done());
-      } else {
-        spdlog::info("past the finish and stopped: the mission's done");
+    DriveCommand cmd;
+    if (!driver) {
+      cmd = inspector.step(t, drives, rear_rpm);
+      if (drives && ++status_ticks % 200 == 0) {
+        spdlog::info("sweeping: {:.1f} N m at {:.0f} rpm, {:.1f} deg", cmd.torque_nm, rear_rpm, cmd.steer_deg);
       }
-      was_finished = true;
-    }
-    // Every 2 s while driving: where it is on the plan, and what it asks for
-    if (drives && ++status_ticks % 200 == 0) {
-      const auto& f = driver.follower();
-      spdlog::info(
-          "s {:.0f} m, {:.1f} m/s (plan {:.1f}), off the line {:.2f} m: {:.0f} N m, {:.1f} deg, {:.0f} bar",
-          f.plan().s[f.index()], obs.vx, f.plan().v[f.index()], f.lateral_error(), cmd.torque_nm,
-          cmd.steer_deg, cmd.brake_bar);
+    } else {
+      const auto obs = to_track_frame(vn, track->origin_lat, track->origin_lon);
+      cmd = driver->step(t, drives, obs);
+      if (driver->finished() && !was_finished) {
+        if (driver->follower().plan().closed) {
+          spdlog::info("{} laps: the mission's done", driver->laps_done());
+        } else {
+          spdlog::info("past the finish and stopped: the mission's done");
+        }
+        was_finished = true;
+      }
+      // Every 2 s while driving: where it is on the plan, and what it asks for
+      if (drives && ++status_ticks % 200 == 0) {
+        const auto& f = driver->follower();
+        spdlog::info(
+            "s {:.0f} m, {:.1f} m/s (plan {:.1f}), off the line {:.2f} m: {:.0f} N m, {:.1f} deg, {:.0f} bar",
+            f.plan().s[f.index()], obs.vx, f.plan().v[f.index()], f.lateral_error(), cmd.torque_nm,
+            cmd.steer_deg, cmd.brake_bar);
+      }
     }
 
     auto& m = tx.msg;

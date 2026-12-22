@@ -104,3 +104,41 @@ TEST(Driver, AfterItsLapsTheMissionsDoneAndItBrakes) {
   // ...and stays done, whatever the VCU says
   EXPECT_TRUE(driver.step(0.01, false, at_start).mission_finished);
 }
+
+TEST(InspectionDriver, NothingUntilTheVcuLetsItDrive) {
+  ksu_autonomy::InspectionDriver driver;
+  for (int i = 0; i < 100; ++i) {
+    const auto cmd = driver.step(i * 0.01, false, 0);
+    EXPECT_EQ(cmd.torque_nm, 0);
+    EXPECT_EQ(cmd.steer_deg, 0);
+  }
+}
+
+TEST(InspectionDriver, SweepsTheSteeringBothWaysAndTurnsTheDrivetrainSlowly_DO_1_3) {
+  using ksu_autonomy::InspectionDriver;
+  InspectionDriver driver;
+  double lo = 0, hi = 0, last = 0;
+  int crossings = 0;
+  double rpm = 0;
+  for (int i = 0; i < 2600; ++i) {  // Go to the VCU's 26 s
+    const auto cmd = driver.step(100 + i * 0.01, true, rpm);
+    EXPECT_FALSE(cmd.mission_finished);  // the VCU ends the mission, at its time
+    EXPECT_EQ(cmd.brake_bar, 0);
+    EXPECT_GE(cmd.torque_nm, 0);
+    EXPECT_LE(cmd.torque_nm, InspectionDriver::kTorqueMaxNm);
+    rpm += cmd.torque_nm * 0.5 * 0.01;  // a free-spinning drivetrain, 0.5 rpm/s per N m
+    EXPECT_LE(rpm, 1.5 * InspectionDriver::kWheelRpm);
+    lo = std::min(lo, cmd.steer_deg);
+    hi = std::max(hi, cmd.steer_deg);
+    crossings += i > 0 && (last < 0) != (cmd.steer_deg < 0);
+    last = cmd.steer_deg;
+  }
+  EXPECT_NEAR(hi, InspectionDriver::kSteerDeg, 0.5);
+  EXPECT_NEAR(lo, -InspectionDriver::kSteerDeg, 0.5);
+  EXPECT_LE(InspectionDriver::kSteerDeg, 30);  // what the VCU lets through
+  // A sweep of rising frequency: 0.1 to 0.6 Hz over 24 s is 8.4 cycles, 0.6 Hz for the last 2 s 1.2
+  EXPECT_NEAR(crossings, 2 * 9.6, 2);
+  // ...and the drivetrain settled at its slow speed, from a standstill
+  EXPECT_NEAR(rpm, InspectionDriver::kWheelRpm, 2);
+  EXPECT_EQ(driver.step(200, true, 2 * InspectionDriver::kWheelRpm).torque_nm, 0);  // too fast: none
+}
