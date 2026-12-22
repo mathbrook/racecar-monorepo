@@ -11,10 +11,18 @@
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
 # accumulator, and for now the ACU too (always healthy). See README.md.
-{ writeShellApplication, iproute2, util-linux, procps, ksu_daq, ksu_autonomy, vcu-sil }:
+# `vehicle` is the one parameter both binaries are built from (flake.nix picks ksu_daq and vcu-sil
+# for it); the assertions fail the evaluation if either was built for another vehicle.
+{ lib, writeShellApplication, iproute2, util-linux, procps, ksu_daq, ksu_autonomy, vcu-sil, vehicle }:
+
+assert lib.assertMsg (vcu-sil.pname == "vcu-sil-${vehicle}")
+  "big-sim: the SIL VCU is ${vcu-sil.pname}, not built for ${vehicle}";
+assert lib.assertMsg (ksu_daq.pname == "ksu-daq-${vehicle}")
+  "big-sim: the car computer is ${ksu_daq.pname}, not built for ${vehicle}";
 
 writeShellApplication {
   name = "big-sim";
+  # Its name says which car, in the store path and in `ps`: big-sim-<vehicle> is not interchangeable
   runtimeInputs = [ iproute2 util-linux procps ];
   text = ''
     buses=(vcan_acc vcan_inv vcan_daq vcan_sim)
@@ -178,7 +186,7 @@ writeShellApplication {
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
     if [[ -n $mission ]]; then
       run stack ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq --track "$share/tracks/$track.json" \
-        --plan "$share/plans/''${track}_rwd_emrax.json" --laps "$stack_laps"
+        --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps"
     fi
 
     cat >&2 <<EOF

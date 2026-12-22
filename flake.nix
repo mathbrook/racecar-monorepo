@@ -25,6 +25,14 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       prefixed = prefix: nixpkgs.lib.mapAttrs' (n: v: nixpkgs.lib.nameValuePair "${prefix}-${n}" v);
+      cars = (builtins.fromTOML (builtins.readFile "${can}/spec/cars.toml")).cars;
+      defaultVehicle = nixpkgs.lib.findFirst (v: cars.${v}.default or false) (builtins.head (builtins.attrNames cars)) (builtins.attrNames cars);
+      bigSim = vehicle: pkgs.callPackage ./sim/big-sim.nix {
+        inherit vehicle;
+        ksu_daq = daq.packages.${system}."ksu_daq-${vehicle}";
+        vcu-sil = vcu.packages.${system}."sil-${vehicle}";
+        inherit (autonomy.packages.${system}) ksu_autonomy;
+      };
     in
     {
       # Everything CI builds that Nix can, in one place: `nix flake check`.
@@ -46,12 +54,13 @@
       } // prefixed "daq" daq.checks.${system}
         // prefixed "autonomy" autonomy.checks.${system};
 
-      # The VCU's firmware driving the virtual car: `nix run .#big-sim` (sim/README.md)
-      packages.${system}.big-sim = pkgs.callPackage ./sim/big-sim.nix {
-        inherit (daq.packages.${system}) ksu_daq;
-        inherit (autonomy.packages.${system}) ksu_autonomy;
-        vcu-sil = vcu.packages.${system}.sil;
-      };
+      # The VCU's firmware driving the virtual car: `nix run .#big-sim` (sim/README.md). One vehicle
+      # (spec/cars.toml's default, or big-sim-<vehicle>) picks both the SIL VCU and the car computer,
+      # and big-sim.nix asserts they were built for it.
+      packages.${system} = {
+        big-sim = bigSim defaultVehicle;
+      } // nixpkgs.lib.mapAttrs' (v: _: nixpkgs.lib.nameValuePair "big-sim-${v}" (bigSim v))
+        (nixpkgs.lib.filterAttrs (v: _: vcu.packages.${system} ? "sil-${v}" && daq.packages.${system} ? "ksu_daq-${v}") cars);
 
       # Repo-wide tools. Each project's own devshell is in its directory.
       devShells.${system}.default = pkgs.mkShell {
