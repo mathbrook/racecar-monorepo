@@ -84,8 +84,34 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
     }
   }
 
+  if (track_.kind == "inspection") {
+    if (!x0_) {
+      x0_ = x;
+      y0_ = y;
+    }
+    r_.moved_m = std::max(r_.moved_m, std::hypot(x - *x0_, y - *y0_));
+    if (status == DvStatus::kDriving && !go_t_) {
+      go_t_ = t;
+    }
+    if (status == DvStatus::kFinished && !finished_t_) {
+      finished_t_ = t;
+    }
+    if (go_t_ && !finished_t_ && status == DvStatus::kDriving) {
+      r_.steer_min_deg = std::min(r_.steer_min_deg, steer_deg_);
+      r_.steer_max_deg = std::max(r_.steer_max_deg, steer_deg_);
+      r_.wheel_speed_peak_ms = std::max(r_.wheel_speed_peak_ms, wheel_speed_ms_);
+      // A crossing: from past +kSweepSide to past -kSweepSide or back (past, so a wobble about
+      // zero isn't a sweep)
+      const int side = steer_deg_ > kSweepSide ? 1 : steer_deg_ < -kSweepSide ? -1 : 0;
+      if (side != 0 && steer_side_ != 0 && side != steer_side_) {
+        ++r_.steer_crossings;
+      }
+      steer_side_ = side != 0 ? side : steer_side_;
+    }
+  }
+
   const bool ebs = track_.kind == "ebs-test";
-  if (ebs && !stop_pressed_s_ && speed >= track_.ebs_speed && !r_.reached_ebs_speed_at_m) {
+  if (ebs &&!stop_pressed_s_ && speed >= track_.ebs_speed && !r_.reached_ebs_speed_at_m) {
     r_.reached_ebs_speed_at_m = s_;
   }
 
@@ -111,11 +137,16 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
   // The EBS test waits for the car to stop: it's still rolling when Emergency first shows.
   // Emergency before any Stop was pressed is a fault, and the end
   const bool settled = final && t - settled_since_ >= kSettleS && (!ebs || stopped_t_ || !stop_pressed_s_);
-  if (settled ||
+  if (settled || (go_t_ && t - *go_t_ > kInspectionMaxS + 10 && track_.kind == "inspection") ||
       (stopped_t_ && t - *stopped_t_ > kFinishedWithinS + kSettleS) ||
       (!r_.ready_after_s && t > kReadyWithinS)) {
     done_ = true;
   }
+}
+
+void DvScore::observe(double steer_deg, double wheel_speed_ms) {
+  steer_deg_ = steer_deg;
+  wheel_speed_ms_ = wheel_speed_ms;
 }
 
 bool DvScore::ebs_stop_due() const {
@@ -132,6 +163,9 @@ void DvScore::stop_pressed() {
 DvScoreResult DvScore::result() const {
   DvScoreResult r = r_;
   r.stop_pressed_at_m = stop_pressed_s_;
+  if (go_t_ && finished_t_) {
+    r.go_to_finished_s = *finished_t_ - *go_t_;
+  }
   const size_t expected = crossings_s_.size();
   if (track_.kind == "skidpad" && crossings_t_.size() >= 2) {
     for (size_t k = 1; k < crossings_t_.size(); ++k) {
@@ -176,6 +210,29 @@ DvScoreResult DvScore::result() const {
     if (r.final_status != DvStatus::kEmergency) {
       fail(std::format("ended {}, not Emergency (DO.1.1: the remote stop opened the circuit)",
                        status_name(r.final_status)));
+    }
+  } else if (track_.kind == "inspection") {
+    if (r.final_status != DvStatus::kFinished) {
+      fail(std::format("ended {}, not Finished", status_name(r.final_status)));
+    } else if (!r.go_to_finished_s) {
+      fail("Finished without ever Driving");
+    } else if (*r.go_to_finished_s < kInspectionMinS || *r.go_to_finished_s > kInspectionMaxS) {
+      fail(std::format("Finished {:.1f} s after Go, {:.0f}-{:.0f} s allowed (DO.1.3.2)", *r.go_to_finished_s,
+                       kInspectionMinS, kInspectionMaxS));
+    }
+    if (r.steer_max_deg < kSweepDeg || r.steer_min_deg > -kSweepDeg || r.steer_crossings < kSweepCrossings) {
+      fail(std::format("steering swept {:.1f} to {:.1f} deg in {} crossings, {:.0f} deg either way and {} crossings "
+                       "wanted (DO.1.3)",
+                       r.steer_min_deg, r.steer_max_deg, r.steer_crossings, kSweepDeg, kSweepCrossings));
+    }
+    if (r.wheel_speed_peak_ms < kWheelsMinMs) {
+      fail(std::format("the drivetrain didn't turn (fastest {:.2f} m/s, DO.1.3)", r.wheel_speed_peak_ms));
+    } else if (r.wheel_speed_peak_ms > kWheelsSlowMs) {
+      fail(std::format("the drivetrain turned at {:.1f} m/s, {:.0f} is slow (DO.1.3)", r.wheel_speed_peak_ms,
+                       kWheelsSlowMs));
+    }
+    if (r.moved_m > kStaysWithinM) {
+      fail(std::format("the car moved {:.2f} m (DO.1.3: wheels off the ground)", r.moved_m));
     }
   } else {
     if (!r.stopped_at_m) {

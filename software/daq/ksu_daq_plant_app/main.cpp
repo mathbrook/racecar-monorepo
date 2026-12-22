@@ -676,6 +676,10 @@ int main(int argc, char** argv) {
     spdlog::critical("autodrive: {}", e.what());
     return 1;
   }
+  // The inspection (DO.1.3) has the wheels off the ground: the body is held where it was staged,
+  // and the wheels and drivetrain turn as they do
+  const bool on_stands = o.mission && *o.mission == dv::Mission::kInspection;
+  const auto staged = plant->state();
   // With --check, the run scored on the mission's own DV track; with --smoke, only watched.
   // Either from the VCU's status
   std::optional<ksu_daq::sim::DvScore> score;
@@ -1080,6 +1084,15 @@ int main(int argc, char** argv) {
         }
       }
       sim_time += substeps * plant->dt();
+      if (on_stands) {
+        auto& body = plant->state();
+        for (const int i : {s->X, s->Y, s->psi, s->vy, s->r}) {
+          body[size_t(i)] = staged[size_t(i)];
+        }
+        // ...with no ground under the tires: no slip, so no force on the wheels but the
+        // drivetrain's. The body's speed follows the rear wheels' rim speed
+        body[size_t(s->vx)] = (body[size_t(s->omega[2])] + body[size_t(s->omega[3])]) / 2 * tire_radius;
+      }
     }
 
     const auto& x = plant->state();
@@ -1098,6 +1111,10 @@ int main(int argc, char** argv) {
           dv_last_status = status;
         }
         if (score) {
+          if (track->kind == "inspection") {
+            const double wheels = (std::abs(x[size_t(s->omega[2])]) + std::abs(x[size_t(s->omega[3])])) / 2 * tire_radius;
+            score->observe(dv_hw && dv_hw->steering_engaged() ? dv_hw->steering_deg() : 0.0, wheels);
+          }
           score->step(double(tick) * 1e-3, x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], x[size_t(s->vx)],
                       status);
           finished = o.check && score->done();
@@ -1247,6 +1264,11 @@ int main(int argc, char** argv) {
       spdlog::info("{}: Ready after {}, 40 km/h at {}, Stop at {}, stopped {} after it, {} cones", track->name,
                    opt(r.ready_after_s, "s"), opt(r.reached_ebs_speed_at_m, "m"), opt(r.stop_pressed_at_m, "m"),
                    opt(r.stopped_at_m, "m"), r.cones.size());
+    } else if (track->kind == "inspection") {
+      spdlog::info("{}: Ready after {}, Finished {} after Go, steering {:.1f} to {:.1f} deg ({} crossings), wheels up to "
+                   "{:.2f} m/s, moved {:.2f} m",
+                   track->name, opt(r.ready_after_s, "s"), opt(r.go_to_finished_s, "s"), r.steer_min_deg,
+                   r.steer_max_deg, r.steer_crossings, r.wheel_speed_peak_ms, r.moved_m);
     } else {
       spdlog::info("{}: Ready after {}, time {}{}, {} cones, stopped {} past the finish, Finished {} after",
                    track->name, opt(r.ready_after_s, "s"), opt(r.run_time_s, "s"),

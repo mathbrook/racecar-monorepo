@@ -17,7 +17,12 @@
 // pressed, and ended in Emergency. DO.1.1: the remote stop opening the shutdown circuit is
 // Emergency, never Finished.
 //
-// A run passes when it's Finished with none of these wrong and no cones down.
+// The inspection (DO.1.3) goes nowhere: Finished 25-30 s after Go, the steering swept both ways
+// and the drivetrain turning slowly while the car stays put (observe() gives it the steering
+// and the wheels).
+//
+// A run passes when it's Finished (the EBS test: Emergency) with none of these wrong and no
+// cones down.
 
 #include <optional>
 #include <set>
@@ -41,6 +46,13 @@ struct DvScoreResult {
   std::optional<double> finished_after_stop_s;
   std::optional<double> reached_ebs_speed_at_m;  // ebs-test: along the line, first at 40 km/h
   std::optional<double> stop_pressed_at_m;        // ebs-test: along the line
+  // inspection: Go (Driving) to Finished, the front wheels' angle either way and its zero
+  // crossings while Driving, the drivetrain's fastest wheel speed, and how far the car strayed
+  std::optional<double> go_to_finished_s;
+  double steer_min_deg = 0, steer_max_deg = 0;
+  int steer_crossings = 0;
+  double wheel_speed_peak_ms = 0;
+  double moved_m = 0;
   DvStatus final_status = DvStatus::kOff;
   std::vector<std::string> failures;
   bool passed() const { return failures.empty(); }
@@ -69,10 +81,22 @@ class DvScore {
   bool ebs_stop_due() const;
   void stop_pressed();
 
+  // inspection: before each step, the front wheels' angle (deg) and the drivetrain's wheel speed
+  // (m/s at the tire), which the track and the VCU's status can't show
+  void observe(double steer_deg, double wheel_speed_ms);
+
   static constexpr double kReadyWithinS = 60;     // DD.3.1.5
   static constexpr double kFinishedWithinS = 30;  // DD.2.1.3 b
   static constexpr double kStoppedBelow = 0.1;    // m/s
-  static constexpr double kSettleS = 1;           // Finished or Emergency this long: the end
+  // The inspection: Finished this long after Go (DO.1.3.2); the steering swept at least this far
+  // either way, in at least this many crossings; the drivetrain turning between these (the rules
+  // say slowly, with no figure) with the car staying within kStaysWithinM
+  static constexpr double kInspectionMinS = 25, kInspectionMaxS = 30;
+  static constexpr double kSweepDeg = 15, kSweepSide = 5;  // a side counts past kSweepSide
+  static constexpr int kSweepCrossings = 4;
+  static constexpr double kWheelsMinMs = 0.1, kWheelsSlowMs = 2.0;
+  static constexpr double kStaysWithinM = 0.1;
+  static constexpr double kSettleS = 1;          // Finished or Emergency this long: the end
 
  private:
   void cross_lines(double t, double s_after);
@@ -88,6 +112,9 @@ class DvScore {
   std::optional<double> stop_pressed_s_;
   double speed_ = 0;
   DvStatus status_ = DvStatus::kOff;
+  double steer_deg_ = 0, wheel_speed_ms_ = 0;  // observe()
+  int steer_side_ = 0;                         // the side the steering last swung past kSweepSide
+  std::optional<double> go_t_, finished_t_, x0_, y0_;
   double settled_since_ = -1;
   DvStatus last_status_ = DvStatus::kOff;
   bool done_ = false;

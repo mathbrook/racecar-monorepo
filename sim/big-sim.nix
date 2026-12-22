@@ -116,7 +116,8 @@ writeShellApplication {
     stack_laps=1
     if [[ -n $mission && -z $track ]]; then
       case "$mission" in
-        acceleration|inspection) track=dv_acceleration ;;
+        acceleration) track=dv_acceleration ;;
+        inspection) track=dv_inspection ;;
         ebs-test) track=dv_ebs_test ;;
         skidpad) track=dv_skidpad ;;
         autocross) track=dv_autocross_1 ;;
@@ -196,8 +197,12 @@ writeShellApplication {
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
     if [[ -n $mission ]]; then
       # Its own pid, for --fault stack-silent to kill (the plant starts after)
-      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq --track "$share/tracks/$track.json" \
-        --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps" \
+      if [[ $mission == inspection ]]; then
+        stack_args=(--inspection)
+      else
+        stack_args=(--track "$share/tracks/$track.json" --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps")
+      fi
+      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${stack_args[@]}" \
         > >(sed -u "s/^/[stack] /") 2>&1 &
       [[ $fault != stack-silent* ]] || plant_args+=(--stack-pid $!)
     fi

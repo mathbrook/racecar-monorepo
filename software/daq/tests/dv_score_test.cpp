@@ -282,3 +282,96 @@ TEST(DvScore, AnEbsTestEndingFinishedIsWrong_DO_1_1) {
   EXPECT_FALSE(r.passed());
   EXPECT_NE(failures(r).find("not Emergency"), std::string::npos) << failures(r);
 }
+
+namespace {
+
+// An inspection (DO.1.3): Ready at 1 s, Go at 7, then `duration` s of the steering swinging
+// `steer_deg` either way at `cycles_per_s` and the wheels turning at `wheels_ms`, the car
+// staying at `stray` m off its place, then Finished (or `final_status`)
+struct InspectionDrive {
+  double duration = 26.5;
+  double steer_deg = 25;
+  double cycles_per_s = 0.3;
+  double wheels_ms = 0.8;
+  double stray = 0;
+  DvStatus final_status = DvStatus::kFinished;
+
+  DvScoreResult drive(const Track& t) const {
+    DvScore score(t);
+    const double dt = 0.01, go = 7, pi = 3.14159265358979;
+    for (double time = 0; time < 100 && !score.done(); time += dt) {
+      const double since_go = time - go;
+      DvStatus status = time < 1 ? DvStatus::kOff : DvStatus::kReady;
+      double steer = 0, wheels = 0;
+      if (since_go >= 0) {
+        status = since_go < duration ? DvStatus::kDriving : final_status;
+        if (status == DvStatus::kDriving) {
+          steer = steer_deg * std::sin(2 * pi * cycles_per_s * since_go);
+          wheels = wheels_ms;
+        }
+      }
+      score.observe(steer, wheels);
+      score.step(time, t.x.front() + (since_go > 5 ? stray : 0), t.y.front(), t.heading.front(), 0, status);
+    }
+    return score.result();
+  }
+};
+
+}  // namespace
+
+TEST(DvScore, ACleanInspectionPasses_DO_1_3) {
+  const Track t = load("dv_inspection");
+  ASSERT_EQ(t.kind, "inspection");
+  const auto r = InspectionDrive{}.drive(t);
+  EXPECT_TRUE(r.passed()) << failures(r);
+  ASSERT_TRUE(r.go_to_finished_s);
+  EXPECT_NEAR(*r.go_to_finished_s, 26.5, 0.05);
+  EXPECT_NEAR(r.steer_max_deg, 25, 0.5);
+  EXPECT_NEAR(r.steer_min_deg, -25, 0.5);
+  EXPECT_GE(r.steer_crossings, 14);  // 26.5 s at 0.3 Hz is 8 cycles
+  EXPECT_NEAR(r.wheel_speed_peak_ms, 0.8, 1e-9);
+}
+
+TEST(DvScore, AnInspectionFinishedTooSoonOrTooLateFails_DO_1_3_2) {
+  const Track t = load("dv_inspection");
+  for (const double duration : {24.0, 31.0}) {
+    InspectionDrive run;
+    run.duration = duration;
+    const auto r = run.drive(t);
+    EXPECT_FALSE(r.passed()) << duration;
+    EXPECT_NE(failures(r).find("(DO.1.3.2)"), std::string::npos) << failures(r);
+  }
+}
+
+TEST(DvScore, AnInspectionThatDoesntSweepTheSteeringFails_DO_1_3) {
+  const Track t = load("dv_inspection");
+  InspectionDrive small;
+  small.steer_deg = 8;  // either way, but not far
+  EXPECT_NE(failures(small.drive(t)).find("steering swept"), std::string::npos);
+  InspectionDrive one_way;
+  one_way.cycles_per_s = 0.01;  // 0.27 cycles: out and back
+  EXPECT_NE(failures(one_way.drive(t)).find("steering swept"), std::string::npos);
+}
+
+TEST(DvScore, AnInspectionDrivetrainThatIsntTurningSlowlyFails_DO_1_3) {
+  const Track t = load("dv_inspection");
+  InspectionDrive still, fast;
+  still.wheels_ms = 0;
+  fast.wheels_ms = 6;
+  EXPECT_NE(failures(still.drive(t)).find("didn't turn"), std::string::npos);
+  EXPECT_NE(failures(fast.drive(t)).find("is slow"), std::string::npos);
+}
+
+TEST(DvScore, AnInspectionCarThatMovesFails_DO_1_3) {
+  const Track t = load("dv_inspection");
+  InspectionDrive run;
+  run.stray = 0.5;
+  EXPECT_NE(failures(run.drive(t)).find("wheels off the ground"), std::string::npos);
+}
+
+TEST(DvScore, AnInspectionEndingInEmergencyFails) {
+  const Track t = load("dv_inspection");
+  InspectionDrive run;
+  run.final_status = DvStatus::kEmergency;
+  EXPECT_NE(failures(run.drive(t)).find("not Finished"), std::string::npos);
+}

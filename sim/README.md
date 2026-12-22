@@ -26,7 +26,8 @@ torque until the throttle is back under 5% (EV.4.7).
     nix run .#big-sim -- --mission skidpad                    # two laps right, two left
     nix run .#big-sim -- --mission autocross                  # a generated course
     nix run .#big-sim -- --mission autocross --track dv_autocross_2   # another, or ac18
-    nix run .#big-sim -- --mission ebs-test --stop-at 20      # Go, then the remote stop
+    nix run .#big-sim -- --mission ebs-test                   # 40 km/h, then the remote stop
+    nix run .#big-sim -- --mission inspection                 # steering swept, drivetrain slow, 26 s
     nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
     nix run .#big-sim -- --private --mission skidpad --check  # scored: pass or fail
     nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
@@ -42,11 +43,21 @@ Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.h
   is Go and button 2 is Stop.
 - **The car:** the steering is the actuator's, the brakes the DSB's or the EBS's.
 
-With `--check` (acceleration, skidpad, autocross on their DV tracks), the plant scores the
-run as the officials would (`ksu_daq/sim/dv_score.hpp`): Ready within a minute of staging,
-the time between the lines (skidpad's laps 2 and 4), cones down or out, off course, the
-stop inside the zone and Finished within 30 s of it. It stops when the run's over and
-exits 0 if it passed, the way `--laps` does.
+With `--check` (every mission but trackdrive, on its DV track), the plant scores the run as the
+officials would (`ksu_daq/sim/dv_score.hpp`): Ready within a minute of staging, the time
+between the lines (skidpad's laps 2 and 4), cones down or out, off course, the stop inside
+the zone and Finished within 30 s of it. It stops when the run's over and exits 0 if it
+passed, the way `--laps` does. Two missions are scored on their own terms:
+- **ebs-test (DI.2.2):** the plant presses Stop once the car is past 20 m at 40 km/h. It
+  passes if the car reached 40 km/h within 20 m of where it was staged, stopped within 8.5 m
+  of where Stop was pressed, and the VCU ended in Emergency: the remote stop opening the
+  shutdown circuit is Emergency by DO.1.1, never Finished. `--stop-at` presses Stop at a set
+  time instead.
+- **inspection (DO.1.3):** the car is on stands: the plant holds the body where it was staged
+  and lets the wheels spin free of the ground. The stack sweeps the steering and holds the
+  rear wheels at about 30 rpm. It passes if the VCU is Finished 25-30 s after Go, the
+  steering swept at least 15 deg either way in at least 4 crossings, the wheels turned
+  between 0.1 and 2 m/s (the rules say "slowly" with no figure), and the car stayed put.
 
 With `--fault NAME[@SEC]` the plant injects one fault SEC into Driving (`brake-released`: into
 Ready) and checks the VCU ends in Emergency with that fault's `vcu_dv_reason`, quickly, and
@@ -62,7 +73,9 @@ Each mission runs on its event's track, built to the rules by kmslap (`kmslap ex
 
 | Mission | Track | What happens (run by hand) |
 |---|---|---|
-| acceleration (and ebs-test, inspection) | `dv_acceleration`: 75 m, 4.9 m wide, a 75 m exit lane | 22 m/s through the finish, stopped 37 m past it |
+| acceleration | `dv_acceleration`: 75 m, 4.9 m wide, a 75 m exit lane | 22 m/s through the finish, stopped 37 m past it |
+| ebs-test | `dv_ebs_test`: a straight laid as acceleration, 50 m, cones to 8.5 m past | 40 km/h at 17 m, Stop at 20 m, stopped 4.5 m after it, Emergency |
+| inspection | `dv_inspection`: a place to stand, no cones | Finished 26 s after Go, steering swept 25 deg either way, wheels at 0.7 m/s, the car where it was |
 | skidpad | `dv_skidpad`: the figure of eight, 17 cones inside each inner circle | two laps right and two left at about 10 m/s, out the way it came in, stopped 12 m past the line |
 | autocross | `dv_autocross_1` (and `_2`, `_3`): generated, 200-500 m, no turn under a 9 m diameter | a lap in about 35 s within 0.35 m of the line, stopped on the track |
 | trackdrive | `ac18` | 10 laps |
