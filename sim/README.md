@@ -30,6 +30,7 @@ torque until the throttle is back under 5% (EV.4.7).
     nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
     nix run .#big-sim -- --private --mission skidpad --check  # scored: pass or fail
     nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
+    nix run .#big-sim -- --private --mission acceleration --fault dsb-fault  # Emergency, with its reason
 
 `--mission NAME` is a driverless run with nobody in the car. The plant plays the
 Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.hpp`):
@@ -46,6 +47,13 @@ run as the officials would (`ksu_daq/sim/dv_score.hpp`): Ready within a minute o
 the time between the lines (skidpad's laps 2 and 4), cones down or out, off course, the
 stop inside the zone and Finished within 30 s of it. It stops when the run's over and
 exits 0 if it passed, the way `--laps` does.
+
+With `--fault NAME[@SEC]` the plant injects one fault SEC into Driving (`brake-released`: into
+Ready) and checks the VCU ends in Emergency with that fault's `vcu_dv_reason`, quickly, and
+the EBS brakes within 200 ms of the shutdown circuit opening (DT.3.2): exit 0 if so
+(`ksu_daq/sim/dv_fault.hpp`). NAME is `remote-stop`, `stack-silent` (the stack is killed),
+`dsb-fault`, `steering-fault`, `dsms-off`, `mission-changed`, `brake-released` or
+`ebs-triggered`. Each run takes about 10 s of sim time; they are not in CI.
 
 How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
 

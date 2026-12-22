@@ -64,7 +64,7 @@ void DvHardware::step(double dt, const VcuCommands& vcu) {
   // The DSB: builds the VCU's pressure with a lag; releases without a fresh command, or when it
   // faults
   const double dsb_target =
-      vcu.actuators_fresh && !faults.dsb_fault ? std::max(0.0, vcu.brake_target_bar) : 0.0;
+      vcu.actuators_fresh && !faults.dsb_fault && !faults.brake_released ? std::max(0.0, vcu.brake_target_bar) : 0.0;
   dsb_bar_ = lag(dsb_bar_, dsb_target, dt, p_.dsb_tau_s);
 
   // The shutdown circuit, as far as the Driverless System goes: the DV relay and the remote

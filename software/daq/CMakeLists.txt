@@ -75,11 +75,11 @@ target_compile_options(ksu_daq_plant_model PRIVATE -O2 -ffp-contract=off -fno-fa
 
 add_library(ksu_daq_sim STATIC ksu_daq_sim/src/plant_model.cpp ksu_daq_sim/src/track.cpp ksu_daq_sim/src/gamepad.cpp
   ksu_daq_sim/src/plan_follower.cpp ksu_daq_sim/src/dv_hardware.cpp ksu_daq_sim/src/dv_score.cpp
-  ksu_daq_sim/src/cone_sensor.cpp)
+  ksu_daq_sim/src/cone_sensor.cpp ksu_daq_sim/src/dv_fault.cpp)
 find_package(tomlplusplus CONFIG REQUIRED)
 target_include_directories(ksu_daq_sim PUBLIC ksu_daq_sim/include)
 target_link_libraries(ksu_daq_sim PUBLIC ksu_daq_plant_model ksu_daq_models
-  PRIVATE nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus)
+  PRIVATE nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus spdlog::spdlog)
 
 # The stack's transport and messages (software/autonomy, protocols/autonomy), so the plant's cone
 # sensors publish as the stack subscribes: built from its sources, not a copy. The messages are
@@ -138,6 +138,10 @@ if(BUILD_TESTING)
   add_executable(dv_hardware_test tests/dv_hardware_test.cpp)
   target_link_libraries(dv_hardware_test PRIVATE ksu_daq_sim GTest::gtest_main)
   gtest_discover_tests(dv_hardware_test)
+
+  add_executable(dv_fault_test tests/dv_fault_test.cpp)
+  target_link_libraries(dv_fault_test PRIVATE ksu_daq_sim GTest::gtest_main)
+  gtest_discover_tests(dv_fault_test)
 
   add_executable(dv_score_test tests/dv_score_test.cpp)
   target_link_libraries(dv_score_test PRIVATE ksu_daq_sim GTest::gtest_main)

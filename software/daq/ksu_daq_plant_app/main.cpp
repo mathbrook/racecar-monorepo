@@ -16,11 +16,13 @@
 //     talking to the VCU's SIL (firmware/vcu docs/driverless.md). Nobody's in the car: the
 //     steering is the actuator's, the brakes the DSB's or the EBS's; with --check, the run
 //     scored as the officials would (ksu_daq/sim/dv_score.hpp), passing or failing; with
-//     --smoke, only that the VCU goes Ready, then Driving (CI)
+//     --smoke, only that the VCU goes Ready, then Driving (CI); with --fault, one fault injected
+//     and the VCU checked to end in Emergency with its reason (ksu_daq/sim/dv_fault.hpp)
 // The model has no sensor models: what goes out is exact, with only the frames' resolution.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
+#include "ksu_daq/sim/dv_fault.hpp"
 #include "ksu_daq/sim/dv_hardware.hpp"
 #include "ksu_daq/sim/dv_score.hpp"
 #include "ksu_daq/sim/gamepad.hpp"
@@ -115,6 +117,8 @@ struct Options {
   // With --mission: the cone sensors (sim/AUTONOMY.md step 3), their numbers and where they publish
   std::string sensors = std::string(KSU_DAQ_SHARE_DIR) + "/sensors/cone_sensors.toml";
   std::string perception = "ipc:///tmp/ksu_plant_perception";
+  std::optional<dv::FaultSpec> fault;  // inject it, and check the VCU ends in Emergency for it
+  int stack_pid = 0;    // the stack, for the fault stack-silent
   int go_button = 0, stop_button = 2;
 };
 
@@ -150,6 +154,12 @@ void usage(const char* program, std::ostream& out) {
       << "      --sensors FILE        with --mission: the cone sensors' numbers (default sensors/cone_sensors.toml)\n"
       << "      --perception ENDPOINT with --mission: where the cone sensors publish, for the stack\n"
       << "                            (default ipc:///tmp/ksu_plant_perception)\n"
+      << "      --fault NAME[@SEC]    with --mission, inject a fault SEC into Driving (brake-released: into\n"
+      << "                            Ready) and check the VCU ends in Emergency with the reason for it, the\n"
+      << "                            EBS braking within 200 ms (DT.3.2): exit 0 if so. NAME: remote-stop,\n"
+      << "                            stack-silent (needs --stack-pid), dsb-fault, steering-fault, dsms-off,\n"
+      << "                            mission-changed, brake-released, ebs-triggered\n"
+      << "      --stack-pid PID       the stack to kill for stack-silent\n"
       << "      --go-button N         (default 0)   --stop-button N (default 2): the remote stop\n"
       << "      --steer-axis N        (default 0)   --throttle-axis N (default 5)\n"
       << "      --brake-axis N        (default 2)   --reset-button N  (default 1: back to the start)\n"
@@ -169,7 +179,8 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
-            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, PerceptionOpt };
+            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, PerceptionOpt,
+            FaultOpt, StackPid };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -200,6 +211,8 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"smoke", no_argument, nullptr, Smoke},
     {"sensors", required_argument, nullptr, SensorsOpt},
     {"perception", required_argument, nullptr, PerceptionOpt},
+    {"fault", required_argument, nullptr, FaultOpt},
+    {"stack-pid", required_argument, nullptr, StackPid},
     {"go-button", required_argument, nullptr, GoButton},
     {"stop-button", required_argument, nullptr, StopButton},
     {"help", no_argument, nullptr, 'h'},
@@ -248,6 +261,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case Smoke: o.smoke = true; break;
       case SensorsOpt: o.sensors = optarg; break;
       case PerceptionOpt: o.perception = optarg; break;
+      case FaultOpt:
+        o.fault = dv::parse_fault(optarg);
+        ok = o.fault.has_value();
+        break;
+      case StackPid: ok = parse(optarg, o.stack_pid) && o.stack_pid > 0; break;
       case GoButton: ok = parse(optarg, o.go_button); break;
       case StopButton: ok = parse(optarg, o.stop_button); break;
       case 'p': ok = parse(optarg, o.port); break;
@@ -287,6 +305,12 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   }
   if ((o.check || o.smoke) && !o.mission) {
     std::cerr << argv[0] << ": --check and --smoke need --mission\n";
+    exit_code = 2;
+    return std::nullopt;
+  }
+  if (o.fault && (!o.mission || o.check || o.smoke ||
+                  (o.fault->kind == dv::FaultKind::kStackSilent && o.stack_pid == 0))) {
+    std::cerr << argv[0] << ": --fault needs --mission, not --check or --smoke, and --stack-pid for stack-silent\n";
     exit_code = 2;
     return std::nullopt;
   }
@@ -654,8 +678,12 @@ int main(int argc, char** argv) {
   // With --check, the run scored on the mission's own DV track; with --smoke, only watched.
   // Either from the VCU's status
   std::optional<ksu_daq::sim::DvScore> score;
-  std::atomic<int> dv_status{0};
+  std::atomic<int> dv_status{0}, dv_reason{0};
   std::unique_ptr<SocketCanReader> dv_status_reader;
+  std::optional<ksu_daq::sim::dv::FaultCheck> fault_check;
+  if (o.fault) {
+    fault_check.emplace(*o.fault);
+  }
   if (o.check) {
     if (track->kind.empty() || track->kind != dv::mission_name(*o.mission)) {
       spdlog::critical("--check: {} isn't a {} track (kmslap export-dv)", track->name, dv::mission_name(*o.mission));
@@ -663,10 +691,11 @@ int main(int argc, char** argv) {
     }
     score.emplace(*track);
   }
-  if (o.check || o.smoke) {
+  if (o.check || o.smoke || o.fault) {
     dv_status_reader = std::make_unique<SocketCanReader>(o.daq, [&](const CanFrame& f) {
       if (ksu::can::vcu_dv_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
         dv_status.store(m.vcu_dv_state);
+        dv_reason.store(m.vcu_dv_reason);
       }
     });
     dv_status_reader->start();
@@ -985,6 +1014,22 @@ int main(int argc, char** argv) {
       }
       dv_last_pins = pins;
 
+      // --fault: in at its time, then the run watched until Emergency and the brakes are known
+      if (fault_check) {
+        const ksu_daq::sim::dv::FaultCheck::Tick k{run_s, DvStatus(dv_status.load()), uint8_t(dv_reason.load()),
+                                                   dv_hw->shutdown_closed(), dv_hw->ebs() == dv::Ebs::kActivated,
+                                                   dv_hw->brakes_engaged()};
+        if (fault_check->inject_now(k)) {
+          spdlog::info("t {:.2f} s: fault {} ({})", run_s, dv::info(o.fault->kind).name, dv::info(o.fault->kind).rule);
+          if (!dv::inject(o.fault->kind, *dv_hw, o.stack_pid)) {
+            spdlog::error("couldn't inject {}", dv::info(o.fault->kind).name);
+            return 1;
+          }
+        }
+        fault_check->step(k);
+        finished = fault_check->done();
+      }
+
       in[size_t(s->steer)] = dv_hw->steering_engaged() ? dv_hw->steering_deg() * kPi / 180 : 0.0;
       in[size_t(s->brake_torque)] = std::max(in[size_t(s->brake_torque)],
                                              std::min(1.0, dv_hw->brake_bar() / kFullBrakeBar) * max_brake);
@@ -1114,7 +1159,7 @@ int main(int argc, char** argv) {
     ++tick;
   }
 
-  if ((score || o.smoke) && finished) {
+  if ((score || o.smoke || fault_check) && finished) {
     spdlog::info("the run's over");
   } else if (finished) {
     spdlog::info("stopping after {} laps", laps_seen);
@@ -1128,6 +1173,24 @@ int main(int argc, char** argv) {
   server->stop();
   if (recording) {
     recording->close();
+  }
+  if (fault_check) {
+    const auto opt = [](const std::optional<double>& v) {
+      return v ? fmt::format("{:.0f} ms", *v * 1e3) : std::string("-");
+    };
+    spdlog::info("{}: Emergency {} after the fault, the brakes {} after the EBS", dv::info(o.fault->kind).name,
+                 opt(fault_check->to_emergency_s()), opt(fault_check->to_brakes_s()));
+    for (const auto& f : fault_check->failures()) {
+      spdlog::error("FAIL: {}: {}", dv::info(o.fault->kind).name, f);
+    }
+    if (!finished && fault_check->failures().empty()) {
+      spdlog::error("FAIL: {}: stopped before the run was over", dv::info(o.fault->kind).name);
+      return 1;
+    }
+    if (fault_check->passed()) {
+      spdlog::info("PASS: {}", dv::info(o.fault->kind).name);
+    }
+    return fault_check->passed() ? 0 : 1;
   }
   if (o.smoke && !score) {
     if (smoke_passed) {

@@ -30,7 +30,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
-                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke]]
+                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -57,6 +57,11 @@ writeShellApplication {
                      stop and Finished. Stop when it's over: exit 0 if it passed
       --smoke        only that the VCU goes Ready, then Driving (about 7 s): exit 0 if it
                      did within 20 s (CI)
+      --fault NAME[@SEC]  inject a fault SEC into Driving (brake-released: into Ready) and check
+                     the VCU ends in Emergency with its reason, the EBS braking within
+                     200 ms (DT.3.2): exit 0 if so. NAME: remote-stop, stack-silent,
+                     dsb-fault, steering-fault, dsms-off, mission-changed, brake-released,
+                     ebs-triggered. Each run takes about 10 s
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
     Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
@@ -72,6 +77,7 @@ writeShellApplication {
     lap_window=""
     mission=""
     check=0
+    fault=""
     track=""
     dv_args=()
     args=("$@")
@@ -87,6 +93,7 @@ writeShellApplication {
         --track) [[ $# -ge 2 ]] || usage; track=$2; shift 2 ;;
         --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
         --check|--smoke) check=1; dv_args+=("$1"); shift ;;
+        --fault) [[ $# -ge 2 ]] || usage; check=1; dv_args+=("$1" "$2"); fault=$2; shift 2 ;;
         *) usage ;;
       esac
     done
@@ -95,7 +102,7 @@ writeShellApplication {
       exit 1
     fi
     if (( ''${#dv_args[@]} )) && [[ -z $mission ]]; then
-      echo "--go-after, --stop-at, --check and --smoke are for --mission" >&2
+      echo "--go-after, --stop-at, --check, --smoke and --fault are for --mission" >&2
       exit 1
     fi
     if [[ -n $track && -z $mission ]]; then
@@ -185,8 +192,11 @@ writeShellApplication {
     run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
     if [[ -n $mission ]]; then
-      run stack ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq --track "$share/tracks/$track.json" \
-        --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps"
+      # Its own pid, for --fault stack-silent to kill (the plant starts after)
+      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq --track "$share/tracks/$track.json" \
+        --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps" \
+        > >(sed -u "s/^/[stack] /") 2>&1 &
+      [[ $fault != stack-silent* ]] || plant_args+=(--stack-pid $!)
     fi
 
     cat >&2 <<EOF

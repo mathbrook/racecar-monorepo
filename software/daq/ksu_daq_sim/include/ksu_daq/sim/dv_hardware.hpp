@@ -80,6 +80,7 @@ struct Faults {
   bool steering_stuck = false;  // it stops moving, and says so
   bool dsb_fault = false;       // it loses pressure, and its monitoring says so
   bool ebs_power_loss = false;  // the EBS loses power: it brakes (DT.3.2.2)
+  bool brake_released = false;  // the DSB lets go of its pressure, and says nothing
 };
 
 class DvHardware {
