@@ -2,7 +2,7 @@
  "schema": 1,
  "track": "dv_autocross_2",
  "drivetrain": "rwd_emrax",
- "generated_by": "kmslap export-plan, python-data-analysis a0dbf31",
+ "generated_by": "kmslap export-plan, python-data-analysis 8edeab0",
  "plan": {
   "grip": 0.7,
   "regen": false,
