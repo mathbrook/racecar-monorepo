@@ -2,7 +2,7 @@
  "schema": 1,
  "track": "michigan2026",
  "drivetrain": "rwd_emrax",
- "generated_by": "kmslap export-plan, python-data-analysis e2296c2-dirty",
+ "generated_by": "kmslap export-plan, python-data-analysis a982a6f-dirty",
  "plan": {
   "grip": 0.85,
   "margin_m": 0.15,
@@ -40,7 +40,7 @@
    "speed_ki": 1.0,
    "accel_max": 6.0,
    "brake_max": 16.0,
-   "peak_torque": 230.0,
+   "peak_torque": 240.0,
    "slide_lift": [
     0.12217304763960307,
     0.20943951023931956

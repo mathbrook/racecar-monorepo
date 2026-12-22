@@ -2,12 +2,12 @@
  "schema": 1,
  "track": "dv_acceleration",
  "drivetrain": "rwd_emrax",
- "generated_by": "kmslap export-plan, python-data-analysis 8edeab0",
+ "generated_by": "kmslap export-plan, python-data-analysis d911cf5-dirty",
  "plan": {
   "grip": 0.7,
   "regen": false,
   "soc": 1.0,
-  "lap_time_s": 7.359022313956414,
+  "lap_time_s": 7.359036163616016,
   "converged": true,
   "solver": "kmslap speed_profile (quasi-steady), steady-state feedforward",
   "closed": false,
@@ -41,7 +41,7 @@
    "speed_ki": 1.0,
    "accel_max": 6.0,
    "brake_max": 16.0,
-   "peak_torque": 230.0,
+   "peak_torque": 240.0,
    "slide_lift": [
     0.12217304763960307,
     0.20943951023931956

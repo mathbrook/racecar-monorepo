@@ -2,7 +2,7 @@
  "schema": 1,
  "track": "dv_autocross_2",
  "drivetrain": "rwd_emrax",
- "generated_by": "kmslap export-plan, python-data-analysis 8edeab0",
+ "generated_by": "kmslap export-plan, python-data-analysis d911cf5-dirty",
  "plan": {
   "grip": 0.7,
   "regen": false,
@@ -41,7 +41,7 @@
    "speed_ki": 1.0,
    "accel_max": 6.0,
    "brake_max": 16.0,
-   "peak_torque": 230.0,
+   "peak_torque": 240.0,
    "slide_lift": [
     0.12217304763960307,
     0.20943951023931956

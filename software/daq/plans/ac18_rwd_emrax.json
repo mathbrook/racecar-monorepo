@@ -2,11 +2,13 @@
  "schema": 1,
  "track": "ac18",
  "drivetrain": "rwd_emrax",
- "generated_by": "kmslap export-plan, python-data-analysis e2296c2-dirty",
+ "generated_by": "kmslap export-plan, python-data-analysis a982a6f",
  "plan": {
   "grip": 0.85,
   "margin_m": 0.25,
   "node_step_m": 1.0,
+  "regen": false,
+  "soc": 1.0,
   "lap_time_s": 57.635534719436144,
   "converged": true,
   "solver": "models/mintime_dt (double-track min-time OCP)",
@@ -38,12 +40,15 @@
    "speed_ki": 1.0,
    "accel_max": 6.0,
    "brake_max": 16.0,
-   "peak_torque": 230.0,
+   "peak_torque": 240.0,
    "slide_lift": [
     0.12217304763960307,
     0.20943951023931956
    ],
-   "lateral": "lqr"
+   "lateral": "lqr",
+   "regen_travel": 0.0,
+   "regen_wheel_torque": 0.0,
+   "regen_power": 0.0
   },
   "units": "rad per m, rad per (m s), rad per rad, rad per rad/s, s, rad, m/s^2 per m/s, ..., N m (pedal map peak), rad (rear slip lift band)",
   "lqr": {
@@ -1561,7 +1566,7 @@
     22.150725172719934
    ]
   },
-  "law": "kmslap/driving/follower.py PathFollower.__call__ at 100 Hz: nearest line point i (searching forward); e_lat = left offset from it; ratio = clamp(vx / v[i], 0, 1.5), slip = ratio^2; beta = lr k + (beta_ff - lr k) slip (lr = front_weight x wheelbase); e_head = wrap(psi - (heading - beta)); delta_ff = L k + (steer_ff - L k) slip (no preview with a plan); yaw_ref = yaw_ff ratio; fb = LQR(e_lat, e_lat_rate, e_head, r - yaw_ref) + integral (or the PID gains); delta = delta_ff - fb; steering wheel = delta x steer_ratio within max_steering_wheel. Speed: min target over speed_preview s ahead, a = a_ff + kp err + integral, pedal / brake from m a + drag + rolling through the gearing and max_brake_torque; pedal lifted as rear slip passes slide_lift"
+  "law": "kmslap/driving/follower.py PathFollower.__call__ at 100 Hz: nearest line point i (searching forward); e_lat = left offset from it; ratio = clamp(vx / v[i], 0, 1.5), slip = ratio^2; beta = lr k + (beta_ff - lr k) slip (lr = front_weight x wheelbase); e_head = wrap(psi - (heading - beta)); delta_ff = L k + (steer_ff - L k) slip (no preview with a plan); yaw_ref = yaw_ff ratio; fb = LQR(e_lat, e_lat_rate, e_head, r - yaw_ref) + integral (or the PID gains); delta = delta_ff - fb; steering wheel = delta x steer_ratio within max_steering_wheel. Speed: min target over speed_preview s ahead, a = a_ff + kp err + integral, pedal / brake from m a + drag + rolling through the gearing and max_brake_torque; pedal lifted as rear slip passes slide_lift. Hub-motor cars: the pedal asks for a fraction of ALL motors' torque (peak_torque is their total in EMRAX-equivalent N m: wheel torque / (final_drive x driveline_eff)), split per motor by kmslap/vcu/torque_control.TorqueController (qp mode in kmslap laptime); braking: brake_t = -force x tire_radius; up to regen_wheel_torque (less regen_power x r / v at speed) it's regen only, brake = regen_travel x brake_t / regen_wheel_torque, past it regen_travel + (1 - regen_travel) x the rest / max_brake_torque"
  },
  "driven_in_kmslap": "ac18 rwd_emrax grip 0.85, margin 0.25, 1 m nodes, LQR: plan 57.64 s, driven flying lap 59.11 s, 0 cones"
 }
