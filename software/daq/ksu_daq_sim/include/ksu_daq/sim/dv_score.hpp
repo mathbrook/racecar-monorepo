@@ -12,6 +12,11 @@
 //   - the stop (DD.2.1.3): stopped in the stop zone past the finish, and Finished within 30 s
 //     of stopping; otherwise an unsafe stop
 //
+// The EBS test (DI.2.2) is scored on its own terms: 40 km/h reached within 20 m of staging, the
+// remote stop pressed (the plant decides when: ebs_stop_due), stopped within 8.5 m of where it was
+// pressed, and ended in Emergency. DO.1.1: the remote stop opening the shutdown circuit is
+// Emergency, never Finished.
+//
 // A run passes when it's Finished with none of these wrong and no cones down.
 
 #include <optional>
@@ -34,6 +39,8 @@ struct DvScoreResult {
   std::optional<double> off_course_at_s;  // along the line, the first time
   std::optional<double> stopped_at_m;   // along the line, past the finish
   std::optional<double> finished_after_stop_s;
+  std::optional<double> reached_ebs_speed_at_m;  // ebs-test: along the line, first at 40 km/h
+  std::optional<double> stop_pressed_at_m;        // ebs-test: along the line
   DvStatus final_status = DvStatus::kOff;
   std::vector<std::string> failures;
   bool passed() const { return failures.empty(); }
@@ -57,6 +64,11 @@ class DvScore {
 
   double along() const { return s_; }  // m along the line, where the car is
 
+  // ebs-test: the remote stop is due: Driving, past the 20 m and at 40 km/h, and not yet
+  // pressed. The plant then presses Stop and says so
+  bool ebs_stop_due() const;
+  void stop_pressed();
+
   static constexpr double kReadyWithinS = 60;     // DD.3.1.5
   static constexpr double kFinishedWithinS = 30;  // DD.2.1.3 b
   static constexpr double kStoppedBelow = 0.1;    // m/s
@@ -73,6 +85,9 @@ class DvScore {
   std::vector<double> crossings_s_;
   size_t next_crossing_ = 0;
   std::optional<double> stopped_t_;
+  std::optional<double> stop_pressed_s_;
+  double speed_ = 0;
+  DvStatus status_ = DvStatus::kOff;
   double settled_since_ = -1;
   DvStatus last_status_ = DvStatus::kOff;
   bool done_ = false;

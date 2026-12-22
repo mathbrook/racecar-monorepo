@@ -187,3 +187,98 @@ TEST(DvScore, SkidpadNeverFinishingItsLapsFails) {
   EXPECT_FALSE(r.passed());
   EXPECT_NE(failures(r).find("timing lines"), std::string::npos) << failures(r);
 }
+
+namespace {
+
+// An EBS test (DI.2.2): from the line's start, accelerating at `accel` to `top` m/s and holding
+// it; the plant presses Stop when the score says it's due; the car then slows at `decel` (after
+// `delay` s, the EBS building pressure), and the VCU says Emergency (or `final_status`)
+struct EbsDrive {
+  double accel = 6;
+  double top = 11.4;
+  double decel = 12;
+  double delay = 0.15;
+  bool press_stop = true;
+  DvStatus final_status = DvStatus::kEmergency;
+
+  DvScoreResult drive(const Track& t) const {
+    DvScore score(t);
+    const double dt = 0.001, go = 7;
+    double s = t.s.front(), v = 0;
+    double pressed_t = -1;
+    for (double time = 0; time < 100 && !score.done(); time += dt) {
+      DvStatus status = time < 1 ? DvStatus::kOff : DvStatus::kReady;
+      if (time >= go) {
+        status = DvStatus::kDriving;
+        if (pressed_t < 0) {
+          v = std::min(v + accel * dt, top);
+        } else {
+          status = final_status;
+          if (time - pressed_t >= delay) {
+            v = std::max(v - decel * dt, 0.0);
+          }
+        }
+        s += v * dt;
+      }
+      const double h = at(t, s, t.heading);
+      score.step(time, at(t, s, t.x), at(t, s, t.y), h, v, status);
+      if (press_stop && pressed_t < 0 && score.ebs_stop_due()) {
+        score.stop_pressed();
+        pressed_t = time;
+      }
+    }
+    return score.result();
+  }
+};
+
+}  // namespace
+
+TEST(DvScore, AnEbsTestStopsWithin8_5mOfTheRemoteStop_DI_2_2) {
+  const Track t = load("dv_ebs_test");
+  ASSERT_EQ(t.kind, "ebs-test");
+  const auto r = EbsDrive{}.drive(t);
+  EXPECT_TRUE(r.passed()) << failures(r);
+  ASSERT_TRUE(r.reached_ebs_speed_at_m && r.stop_pressed_at_m && r.stopped_at_m);
+  EXPECT_LE(*r.reached_ebs_speed_at_m, 20);
+  EXPECT_GE(*r.stop_pressed_at_m, 20);  // not before the 20 m
+  EXPECT_NEAR(*r.stopped_at_m, 11.4 * 0.15 + 11.4 * 11.4 / 24, 0.3);
+  EXPECT_EQ(r.final_status, DvStatus::kEmergency);
+}
+
+TEST(DvScore, AnEbsTestStoppingPast8_5mFails_DI_2_2) {
+  const Track t = load("dv_ebs_test");
+  EbsDrive run;
+  run.decel = 7;  // 11.4 m/s takes 9.3 m after the 0.15 s delay's 1.7
+  const auto r = run.drive(t);
+  EXPECT_FALSE(r.passed());
+  EXPECT_NE(failures(r).find("after the remote stop, 8.5 allowed (DI.2.2)"), std::string::npos) << failures(r);
+}
+
+TEST(DvScore, AnEbsTestNotAt40kmhWithin20mFails_DI_2_2) {
+  const Track t = load("dv_ebs_test");
+  EbsDrive run;
+  run.accel = 1.5;  // 40 km/h takes 41 m
+  const auto r = run.drive(t);
+  EXPECT_FALSE(r.passed());
+  EXPECT_NE(failures(r).find("km/h"), std::string::npos) << failures(r);
+  EXPECT_NE(failures(r).find("(DI.2.2)"), std::string::npos) << failures(r);
+}
+
+TEST(DvScore, AnEbsTestThatNeverGetsToSpeedFails_DI_2_2) {
+  const Track t = load("dv_ebs_test");
+  EbsDrive run;
+  run.top = 8;  // under 40 km/h: the plant never presses Stop, and the run times out
+  const auto r = run.drive(t);
+  EXPECT_FALSE(r.passed());
+  EXPECT_NE(failures(r).find("never reached 40 km/h"), std::string::npos) << failures(r);
+}
+
+TEST(DvScore, AnEbsTestEndingFinishedIsWrong_DO_1_1) {
+  // The remote stop opens the shutdown circuit: Emergency, never Finished
+  const Track t = load("dv_ebs_test");
+  EbsDrive run;
+  run.final_status = DvStatus::kFinished;
+  const auto r = run.drive(t);
+  EXPECT_FALSE(r.passed());
+  EXPECT_NE(failures(r).find("not Emergency"), std::string::npos) << failures(r);
+}

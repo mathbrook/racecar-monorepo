@@ -685,14 +685,18 @@ int main(int argc, char** argv) {
   if (o.fault) {
     fault_check.emplace(*o.fault);
   }
+  // The EBS test on its own track decides when to press Stop, so it follows the run too
+  const bool ebs_test = o.mission && *o.mission == dv::Mission::kEbsTest && track->kind == "ebs-test" && o.stop_at < 0;
   if (o.check) {
     if (track->kind.empty() || track->kind != dv::mission_name(*o.mission)) {
       spdlog::critical("--check: {} isn't a {} track (kmslap export-dv)", track->name, dv::mission_name(*o.mission));
       return 1;
     }
+  }
+  if (o.check || ebs_test) {
     score.emplace(*track);
   }
-  if (o.check || o.smoke || o.fault) {
+  if (o.check || o.smoke || o.fault || ebs_test) {
     dv_status_reader = std::make_unique<SocketCanReader>(o.daq, [&](const CanFrame& f) {
       if (ksu::can::vcu_dv_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
         dv_status.store(m.vcu_dv_state);
@@ -996,6 +1000,16 @@ int main(int argc, char** argv) {
         spdlog::info("t {:.2f} s: remote stop: Stop", run_s);
         dv_hw->press_stop();
         stop_sent = true;
+        if (score) {
+          score->stop_pressed();
+        }
+      }
+      // The EBS test: Stop once it's reached 40 km/h, past the 20 m, as the scored run decides
+      if (score && !stop_sent && score->ebs_stop_due()) {
+        spdlog::info("t {:.2f} s: remote stop: Stop, 40 km/h {:.1f} m along the line", run_s, score->along());
+        dv_hw->press_stop();
+        stop_sent = true;
+        score->stop_pressed();
       }
       if (pad && pad->connected()) {
         const bool go = pad->button(o.go_button), stop = pad->button(o.stop_button);
@@ -1006,6 +1020,9 @@ int main(int argc, char** argv) {
         if (stop && !stop_held) {
           spdlog::info("t {:.2f} s: remote stop: Stop (gamepad)", run_s);
           dv_hw->press_stop();
+          if (score) {
+            score->stop_pressed();
+          }
         }
         go_held = go;
         stop_held = stop;
@@ -1083,7 +1100,7 @@ int main(int argc, char** argv) {
         if (score) {
           score->step(double(tick) * 1e-3, x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], x[size_t(s->vx)],
                       status);
-          finished = score->done();
+          finished = o.check && score->done();
         }
         // --smoke: Ready, then Driving, within kSmokeWithinS
         smoke_ready = smoke_ready || status == DvStatus::kReady;
@@ -1221,15 +1238,21 @@ int main(int argc, char** argv) {
     }
     return smoke_passed ? 0 : 1;
   }
-  if (score) {
+  if (score && o.check) {
     const auto r = score->result();
     const auto opt = [](const std::optional<double>& v, const char* unit) {
       return v ? fmt::format("{:.2f} {}", *v, unit) : std::string("-");
     };
-    spdlog::info("{}: Ready after {}, time {}{}, {} cones, stopped {} past the finish, Finished {} after",
-                 track->name, opt(r.ready_after_s, "s"), opt(r.run_time_s, "s"),
-                 r.lap_times_s.empty() ? "" : fmt::format(" (laps {:.2f})", fmt::join(r.lap_times_s, ", ")),
-                 r.cones.size(), opt(r.stopped_at_m, "m"), opt(r.finished_after_stop_s, "s"));
+    if (track->kind == "ebs-test") {
+      spdlog::info("{}: Ready after {}, 40 km/h at {}, Stop at {}, stopped {} after it, {} cones", track->name,
+                   opt(r.ready_after_s, "s"), opt(r.reached_ebs_speed_at_m, "m"), opt(r.stop_pressed_at_m, "m"),
+                   opt(r.stopped_at_m, "m"), r.cones.size());
+    } else {
+      spdlog::info("{}: Ready after {}, time {}{}, {} cones, stopped {} past the finish, Finished {} after",
+                   track->name, opt(r.ready_after_s, "s"), opt(r.run_time_s, "s"),
+                   r.lap_times_s.empty() ? "" : fmt::format(" (laps {:.2f})", fmt::join(r.lap_times_s, ", ")),
+                   r.cones.size(), opt(r.stopped_at_m, "m"), opt(r.finished_after_stop_s, "s"));
+    }
     for (const size_t c : r.cones) {
       const auto& cone = track->cones[c];
       spdlog::info("cone {} down or out: {} {} at ({:.2f}, {:.2f})", c, cone.color, cone.role, cone.x, cone.y);

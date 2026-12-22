@@ -33,12 +33,15 @@ struct Track {
   std::vector<Cone> cones;
   double cone_radius = 0.15;
   double origin_lon = 0, origin_lat = 0;
-  // A DV track's (kmslap export-dv): its event (acceleration, skidpad, autocross; empty
+  // A DV track's (kmslap export-dv): its event (acceleration, ebs-test, skidpad, autocross; empty
   // otherwise), its timing lines, and where along the centerline (the line driven) the
   // finish is and how far past it the car must have stopped
   std::string kind;
   std::vector<TimingLine> lines;
   double s_finish = -1, stop_within = 0;
+  // The EBS test (DI.2.2): where along the line the car must have reached ebs_speed (m/s, 40 km/h)
+  // by; stop_within is then from where the remote stop is pressed
+  double s_ebs = -1, ebs_speed = 0;
 
   static std::optional<Track> load(const std::string& path, std::string& error);
 

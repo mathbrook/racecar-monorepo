@@ -44,6 +44,8 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
     return;
   }
   t_ = t;
+  speed_ = speed;
+  status_ = status;
   r_.final_status = status;
   if (status == DvStatus::kReady && !r_.ready_after_s) {
     r_.ready_after_s = t;
@@ -82,10 +84,18 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
     }
   }
 
-  // The stop: the first standstill past the finish, and how long it takes to be Finished
-  if (!stopped_t_ && speed < kStoppedBelow && track_.s_finish >= 0 && s_ > track_.s_finish) {
+  const bool ebs = track_.kind == "ebs-test";
+  if (ebs && !stop_pressed_s_ && speed >= track_.ebs_speed && !r_.reached_ebs_speed_at_m) {
+    r_.reached_ebs_speed_at_m = s_;
+  }
+
+  // The stop: the first standstill past the finish, and how long it takes to be Finished. The EBS
+  // test: the first standstill after the remote stop, from where it was pressed
+  const double stop_from = ebs ? stop_pressed_s_.value_or(0) : track_.s_finish;
+  const bool can_stop = ebs ? stop_pressed_s_.has_value() : track_.s_finish >= 0 && s_ > track_.s_finish;
+  if (!stopped_t_ && speed < kStoppedBelow && can_stop) {
     stopped_t_ = t;
-    r_.stopped_at_m = s_ - track_.s_finish;
+    r_.stopped_at_m = s_ - stop_from;
   }
   if (stopped_t_ && status == DvStatus::kFinished && !r_.finished_after_stop_s) {
     r_.finished_after_stop_s = t - *stopped_t_;
@@ -98,15 +108,30 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
     settled_since_ = t;
   }
   last_status_ = status;
-  if ((final && t - settled_since_ >= kSettleS) ||
+  // The EBS test waits for the car to stop: it's still rolling when Emergency first shows.
+  // Emergency before any Stop was pressed is a fault, and the end
+  const bool settled = final && t - settled_since_ >= kSettleS && (!ebs || stopped_t_ || !stop_pressed_s_);
+  if (settled ||
       (stopped_t_ && t - *stopped_t_ > kFinishedWithinS + kSettleS) ||
       (!r_.ready_after_s && t > kReadyWithinS)) {
     done_ = true;
   }
 }
 
+bool DvScore::ebs_stop_due() const {
+  return track_.kind == "ebs-test" && !stop_pressed_s_ && status_ == DvStatus::kDriving && s_ >= track_.s_ebs &&
+         speed_ >= track_.ebs_speed;
+}
+
+void DvScore::stop_pressed() {
+  if (!stop_pressed_s_) {
+    stop_pressed_s_ = s_;
+  }
+}
+
 DvScoreResult DvScore::result() const {
   DvScoreResult r = r_;
+  r.stop_pressed_at_m = stop_pressed_s_;
   const size_t expected = crossings_s_.size();
   if (track_.kind == "skidpad" && crossings_t_.size() >= 2) {
     for (size_t k = 1; k < crossings_t_.size(); ++k) {
@@ -132,17 +157,39 @@ DvScoreResult DvScore::result() const {
   if (r.off_course_at_s) {
     fail(std::format("off course {:.0f} m along the line (DD.2.1.2)", *r.off_course_at_s));
   }
-  if (!r.stopped_at_m) {
-    fail("never stopped past the finish");
-  } else if (*r.stopped_at_m > track_.stop_within) {
-    fail(std::format("stopped {:.1f} m past the finish, {:.0f} allowed: an unsafe stop (DD.2.1.3 a)",
-                     *r.stopped_at_m, track_.stop_within));
-  }
-  if (r.final_status != DvStatus::kFinished) {
-    fail(std::format("ended {}, not Finished", status_name(r.final_status)));
-  } else if (r.finished_after_stop_s && *r.finished_after_stop_s > kFinishedWithinS) {
-    fail(std::format("Finished {:.1f} s after stopping, over {:.0f}: an unsafe stop (DD.2.1.3 b)",
-                     *r.finished_after_stop_s, kFinishedWithinS));
+  if (track_.kind == "ebs-test") {
+    if (!r.reached_ebs_speed_at_m) {
+      fail("never reached 40 km/h (DI.2.2)");
+    } else if (*r.reached_ebs_speed_at_m > track_.s_ebs) {
+      fail(std::format("reached 40 km/h {:.1f} m along the line, {:.0f} allowed (DI.2.2)", *r.reached_ebs_speed_at_m,
+                       track_.s_ebs));
+    }
+    if (!r.stop_pressed_at_m) {
+      fail("the remote stop was never pressed");
+    } else if (!r.stopped_at_m) {
+      fail("never stopped after the remote stop");
+    } else if (*r.stopped_at_m > track_.stop_within) {
+      fail(std::format("stopped {:.1f} m after the remote stop, {:.1f} allowed (DI.2.2)", *r.stopped_at_m,
+                       track_.stop_within));
+    }
+    // DO.1.1: the remote stop opened the shutdown circuit, so the EBS test ends in Emergency
+    if (r.final_status != DvStatus::kEmergency) {
+      fail(std::format("ended {}, not Emergency (DO.1.1: the remote stop opened the circuit)",
+                       status_name(r.final_status)));
+    }
+  } else {
+    if (!r.stopped_at_m) {
+      fail("never stopped past the finish");
+    } else if (*r.stopped_at_m > track_.stop_within) {
+      fail(std::format("stopped {:.1f} m past the finish, {:.0f} allowed: an unsafe stop (DD.2.1.3 a)",
+                       *r.stopped_at_m, track_.stop_within));
+    }
+    if (r.final_status != DvStatus::kFinished) {
+      fail(std::format("ended {}, not Finished", status_name(r.final_status)));
+    } else if (r.finished_after_stop_s && *r.finished_after_stop_s > kFinishedWithinS) {
+      fail(std::format("Finished {:.1f} s after stopping, over {:.0f}: an unsafe stop (DD.2.1.3 b)",
+                       *r.finished_after_stop_s, kFinishedWithinS));
+    }
   }
   if (!done_) {
     fail(std::format("the run hadn't ended after {:.0f} s", t_));

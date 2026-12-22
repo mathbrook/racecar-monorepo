@@ -47,14 +47,16 @@ writeShellApplication {
                      trackdrive), the stub actuators and remote stop (firmware/vcu
                      docs/driverless.md). A gamepad is then only the remote stop: button 0
                      Go, button 2 Stop. The stack drives the mission's track: dv_acceleration
-                     (and for ebs-test, inspection), dv_skidpad, dv_autocross_1, ac18
+                     (and for inspection), dv_ebs_test, dv_skidpad, dv_autocross_1, ac18
                      (trackdrive, 10 laps)
       --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
       --go-after SEC press Go once the VCU's been Ready this long (default 6; 0: gamepad only)
-      --stop-at SEC  press Stop SEC into the run
-      --check        score the run as the officials would (acceleration, skidpad, autocross
+      --stop-at SEC  press Stop SEC into the run (the EBS test on its own track decides for
+                     itself: once it's at 40 km/h past 20 m, unless this is given)
+      --check        score the run as the officials would (ebs-test, acceleration, skidpad, autocross
                      on their DV tracks): Ready in time, the time, cones, off course, the
-                     stop and Finished. Stop when it's over: exit 0 if it passed
+                     stop and Finished (the EBS test: 40 km/h within 20 m, stopped within 8.5 m
+                     of the remote stop, ended Emergency). Stop when it's over: exit 0 if it passed
       --smoke        only that the VCU goes Ready, then Driving (about 7 s): exit 0 if it
                      did within 20 s (CI)
       --fault NAME[@SEC]  inject a fault SEC into Driving (brake-released: into Ready) and check
@@ -114,7 +116,8 @@ writeShellApplication {
     stack_laps=1
     if [[ -n $mission && -z $track ]]; then
       case "$mission" in
-        acceleration|ebs-test|inspection) track=dv_acceleration ;;
+        acceleration|inspection) track=dv_acceleration ;;
+        ebs-test) track=dv_ebs_test ;;
         skidpad) track=dv_skidpad ;;
         autocross) track=dv_autocross_1 ;;
         trackdrive) track=ac18; stack_laps=10 ;;

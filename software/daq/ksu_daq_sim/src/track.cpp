@@ -32,6 +32,8 @@ std::optional<Track> Track::load(const std::string& path, std::string& error) {
     }
     t.s_finish = j.value("s_finish", -1.0);
     t.stop_within = j.value("stop_within_m", 0.0);
+    t.s_ebs = j.value("s_ebs_m", -1.0);
+    t.ebs_speed = j.value("ebs_speed_ms", 0.0);
     for (const auto& [key, xs, ys] : {std::tuple{"left_edge", &t.left_x, &t.left_y}, std::tuple{"right_edge", &t.right_x, &t.right_y}}) {
       if (j.contains(key)) {
         *xs = j.at(key).at("x").get<std::vector<double>>();
