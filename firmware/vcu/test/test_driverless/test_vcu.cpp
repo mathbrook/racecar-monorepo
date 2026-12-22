@@ -295,6 +295,58 @@ TEST_CASE("[DD.3.2.2] Driverless Mode: ready to drive only from Go, with no "
   }
 }
 
+// The supplement has no rule on switching modes with the TS active; this is
+// our reading of DD.3.2.2 (only Go gives ready to drive) and DT.2.1.2
+TEST_CASE("[DD.3.2.2][DT.2.1.2] the DSMS on while ready to drive from the "
+          "RTD button: back to not ready, until Go") {
+  Car car;
+  FakeStack stack;
+  car.drive_to_rtd();
+  REQUIRE(car.vcu.get_current_state() == READY_TO_DRIVE);
+  auto &hw = car.vcu.dv_hardware;
+  hw.mission = dv::Mission::SKIDPAD;
+  hw.dsms_on = true;
+  hw.ebs = dv::Ebs::ARMED;
+  hw.dsb_ok = true;
+  hw.brakes_engaged = true;
+  car.set_throttle(1.0);
+  stack.run(car, 300);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  CHECK(car.vcu.dv_out.status == dv::Status::READY);
+  CHECK_FALSE(car.vcu.dv_out.stack_drives);
+  CHECK_FALSE(actuators_steering_enabled());
+  CHECK(commanded_nm(car) == 0);
+  Car::InverterCommand cmd{};
+  REQUIRE(car.last_inverter_command(&cmd));
+  CHECK_FALSE(cmd.enable);
+
+  stack.run(car, dv::READY_BEFORE_GO_MS);
+  car.dash_rtd_button(true);
+  car.set_hydraulic_brake(0.5);
+  stack.run(car, 500);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  press_go(car, stack);
+  CHECK(car.vcu.get_current_state() == READY_TO_DRIVE);
+  CHECK(car.vcu.dv_out.stack_drives);
+}
+
+TEST_CASE("leaving Driverless Mode while Ready: the DSMS off is a fault, and "
+          "Go is forgotten") {
+  Car car;
+  FakeStack stack;
+  stage(car, stack, dv::Mission::SKIDPAD);
+  stack.run(car, dv::READY_BEFORE_GO_MS);
+  car.vcu.dv_hardware.dsms_on = false;
+  stack.run(car, 100);
+  CHECK(car.vcu.dv_out.status != dv::Status::READY);
+  CHECK_FALSE(car.vcu.dv_out.close_relay);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  // The DSMS back on (the run's over: relay stays open): no stale Go
+  car.vcu.dv_hardware.dsms_on = true;
+  stack.run(car, 500);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+}
+
 TEST_CASE("the driver's car (DSMS off) still needs the brake and the RTD "
           "button") {
   Car car;

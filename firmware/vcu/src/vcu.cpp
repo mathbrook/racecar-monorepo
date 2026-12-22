@@ -94,6 +94,14 @@ void VCU::drop_out() {
   hal::digital_write(LOWSIDE2, false);
 }
 
+void VCU::leave_ready_to_drive() {
+  drivetrain->set_enable(false);
+  drivetrain->set_torque_limits(false);
+  buzzer_active = false;
+  hal::digital_write(BUZZER, false);
+  current_state = TRACTIVE_SYSTEM_ENERGIZED;
+}
+
 bool VCU::set_state(state target_state) {
   switch (current_state) {
 

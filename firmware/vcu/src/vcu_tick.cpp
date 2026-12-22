@@ -72,6 +72,15 @@ void VCU::tick(uint32_t now) {
     dvi.standstill = vn_fresh && vn_speed < dv::STANDSTILL_SPEED_MS &&
                      vn_speed > -dv::STANDSTILL_SPEED_MS;
     dv_out = driverless.step(dvi, now);
+
+    // In Driverless Mode ready to drive is only by Go (DD.3.2.2): a car
+    // that got there by the RTD button before the DSMS went on, or whose Go
+    // is no longer held, goes back to energized. No torque this pass
+    if (dv_hardware.dsms_on && dv::driverless(dv_hardware.mission) &&
+        !dv_out.ready_to_drive &&
+        (current_state == TRACTIVE_SYSTEM_ENABLED ||
+         current_state == READY_TO_DRIVE))
+      leave_ready_to_drive();
   }
 
   // Traction control runs all the time, so its estimates (speed, accel

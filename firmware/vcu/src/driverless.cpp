@@ -117,12 +117,11 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
     open_relay(Reason::NONE);
   }
 
-  // Go taken but the car never got there (the TS dropped meanwhile): Go has
-  // to be given again
-  if (!in.ts_active && current != Status::DRIVING)
-    ready_to_drive = false;
-
   const Status next = decide(in);
+  // Go counts only for the run it was given in: Ready (the car getting
+  // there) or Driving. Lost TS, DSMS off, a fault: Go has to be given again
+  if (next != Status::READY && next != Status::DRIVING)
+    ready_to_drive = false;
   if (next == Status::READY && current != Status::READY)
     ready_since_ms = now_ms;
   if (next == Status::EMERGENCY && !emergency) {

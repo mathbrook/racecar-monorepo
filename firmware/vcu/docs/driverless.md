@@ -96,6 +96,8 @@ stateDiagram-v2
     TRACTIVE_SYSTEM_DISABLED --> TRACTIVE_SYSTEM_ENERGIZED: TS active (the TS activation button, DT.1.2.2),<br/>ts_safe(), as in Manual Mode
     TRACTIVE_SYSTEM_ENERGIZED --> TRACTIVE_SYSTEM_ENABLED: Go accepted (DD.3.2.2): the Driverless System<br/>says ready_to_drive. The RTD button is ignored
     TRACTIVE_SYSTEM_ENABLED --> READY_TO_DRIVE: the buzzer's 2.15 s, still safe
+    TRACTIVE_SYSTEM_ENABLED --> TRACTIVE_SYSTEM_ENERGIZED: Driverless Mode and no Go held
+    READY_TO_DRIVE --> TRACTIVE_SYSTEM_ENERGIZED: Driverless Mode and no Go held,<br/>e.g. the DSMS switched on after the RTD button
     READY_TO_DRIVE --> [*]: the stack drives (Driving, DT.2.1.2)
 ```
 
@@ -110,6 +112,14 @@ stateDiagram-v2
   so `MINIMUM_BRAKE_FOR_RTD` doesn't apply.
 - **Driving**, and the steering, wait until the VCU is in `READY_TO_DRIVE`, buzzer done
   (DT.2.1.2). Go with the TS lost before that is forgotten: it has to be given again.
+- **Switching to Driverless Mode while in ready to drive** (the driver's RTD button first):
+  the VCU goes back to `TRACTIVE_SYSTEM_ENERGIZED` the same pass, inverter off, no torque,
+  and needs Go like any run. The supplement has no rule on this; it's our reading of
+  DD.3.2.2 and DT.2.1.2.
+- **Leaving Driverless Mode:** the DSMS off with the relay closed is an Emergency (above).
+  Go is only held while Ready or Driving, so a Go given before is forgotten once the run
+  is over or the TS is lost; the DSMS back on can't start a drive from it. In Manual Mode
+  (the DSMS off), the brake and RTD button apply again.
 - Manual Mode (the DSMS off, or the manual mission) is unchanged: the brake and the RTD
   button.
 
@@ -206,9 +216,8 @@ unavailable. With the relay closed, that's an Emergency.
 
 ## Not done yet
 
-- **A car already in ready to drive when the DSMS goes on.** If the driver got there
-  with the RTD button first, the VCU stays in `READY_TO_DRIVE` and Go, after Ready, only
-  starts the drive. DD.3.1 has the DSMS on at staging, so it's the procedure's to keep.
+- **Mode switches with the TS active.** The supplement has no rule on them (checked); the
+  start sequence's handling is our reading of DD.3.2.2 and DT.2.1.2.
 - **The hardware's own signals.** The DSMS, the mission switch, the EBS, the DSB, the
   remote stop and the steering arrive through `VCU::dv_hardware`. In the big sim, the
   plant's stubs set it over `SIM_DV_INPUTS`. On the car, it'll be the board's pins and

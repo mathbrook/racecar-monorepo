@@ -197,6 +197,9 @@ public:
   // that's a fault and there may still be high voltage, else back to
   // TRACTIVE_SYSTEM_DISABLED
   void drop_out();
+  // Ready to drive (or its buzzer) taken back to TRACTIVE_SYSTEM_ENERGIZED:
+  // inverter off, the TS still live
+  void leave_ready_to_drive();
 
   void update_acc_can();
   void update_inv_can();
