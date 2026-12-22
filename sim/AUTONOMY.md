@@ -407,5 +407,29 @@ where the stub actuators live with the Cascadia and ACU models.
   - Now: within 0.05 m of the line on both circles, about 0.1 m through the crossover,
     0.43 m from the nearest cone, timed laps 5.76 s. Acceleration, the three autocross
     courses and autodrive's ac18 lap (59.47 s) still pass.
-- Next (on tq): the EBS test and inspection on their own terms (they borrow the
-  acceleration track); faults to Emergency; the CI smoke test; spare cones (DD.1.2.1).
+
+### 2026-12-21: step 2's checks, in parallel
+
+Worked as a wave of agents on tq tasks, merged one at a time and run again together.
+
+- CI: `big-sim --mission acceleration --smoke`, Ready then Driving in about 7 s (#13).
+- Every mission scored with `--check` (#10, #11):
+  - The EBS test on its own track: 40 km/h at 17 m, Stop pressed at 20 m, stopped 4.5 m
+    after it (8.5 allowed). It ends in Emergency: a remote stop opening the shutdown circuit
+    is Emergency, not Finished (DO.1.1).
+  - Inspection on stands: the steering swept +-25 deg (the stack's `--inspection`), the rear
+    wheels near 30 rpm, the body still, Finished 26 s after Go. The sweep and wheel-speed
+    limits are ours; the rules give no figures.
+- `--fault NAME` (#12): each of the eight faults (remote stop, stack silent, DSB, steering,
+  DSMS off, mission changed, brake released, EBS triggered) ends in Emergency with its
+  reason in 10-60 ms, the EBS braking within 10 ms (DT.3.2: 200 ms).
+- Spare cones beside every DV track with a course (DD.1.2.1), never scored (#14).
+- Step 3 started (#16 split into #50-#53): the plant's cone sensors, a ZED 2i and an OS1 as a
+  filter over the track (`software/daq/sensors/cone_sensors.toml`), publishing ConeArray on
+  the stack's transport (#50). Nothing subscribes yet; state estimation is #51.
+- Not merged yet: the VCU's DV start sequence (#15). A review found ways to stay or get
+  back to ready-to-drive without a fresh Go (a TS loss while Driving; the DSMS or mission
+  switched off during the buzzer); being fixed, then reviewed again.
+- Run together on the merged branch: the smoke test, acceleration, skidpad, autocross, EBS
+  test and inspection `--check`, two faults, and autodrive's ac18 lap (58-61 s): all pass.
+- Next (on tq): #15, then #51-#53 (the stack's own state, a map, autocross on it).

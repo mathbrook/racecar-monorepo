@@ -219,10 +219,13 @@ step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
   (ksu_daq/sim/pack_feed.hpp) and writes them over its own `bus_v`, `pack_temp` and `soc`
   each millisecond; its bus current still comes from its motor power over that voltage.
   Without a BMS sim the plant keeps its own pack. SOC is the Orion's 0.5 % steps.
-- **Torque tops out near 113 N m** on the straights. It's probably the VCU's 80 kW power
-  limit (EV.3.3.1) at speed; check it against the plan's torque before step 2 sets the lap
-  time tolerance.
+- **Torque tops out near 113 N m** on the straights: the VCU's power loop, 80 kW x 0.9 / the
+  motor's speed (`power_loop.hpp`), binding above about 5000 rpm (114 N m at 6029 rpm, 33.2
+  m/s, 77.9 kW electrical; tq #26). Below that the torque is what the pedal asks. kmslap's
+  lap solver holds the same 72 kW at the shaft, but its ac18 plan reaches 35.9 m/s where the
+  sim tops out at 33.2: the gap is the follower or the plant, not the plan (not traced yet).
+  The plans' pedal scale is the VCU's 240 N m; the EMRAX's peak is 230 (tq #94).
 - **Steering** goes to the VCU at the middle (2048 counts): the VCU only reports it, and it
   isn't calibrated.
-- **Same car?** The SIL and daq are both built for the default vehicle (`rwd_emrax`).
-  Nothing checks that they match yet.
+- **Same car.** big-sim builds the SIL and daq from one vehicle (`big-sim-<vehicle>`), and
+  asserts both were built for it.
