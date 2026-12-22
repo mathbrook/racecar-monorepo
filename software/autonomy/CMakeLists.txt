@@ -82,9 +82,17 @@ add_library(ksu_can_codec INTERFACE)
 target_include_directories(ksu_can_codec SYSTEM INTERFACE
   ${KSU_CAN_CODEC_DIR}/include ${KSU_CAN_CODEC_DIR}/${KSU_VEHICLE})
 
+# The state estimate: an extended Kalman filter, mherb/kalman (header-only, on Eigen)
+find_package(Eigen3 REQUIRED)
+find_path(KALMAN_INCLUDE_DIR kalman/ExtendedKalmanFilter.hpp REQUIRED)
+add_library(ksu_autonomy_estimator STATIC src/state_estimator.cpp)
+target_include_directories(ksu_autonomy_estimator PUBLIC include)
+target_include_directories(ksu_autonomy_estimator SYSTEM PRIVATE ${KALMAN_INCLUDE_DIR})
+target_link_libraries(ksu_autonomy_estimator PRIVATE Eigen3::Eigen)
+
 add_library(ksu_autonomy_driver_lib STATIC src/driver.cpp)
 target_include_directories(ksu_autonomy_driver_lib PUBLIC include)
-target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq)
+target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq ksu_autonomy_estimator)
 
 add_executable(ksu_autonomy_driver apps/driver.cpp)
 target_link_libraries(ksu_autonomy_driver PRIVATE ksu_autonomy_core ksu_autonomy_msgs ksu_autonomy_driver_lib
@@ -112,6 +120,10 @@ if(BUILD_TESTING)
   target_compile_definitions(driver_test PRIVATE KSU_AUTONOMY_DATA_DIR="${KSU_DAQ_DIR}"
     KSU_VEHICLE="${KSU_VEHICLE}")
   gtest_discover_tests(driver_test)
+
+  add_executable(state_estimator_test tests/state_estimator_test.cpp)
+  target_link_libraries(state_estimator_test PRIVATE ksu_autonomy_estimator GTest::gtest_main)
+  gtest_discover_tests(state_estimator_test)
 
   # The binaries end to end: the stack's heartbeats recorded, replayed, recorded again
   add_test(NAME smoke COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.sh

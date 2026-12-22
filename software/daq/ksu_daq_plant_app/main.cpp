@@ -29,6 +29,7 @@
 #include "ksu_daq/sim/pack_feed.hpp"
 #include "ksu_daq/sim/plan_follower.hpp"
 #include "ksu_daq/sim/plant_model.hpp"
+#include "ksu_daq/sim/state_sensors.hpp"
 #include "ksu_daq/sim/track.hpp"
 
 #include "cone_publisher.hpp"
@@ -120,6 +121,8 @@ struct Options {
   std::string perception = "ipc:///tmp/ksu_plant_perception";
   std::optional<dv::FaultSpec> fault;  // inject it, and check the VCU ends in Emergency for it
   int stack_pid = 0;    // the stack, for the fault stack-silent
+  // Noise and bias on the VectorNav and the wheel speeds, from this file (none: they go out exact)
+  std::string state_noise;
   int go_button = 0, stop_button = 2;
 };
 
@@ -161,6 +164,8 @@ void usage(const char* program, std::ostream& out) {
       << "                            stack-silent (needs --stack-pid), dsb-fault, steering-fault, dsms-off,\n"
       << "                            mission-changed, brake-released, ebs-triggered\n"
       << "      --stack-pid PID       the stack to kill for stack-silent\n"
+      << "      --state-noise FILE    add the VectorNav's and the wheel speeds' noise and bias, the numbers from\n"
+      << "                            FILE (sensors/state_sensors.toml); without it they go out exact\n"
       << "      --go-button N         (default 0)   --stop-button N (default 2): the remote stop\n"
       << "      --steer-axis N        (default 0)   --throttle-axis N (default 5)\n"
       << "      --brake-axis N        (default 2)   --reset-button N  (default 1: back to the start)\n"
@@ -181,7 +186,7 @@ bool parse(const char* text, T& out) {
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
             Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, PerceptionOpt,
-            FaultOpt, StackPid };
+            FaultOpt, StackPid, StateNoise };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -214,6 +219,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"perception", required_argument, nullptr, PerceptionOpt},
     {"fault", required_argument, nullptr, FaultOpt},
     {"stack-pid", required_argument, nullptr, StackPid},
+    {"state-noise", required_argument, nullptr, StateNoise},
     {"go-button", required_argument, nullptr, GoButton},
     {"stop-button", required_argument, nullptr, StopButton},
     {"help", no_argument, nullptr, 'h'},
@@ -267,6 +273,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         ok = o.fault.has_value();
         break;
       case StackPid: ok = parse(optarg, o.stack_pid) && o.stack_pid > 0; break;
+      case StateNoise: o.state_noise = optarg; break;
       case GoButton: ok = parse(optarg, o.go_button); break;
       case StopButton: ok = parse(optarg, o.stop_button); break;
       case 'p': ok = parse(optarg, o.port); break;
@@ -399,6 +406,9 @@ class CanOut {
  public:
   CanOut(const std::string& inv, const std::string& daq) : inv_(inv), daq_(daq) {}
 
+  // With this, the wheel speeds and the VectorNav go out with its noise and bias
+  void set_noise(ksu_daq::sim::StateSensorNoise noise) { noise_.emplace(std::move(noise)); }
+
   void send(const PlantModel& m, const Signals& s, const Track& track) {
     const auto& x = m.state();
     const auto& y = m.outputs();
@@ -420,7 +430,8 @@ class CanOut {
 
     // Wheel speeds, rpm: the four frames share a layout
     const auto rpm = [&](int w) {
-      return static_cast<uint16_t>(std::clamp(std::abs(x[s.omega[w]]) * 60 / (2 * kPi), 0.0, 65535.0));
+      const double truth = std::abs(x[s.omega[w]]) * 60 / (2 * kPi);
+      return static_cast<uint16_t>(std::clamp(noise_ ? noise_->wheel_rpm(truth) : truth, 0.0, 65535.0));
     };
     ksu::can::an1_fl_wheelspeed fl;
     fl.wheel_rpm = rpm(0);
@@ -441,23 +452,35 @@ class CanOut {
     const double psi = x[s.psi];
     const double east = x[s.vx] * std::cos(psi) - x[s.vy] * std::sin(psi);
     const double north = x[s.vx] * std::sin(psi) + x[s.vy] * std::cos(psi);
+    ksu_daq::sim::VectorNavReading vn;
+    vn.v_north = north;
+    vn.v_east = east;
+    vn.accel_x = y[s.ax];
+    vn.accel_y = -y[s.ay];
+    vn.wz = -x[s.r];
+    vn.yaw_deg = std::remainder(90 - psi * 180 / kPi, 360);
+    track.to_lat_lon(x[s.X], x[s.Y], vn.lat_deg, vn.lon_deg);
+    if (noise_) {
+      vn = noise_->vectornav(vn);
+    }
     ksu::can::vectornav_velocity vel;
-    vel.vn_v_n = north;
-    vel.vn_v_e = east;
+    vel.vn_v_n = vn.v_north;
+    vel.vn_v_e = vn.v_east;
     ::send(daq_, vel);
     ksu::can::vectornav_acceleration acc;
-    acc.vn_accel_x = y[s.ax];
-    acc.vn_accel_y = -y[s.ay];
+    acc.vn_accel_x = vn.accel_x;
+    acc.vn_accel_y = vn.accel_y;
     acc.vn_accel_z = -9.81;
     ::send(daq_, acc);
     ksu::can::vectornav_gyro gyro;
-    gyro.vn_W_z = -x[s.r];
+    gyro.vn_W_z = vn.wz;
     ::send(daq_, gyro);
     ksu::can::vectornav_attitude att;
-    att.vn_yaw = std::remainder(90 - psi * 180 / kPi, 360);
+    att.vn_yaw = vn.yaw_deg;
     ::send(daq_, att);
     ksu::can::vectornav_position pos;
-    track.to_lat_lon(x[s.X], x[s.Y], pos.vn_latitude, pos.vn_longitude);
+    pos.vn_latitude = vn.lat_deg;
+    pos.vn_longitude = vn.lon_deg;
     ::send(daq_, pos);
   }
 
@@ -465,6 +488,7 @@ class CanOut {
 
  private:
   SocketCanSender inv_, daq_;
+  std::optional<ksu_daq::sim::StateSensorNoise> noise_;
 };
 
 foxglove::messages::Quaternion yaw_quaternion(double yaw) {
@@ -809,6 +833,16 @@ int main(int argc, char** argv) {
 #endif
 
   CanOut can_out(o.inv, o.daq);
+  if (!o.state_noise.empty()) {
+    std::string noise_error;
+    const auto noise = ksu_daq::sim::load_state_sensors(o.state_noise, noise_error);
+    if (!noise) {
+      spdlog::critical("{}", noise_error);
+      return 1;
+    }
+    can_out.set_noise(ksu_daq::sim::StateSensorNoise(*noise, 2));
+    spdlog::info("state sensors: noise and bias from {}", o.state_noise);
+  }
   // With --to-vcu, the driver's side of a VCU: its sim inputs, and the dash on the inverter bus
   std::unique_ptr<SocketCanSender> vcu_inputs, dash;
   if (!o.to_vcu.empty()) {

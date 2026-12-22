@@ -16,6 +16,7 @@ stages come next.
 | `ksu_autonomy --pub ENDPOINT` | the stack; for now only its heartbeat, 10 Hz on `heartbeat` |
 | `ksu_autonomy_record -o FILE --sub ENDPOINT...` | everything on the endpoints into an MCAP file |
 | `ksu_autonomy_replay FILE --pub ENDPOINT` | a recording back onto an endpoint, at its recorded pace (`--rate`) |
+| `ksu_autonomy_driver [--can IF] [--pub ENDPOINT] [--raw-pose]` | the driver, on the DAQ bus: estimates the car's state from the VectorNav and the wheel speeds (`state/estimate`, `StateEstimate`) and drives the lap plan on it (sim/README.md) |
 
 For example, to record the stack and play it back:
 
@@ -41,3 +42,13 @@ CI (`.github/workflows/_autonomy.yml`) builds it on x86 and aarch64 (the Pi and 
 runs the unit tests and the smoke test (the stack's heartbeats recorded, replayed and
 recorded again, the two recordings the same, in about 5 s), and lints. It never runs a
 mission.
+
+## The state estimate
+
+`StateEstimator` (`state_estimator.hpp`) is an extended Kalman filter, [mherb/kalman](https://github.com/mherb/kalman)
+on Eigen (MIT, header-only; nixpkgs has no Kalman filter library, and no GTSAM, so
+`nix/kalman.nix` pins it). The state is the car's position, heading, velocity in its own frame, yaw
+rate and the gyro's bias; the accelerometer drives the prediction and each VectorNav frame (position,
+NED velocity, heading, gyro) and the wheel speed corrects it as it arrives. `tests/state_estimator_test.cpp`
+runs it on a synthetic run with known truth and the plant's sensor noise, and holds its errors
+to bounds. `tools/estimate_error.py` scores a sim run's `state/estimate` recording against the plant's.

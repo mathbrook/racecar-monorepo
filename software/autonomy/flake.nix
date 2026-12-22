@@ -30,6 +30,7 @@
 
       overlay = final: prev: {
         mcap-cpp = final.callPackage ./nix/mcap-cpp.nix { };
+        kalman = final.callPackage ./nix/kalman.nix { };
         ksu_autonomy = final.callPackage ./nix/ksu-autonomy.nix {
           inherit protos daq;
           revision = self.shortRev or self.dirtyShortRev or "unknown";
@@ -47,7 +48,7 @@
 
       packages = forAllSystems (pkgs: {
         default = pkgs.ksu_autonomy;
-        inherit (pkgs) ksu_autonomy mcap-cpp;
+        inherit (pkgs) ksu_autonomy mcap-cpp kalman;
       });
 
       # The build (its unit tests and smoke test), and the linting: clang-format on the

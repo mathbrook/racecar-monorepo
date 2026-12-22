@@ -85,7 +85,8 @@ flowchart LR
     rules["the rules:<br/>D.9, D.10, DD.4"] --> kmslap["kmslap export-dv<br/>(dv_tracks.py)"]
     kmslap -- "tracks/dv_*.json<br/>cones by colour, timing lines, stop" --> plant["ksu_daq_plant<br/>(starts the car where<br/>it's staged)"]
     kmslap -- "plans/dv_*_rwd_emrax.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver"]
-    plant -- VectorNav --> stack
+    plant -- "VectorNav, wheel speeds<br/>(CAN, exact or with noise)" --> stack
+    stack -- "state/estimate<br/>(its own pose and speed)" --> rec["stack_TIME.mcap"]
     plant -- "cones in view, as a sensor<br/>would report them (ZeroMQ,<br/>perception/NAME/cones)" --> stack
     stack -- dv_drive_command --> vcu[VCU]
     vcu -- vcu_dv_status --> stack
@@ -98,11 +99,19 @@ over the track's cones, not a renderer: the cones in each one's field of view an
 the car's frame, with position noise growing with range, missed cones, colour mistakes and
 strays. Their numbers are all in `software/daq/sensors/cone_sensors.toml`. They publish
 `ksu.autonomy.v1.ConeArray` on `ipc:///tmp/ksu_plant_perception` (`--perception`) at each
-sensor's rate. Nothing in the stack reads them yet, so the driver below still has perfect
-knowledge.
+sensor's rate. Nothing in the stack reads them yet, so the driver below still knows the
+track.
 
 The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ
-bus. It knows the track and its plan: perfect knowledge, for now. At Go it drives the line.
+bus. It knows the track and its plan, but not where the car is: it estimates that itself
+(an extended Kalman filter) from the VectorNav and the wheel speeds on the bus, and drives on
+the estimate. The estimate goes out as `ksu.autonomy.v1.StateEstimate` on `state/estimate`
+(`ipc:///tmp/ksu_autonomy_state`) and into `stack_<time>.mcap` in the recordings.
+`--raw-pose` drives on the VectorNav's pose as it is instead. The plant sends the VectorNav
+and the wheel speeds exact; `--sensor-noise` adds the noise and bias of
+`software/daq/sensors/state_sensors.toml` to them, so the estimator has something to do.
+`software/autonomy/tools/estimate_error.py plant_<time>.mcap stack_<time>.mcap` scores the
+estimate against the plant's truth. At Go it drives the line.
 The plan brakes it to a stop in the event's stop zone, then it says the mission's done and
 the VCU goes to Finished (blue). With `--stop-at`, the remote stop ends it in Emergency
 instead (flashing blue). The plant's `/plant/state` has the hardware's state under `dv`.

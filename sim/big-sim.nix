@@ -31,6 +31,7 @@ writeShellApplication {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
                    [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
+                   [--sensor-noise] [--raw-pose]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -64,6 +65,10 @@ writeShellApplication {
                      200 ms (DT.3.2): exit 0 if so. NAME: remote-stop, stack-silent,
                      dsb-fault, steering-fault, dsms-off, mission-changed, brake-released,
                      ebs-triggered. Each run takes about 10 s
+      --sensor-noise the VectorNav and the wheel speeds with noise and bias, as the car's
+                     would have (software/daq/sensors/state_sensors.toml); else exact
+      --raw-pose     the stack drives on the VectorNav's pose as it is, not on its own
+                     estimate of its state
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
     Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
@@ -81,7 +86,9 @@ writeShellApplication {
     check=0
     fault=""
     track=""
+    sensor_noise=0
     dv_args=()
+    raw_pose=()
     args=("$@")
     while (( $# )); do
       case "$1" in
@@ -96,6 +103,8 @@ writeShellApplication {
         --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
         --check|--smoke) check=1; dv_args+=("$1"); shift ;;
         --fault) [[ $# -ge 2 ]] || usage; check=1; dv_args+=("$1" "$2"); fault=$2; shift 2 ;;
+        --sensor-noise) sensor_noise=1; shift ;;
+        --raw-pose) raw_pose=(--raw-pose); shift ;;
         *) usage ;;
       esac
     done
@@ -103,8 +112,8 @@ writeShellApplication {
       echo "--laps is for autodrive, not with --gamepad or --mission" >&2
       exit 1
     fi
-    if (( ''${#dv_args[@]} )) && [[ -z $mission ]]; then
-      echo "--go-after, --stop-at, --check, --smoke and --fault are for --mission" >&2
+    if (( ''${#dv_args[@]} + ''${#raw_pose[@]} + sensor_noise )) && [[ -z $mission ]]; then
+      echo "--go-after, --stop-at, --check, --smoke, --fault, --sensor-noise and --raw-pose are for --mission" >&2
       exit 1
     fi
     if [[ -n $track && -z $mission ]]; then
@@ -126,6 +135,9 @@ writeShellApplication {
       esac
     fi
     share=${ksu_daq}/share
+    if (( sensor_noise )); then
+      dv_args+=(--state-noise "$share/sensors/state_sensors.toml")
+    fi
     if [[ -n $track && ! -e $share/tracks/$track.json ]]; then
       echo "--track $track: no $share/tracks/$track.json" >&2
       exit 1
@@ -189,7 +201,8 @@ writeShellApplication {
     # Everything this started, when it ends. Its own children only: not `kill 0`, whose
     # process group can hold whatever called this (a CI runner's step, a script). Ctrl-C
     # reaches them all anyway, from the terminal
-    trap 'pkill -P $$ 2>/dev/null || true' EXIT
+    # Then a moment for them to go, the recorders to finish their files (up to 2 s)
+    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done' EXIT
     run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
@@ -202,9 +215,13 @@ writeShellApplication {
       else
         stack_args=(--track "$share/tracks/$track.json" --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps")
       fi
-      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${stack_args[@]}" \
+      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${stack_args[@]}" "''${raw_pose[@]}" \
         > >(sed -u "s/^/[stack] /") 2>&1 &
       [[ $fault != stack-silent* ]] || plant_args+=(--stack-pid $!)
+      # The stack's state estimate, on state/estimate, recorded beside the plant's truth
+      # (not through run's sed: the file only closes if it outlives it)
+      ${ksu_autonomy}/bin/ksu_autonomy_record -o "$dir/recordings/stack_$(date +%Y-%m-%d_%H-%M-%S).mcap" \
+        --sub ipc:///tmp/ksu_autonomy_state >/dev/null 2>&1 &
     fi
 
     cat >&2 <<EOF

@@ -3,7 +3,8 @@
 // The stack's first driver (sim/AUTONOMY.md, step 2): software/daq's path follower (kmslap's,
 // on its lap plan), driving through the VCU. It knows the track, and where the car is from
 // the VectorNav on the DAQ bus, which the sim sends exactly: perfect knowledge, as step 2
-// has it. Step 3 swaps the VectorNav's pose for the stack's own estimate.
+// has it (ksu_autonomy_driver --raw-pose). Step 3 swaps the VectorNav's pose for the stack's
+// own estimate (state_estimator.hpp), which is what it drives on now.
 //
 // It drives only while the VCU says so (vcu_dv_status's stack_drives). On a lap plan, after
 // its laps it says the mission is finished and asks for the brakes; the VCU stops the car and
@@ -11,6 +12,7 @@
 // the stop), the plan itself brakes to a stop in the event's stop zone; once past the finish
 // and stopped, it says the mission is finished, and the VCU finishes it.
 
+#include "ksu_autonomy/state_estimator.hpp"
 #include "ksu_daq/sim/plan_follower.hpp"
 
 namespace ksu_autonomy {
@@ -29,6 +31,9 @@ struct VectorNav {
 // left), with its origin where the track says (tracks/<name>.json, an equirectangular
 // projection as kmslap makes it)
 ksu_daq::sim::DriverObs to_track_frame(const VectorNav& vn, double origin_lat_deg, double origin_lon_deg);
+
+// The stack's own estimate (state_estimator.hpp), which is in the track's frame already
+ksu_daq::sim::DriverObs to_obs(const StateEstimate& estimate);
 
 // What goes into dv_drive_command
 struct DriveCommand {

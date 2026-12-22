@@ -1,6 +1,8 @@
 // ksu_autonomy_driver: the stack's first driver, on the DAQ bus (sim/AUTONOMY.md, step 2).
-// Reads the VectorNav and the VCU's vcu_dv_status; sends dv_drive_command at 100 Hz, always,
-// so the VCU knows the stack's alive; drives only while the VCU lets it (stack_drives).
+// Reads the VectorNav, the wheel speeds and the VCU's vcu_dv_status; estimates its own state from
+// the first two (sim/AUTONOMY.md, step 3) and publishes it on state/estimate; sends
+// dv_drive_command at 100 Hz, always, so the VCU knows the stack's alive; drives, on its
+// estimate, only while the VCU lets it (stack_drives).
 #include "ksu_autonomy/driver.hpp"
 
 #include <spdlog/spdlog.h>
@@ -8,11 +10,17 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <thread>
 
+#include "ksu/autonomy/v1/state.pb.h"
 #include "ksu_autonomy/app.hpp"
+#include "ksu_autonomy/clock.hpp"
+#include "ksu_autonomy/state_estimator.hpp"
+#include "ksu_autonomy/transport.hpp"
 #include "ksu_can.hpp"  // the CAN codec (protocols/can)
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
@@ -29,6 +37,7 @@ namespace {
 
 constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track FILE] [--plan FILE]
                            [--params FILE] [--laps N] [--for SEC] [--inspection]
+                           [--pub ENDPOINT] [--raw-pose]
 
   --can IF       the DAQ bus (default vcan_daq)
   --inspection   the inspection mission (DO.1.3): sweep the steering and turn the drivetrain
@@ -40,8 +49,35 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track
   --for SEC      stop after SEC seconds
 )";
 
+using Clock = std::chrono::steady_clock;
+
 // How long a frame from the car is trusted
 constexpr auto kStale = std::chrono::milliseconds(100);
+// How long the estimate may go without a position frame and still be driven on, s
+constexpr double kCoast = 0.5;
+
+ksu::autonomy::v1::StateEstimate to_message(const ksu_autonomy::StateEstimate& e, uint32_t seq) {
+  ksu::autonomy::v1::StateEstimate m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.mutable_header()->set_frame_id("map");
+  m.set_x(e.x);
+  m.set_y(e.y);
+  m.set_yaw(e.yaw);
+  m.set_vx(e.vx);
+  m.set_vy(e.vy);
+  m.set_yaw_rate(e.yaw_rate);
+  m.set_accel_x(e.accel_x);
+  m.set_accel_y(e.accel_y);
+  m.set_gyro_bias(e.gyro_bias);
+  m.set_x_std(e.x_std);
+  m.set_y_std(e.y_std);
+  m.set_yaw_std(e.yaw_std);
+  m.set_vx_std(e.vx_std);
+  m.set_vy_std(e.vy_std);
+  m.set_yaw_rate_std(e.yaw_rate_std);
+  return m;
+}
 
 // What the car last said, from the reader's thread
 struct Heard {
@@ -51,20 +87,28 @@ struct Heard {
   bool stack_drives = false;
   int status = 0;
   double rl_rpm = 0, rr_rpm = 0;  // the rear wheels (an1_rl_wheelspeed, _rr_), for the inspection
+  // The stack's own state, from what's on the bus
+  std::unique_ptr<ksu_autonomy::StateEstimator> estimator;
+  double wheel_mps[2] = {0, 0};  // the front wheels (the rear ones drive, and slip)
+  double wheel_radius = 0.229;
+  Clock::time_point origin;  // the estimator's t = 0
+  double t(Clock::time_point now) const { return std::chrono::duration<double>(now - origin).count(); }
 };
 
 }  // namespace
 
 int main(int argc, char** argv) {
   using namespace ksu_autonomy;
-  using Clock = std::chrono::steady_clock;
   const std::string data = KSU_AUTONOMY_DATA_DIR;
   std::string can_if, track_path, plan_path, params_path;
   int laps = 1;
   double duration = 0;
   bool inspection = false;
+  std::string pub_endpoint;
+  bool raw_pose = false;
   try {
-    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for"}, {"help", "inspection"});
+    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for", "pub"},
+              {"help", "inspection", "raw-pose"});
     inspection = args.has("inspection");
     if (args.has("help") || !args.positional().empty()) {
       std::cerr << kUsage;
@@ -76,6 +120,8 @@ int main(int argc, char** argv) {
     params_path = args.get("params", data + "/vehicle_params/" KSU_VEHICLE ".toml");
     laps = int(args.get_number("laps", 1));
     duration = args.get_number("for", 0);
+    pub_endpoint = args.get("pub", "ipc:///tmp/ksu_autonomy_state");
+    raw_pose = args.has("raw-pose");
   } catch (const std::invalid_argument& e) {
     std::cerr << e.what() << "\n" << kUsage;
     return 1;
@@ -85,6 +131,7 @@ int main(int argc, char** argv) {
   std::optional<ksu_daq::sim::Track> track;
   std::optional<Driver> driver;
   InspectionDriver inspector;
+  double tire_radius = 0.229;
   if (!inspection) {
     track = ksu_daq::sim::Track::load(track_path, error);
     auto plan = ksu_daq::sim::Plan::load(plan_path, error);
@@ -99,11 +146,26 @@ int main(int argc, char** argv) {
       spdlog::critical("{}", ratio == nullptr ? "the car's parameters have no steer_ratio" : error);
       return 1;
     }
+    const auto* tire = params->find("tire_radius");
+    if (tire == nullptr) {
+      spdlog::critical("the car's parameters have no tire_radius");
+      return 1;
+    }
+    tire_radius = tire->value;
     driver.emplace(std::move(*follower), ratio->value, laps);
   }
 
   install_stop_handlers();
   Heard heard;
+  heard.wheel_radius = tire_radius;
+  heard.origin = Clock::now();
+  StateEstimatorConfig estimator_config;
+  if (track) {
+    estimator_config.origin_lat_deg = track->origin_lat;
+    estimator_config.origin_lon_deg = track->origin_lon;
+  }
+  heard.estimator = std::make_unique<StateEstimator>(estimator_config);
+  auto& estimator = *heard.estimator;
   ksu_daq::comms::SocketCanReader reader(can_if, [&](const ksu_daq::comms::CanFrame& f) {
     if (f.extended) {
       return;
@@ -114,19 +176,30 @@ int main(int argc, char** argv) {
       heard.vn.lat_deg = m.vn_latitude;
       heard.vn.lon_deg = m.vn_longitude;
       heard.vn_at = now;
+      estimator.on_position(heard.t(now), m.vn_latitude, m.vn_longitude);
     } else if (ksu::can::vectornav_velocity m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.vn.v_north = m.vn_v_n;
       heard.vn.v_east = m.vn_v_e;
+      estimator.on_velocity(heard.t(now), m.vn_v_n, m.vn_v_e);
     } else if (ksu::can::vectornav_attitude m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.vn.yaw_deg = m.vn_yaw;
+      estimator.on_yaw(heard.t(now), m.vn_yaw);
     } else if (ksu::can::vectornav_gyro m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.vn.yaw_rate = m.vn_W_z;
+      estimator.on_yaw_rate(heard.t(now), m.vn_W_z);
     } else if (ksu::can::vectornav_acceleration m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.vn.accel_y = m.vn_accel_y;
+      estimator.on_accel(heard.t(now), m.vn_accel_x, m.vn_accel_y);
     } else if (ksu::can::an1_rl_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.rl_rpm = m.wheel_rpm;
     } else if (ksu::can::an1_rr_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.rr_rpm = m.wheel_rpm;
+    } else if (ksu::can::an1_fl_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.wheel_mps[0] = m.wheel_rpm * 2 * std::numbers::pi / 60 * heard.wheel_radius;
+    } else if (ksu::can::an1_fr_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.wheel_mps[1] = m.wheel_rpm * 2 * std::numbers::pi / 60 * heard.wheel_radius;
+      // The wheel sensors send together: the two fronts' mean, when the right one's in
+      estimator.on_wheel_speed(heard.t(now), (heard.wheel_mps[0] + heard.wheel_mps[1]) / 2);
     } else if (ksu::can::vcu_dv_status m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.stack_drives = m.vcu_dv_stack_drives;
       heard.status = m.vcu_dv_state;
@@ -139,11 +212,16 @@ int main(int argc, char** argv) {
   if (inspection) {
     spdlog::info("ksu_autonomy_driver on {}: the inspection's sweep", can_if);
   } else {
-    spdlog::info("ksu_autonomy_driver on {}: {} ({} laps), {}", can_if, plan_path, laps, track->name);
+    spdlog::info("ksu_autonomy_driver on {}: {} ({} laps), {}; the car's pose from {}, the estimate on {}",
+                 can_if, plan_path, laps, track->name,
+                 raw_pose ? "the VectorNav as it is" : "its own estimate", pub_endpoint);
   }
 
   static constexpr const char* kStatus[] = {"off",      "ready", "driving", "emergency",
                                             "finished", "?",     "?",       "?"};
+  zmq::context_t zmq_context;
+  Publisher publisher(zmq_context, pub_endpoint);
+  uint32_t seq = 0;
   const auto start = Clock::now();
   auto next = start;
   int last_status = -1;
@@ -156,16 +234,24 @@ int main(int argc, char** argv) {
     }
     VectorNav vn;
     double rear_rpm = 0;
-    bool drives = false;
+    StateEstimate estimate;
+    bool drives = false, ready = false;
     int status = -1;
     {
       std::lock_guard lock(heard.mutex);
       vn = heard.vn;
       rear_rpm = (heard.rl_rpm + heard.rr_rpm) / 2;
+      const double te = heard.t(now);
+      estimator.predict_to(te);
+      ready = estimator.ready();
+      estimate = estimator.estimate();
       const bool vn_fresh = now - heard.vn_at < kStale;
       const bool status_fresh = now - heard.status_at < kStale;
-      // Drive only knowing where the car is, and that the VCU says to
-      drives = vn_fresh && status_fresh && heard.stack_drives;
+      // Drive only knowing where the car is, and that the VCU says to. On the estimate that
+      // is its own: it may coast through a short gap in the VectorNav's position
+      const bool pose_fresh =
+          inspection || (raw_pose ? vn_fresh : ready && estimator.position_age(te) < kCoast);
+      drives = pose_fresh && status_fresh && heard.stack_drives;
       status = status_fresh ? heard.status : -1;
     }
     if (status != last_status) {
@@ -182,7 +268,10 @@ int main(int argc, char** argv) {
                      cmd.steer_deg);
       }
     } else {
-      const auto obs = to_track_frame(vn, track->origin_lat, track->origin_lon);
+      const auto obs = raw_pose ? to_track_frame(vn, track->origin_lat, track->origin_lon) : to_obs(estimate);
+      if (ready) {
+        publisher.publish("state/estimate", to_message(estimate, seq++));
+      }
       cmd = driver->step(t, drives, obs);
       if (driver->finished() && !was_finished) {
         if (driver->follower().plan().closed) {

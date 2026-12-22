@@ -75,7 +75,7 @@ target_compile_options(ksu_daq_plant_model PRIVATE -O2 -ffp-contract=off -fno-fa
 
 add_library(ksu_daq_sim STATIC ksu_daq_sim/src/plant_model.cpp ksu_daq_sim/src/track.cpp ksu_daq_sim/src/gamepad.cpp
   ksu_daq_sim/src/plan_follower.cpp ksu_daq_sim/src/dv_hardware.cpp ksu_daq_sim/src/dv_score.cpp
-  ksu_daq_sim/src/cone_sensor.cpp ksu_daq_sim/src/dv_fault.cpp)
+  ksu_daq_sim/src/cone_sensor.cpp ksu_daq_sim/src/dv_fault.cpp ksu_daq_sim/src/state_sensors.cpp)
 find_package(tomlplusplus CONFIG REQUIRED)
 target_include_directories(ksu_daq_sim PUBLIC ksu_daq_sim/include)
 target_link_libraries(ksu_daq_sim PUBLIC ksu_daq_plant_model ksu_daq_models
@@ -156,6 +156,11 @@ if(BUILD_TESTING)
   target_link_libraries(cone_sensor_test PRIVATE ksu_daq_sim GTest::gtest_main)
   target_compile_definitions(cone_sensor_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
   gtest_discover_tests(cone_sensor_test)
+
+  add_executable(state_sensors_test tests/state_sensors_test.cpp)
+  target_link_libraries(state_sensors_test PRIVATE ksu_daq_sim GTest::gtest_main)
+  target_compile_definitions(state_sensors_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
+  gtest_discover_tests(state_sensors_test)
 
   add_executable(cone_publisher_test tests/cone_publisher_test.cpp)
   target_link_libraries(cone_publisher_test PRIVATE ksu_daq_sim ksu_autonomy_transport ksu_autonomy_msgs

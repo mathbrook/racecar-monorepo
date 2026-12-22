@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <zmq_addon.hpp>
 
 namespace ksu_autonomy {
@@ -87,7 +88,17 @@ std::optional<Envelope> Subscriber::receive(std::chrono::milliseconds timeout) {
                                     : std::max(std::chrono::milliseconds(0),
                                                std::chrono::duration_cast<std::chrono::milliseconds>(
                                                    deadline - std::chrono::steady_clock::now()));
-    if (zmq::poll(&item, 1, left) == 0) {
+    int ready = 0;
+    try {
+      ready = zmq::poll(&item, 1, left);
+    } catch (const zmq::error_t& e) {
+      // A signal (Ctrl-C, SIGTERM) interrupted the wait: the caller's loop sees its stop flag
+      if (e.num() == EINTR) {
+        return std::nullopt;
+      }
+      throw;
+    }
+    if (ready == 0) {
       return std::nullopt;
     }
     // Something arrived, but maybe only topics the prefix filter let past

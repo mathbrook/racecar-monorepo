@@ -27,6 +27,10 @@ ksu_daq::sim::DriverObs to_track_frame(const VectorNav& vn, double origin_lat_de
   return obs;
 }
 
+ksu_daq::sim::DriverObs to_obs(const StateEstimate& e) {
+  return {e.x, e.y, e.yaw, e.vx, e.vy, e.yaw_rate, e.accel_y};
+}
+
 DriveCommand Driver::step(double t, bool driving, const ksu_daq::sim::DriverObs& obs) {
   DriveCommand out;
   if (finished_) {
