@@ -20,11 +20,16 @@ at; the 2026 main rules weren't to hand):
     turns down to a 9 m diameter. Staged with the front wheels 6 m behind the starting
     line; stopped within 30 m past the finish, on the track.
 
+Spare cones (DD.1.2.1): a spare and a few loose cones lie beside the course, well off the
+driven line and the cones, for perception to ignore. Role "spare"; they aren't course
+cones, so the scorer doesn't count them.
+
 Cone colours (DD.1.1): blue on the car's left, yellow on its right, small orange for the
 entry and exit lanes, large orange before and after the start, finish and timing lines.
 Cone positions are their centres. Small cones are 228 mm square at the base (DD.1.3.2).
 """
 import math
+import zlib
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -60,13 +65,18 @@ AUTOX_STAGE = 6.0               # m, front wheels behind the starting line (DD.4
 AUTOX_STOP = 30.0               # m past the finish (DD.4.4.4)
 STRAIGHT_K = 1 / 100.0          # 1/m: flatter than this counts as straight
 
+SPARE_OFF_LINE = 3.0        # m, spares' centres beyond the track's edge from the driven line
+SPARE_OFF_CONES = 2.5       # m, from any course cone
+SPARE_NEAR = 12.0           # m, no further than this from the line
+SPARE_LOOSE = 3             # cones lying about, beside the first
+
 
 @dataclass
 class Cone:
     x: float
     y: float
     color: str
-    role: str = "course"    # course, lane (entry and exit), timing
+    role: str = "course"    # course, lane (entry and exit), timing, spare (DD.1.2.1: not the course)
 
 
 @dataclass
@@ -95,6 +105,10 @@ class DvTrack:
     note: str = ""
     lap: Path | None = field(default=None)  # autocross: the closed course itself
 
+    def __post_init__(self):
+        if not any(c.role == "spare" for c in self.cones):
+            self.cones = self.cones + spare_cones(self)
+
     @property
     def s_stop(self) -> float:
         return self.s_finish + self.stop_within
@@ -107,6 +121,51 @@ def nose_ahead(car) -> float:
 
 def front_axle_ahead(car) -> float:
     return (1 - car.front_weight) * car.wheelbase
+
+
+def spare_cones(t: DvTrack) -> list[Cone]:
+    """The spares near a track (DD.1.2.1), the same for the same track: one cone and a few
+    loose ones together elsewhere, beside the course, clear of the line and of its cones."""
+    rng = np.random.default_rng(zlib.crc32(t.name.encode()))
+    line = t.line
+    edge = max(t.w_left.max(), t.w_right.max()) + SMALL_CONE_BASE / 2
+    far = edge + SPARE_OFF_LINE
+    course = np.array([(c.x, c.y) for c in t.cones])
+    placed = []
+    colors = [BLUE, YELLOW, ORANGE]
+
+    def clear(x, y, extra=0.0):
+        if np.hypot(line.x - x, line.y - y).min() < far + extra:
+            return False
+        if np.hypot(course[:, 0] - x, course[:, 1] - y).min() < SPARE_OFF_CONES + extra:
+            return False
+        return all(math.hypot(x - px, y - py) > 0.4 for px, py in placed)
+
+    # Two spots beside the course, near the start first, anywhere along it if that's crowded
+    anchors = []
+    for tries in range(4000):
+        i = int(rng.integers(0, len(line.x) if tries > 1000 else min(len(line.x), 60)))
+        ang = rng.uniform(0, 2 * math.pi)
+        r = far + rng.uniform(0.5, SPARE_NEAR)
+        x, y = line.x[i] + r * math.cos(ang), line.y[i] + r * math.sin(ang)
+        if clear(x, y, 0.5) and all(math.hypot(x - ax, y - ay) > 4.0 for ax, ay in anchors):
+            anchors.append((x, y))
+            if len(anchors) == 2:
+                break
+    if len(anchors) < 2:
+        raise RuntimeError(f"no room for spare cones by {t.name}")
+    out = [Cone(float(anchors[0][0]), float(anchors[0][1]), colors[int(rng.integers(0, 3))], "spare")]
+    placed.append(anchors[0])
+    for _ in range(SPARE_LOOSE):
+        for _ in range(100):
+            x, y = anchors[1][0] + rng.normal(0, 0.6), anchors[1][1] + rng.normal(0, 0.6)
+            if clear(x, y):
+                break
+        else:
+            continue
+        out.append(Cone(float(x), float(y), colors[int(rng.integers(0, 3))], "spare"))
+        placed.append((x, y))
+    return out
 
 
 def _normals(path: Path):

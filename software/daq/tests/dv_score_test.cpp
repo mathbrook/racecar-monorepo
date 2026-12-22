@@ -137,6 +137,19 @@ TEST(DvScore, BrushingTheEdgeKnocksConesDown) {
   EXPECT_NE(failures(r).find("cones down"), std::string::npos) << failures(r);
 }
 
+TEST(DvScore, ASpareConeUnderTheCarIsntACourseCone_DD_1_2_1) {
+  Track t = load("dv_acceleration");
+  const size_t mid = t.x.size() / 2;
+  t.cones.push_back({t.x[mid], t.y[mid], "", "spare", "orange"});
+  EXPECT_TRUE(t.cones_touching(t.x[mid], t.y[mid], t.heading[mid], 1.4, 0.7).empty());
+  t.cones.back().role = "course";
+  EXPECT_EQ(t.cones_touching(t.x[mid], t.y[mid], t.heading[mid], 1.4, 0.7).size(), 1u);
+  t.cones.back().role = "spare";
+  const auto r = Drive{}.drive(t);
+  EXPECT_TRUE(r.passed()) << failures(r);
+  EXPECT_TRUE(r.cones.empty());
+}
+
 TEST(DvScore, AnEmergencyIsntAFinish) {
   const Track t = load("dv_acceleration");
   Drive run;

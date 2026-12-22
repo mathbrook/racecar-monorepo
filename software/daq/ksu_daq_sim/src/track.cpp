@@ -71,8 +71,9 @@ std::vector<size_t> Track::cones_touching(double x, double y, double psi, double
   const double c = std::cos(psi), s = std::sin(psi);
   for (size_t i = 0; i < cones.size(); ++i) {
     // Every cone that marks the course counts, a DV track's lane and timing cones too (their
-    // penalties include the gates' cones); not ac18's start chute, which isn't on the lap
-    if (cones[i].role == "start chute") {
+    // penalties include the gates' cones); not ac18's start chute, which isn't on the lap, nor
+    // a spare (DD.1.2.1), which isn't the course
+    if (cones[i].role == "start chute" || cones[i].role == "spare") {
       continue;
     }
     // The cone in the car's frame, and its distance from the footprint

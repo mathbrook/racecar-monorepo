@@ -12,8 +12,9 @@ CAR = variant("rwd_emrax")
 
 
 def cones(t, color=None, role=None):
+    """The course's cones (not the spares, DD.1.2.1, unless asked for)."""
     return np.array([(c.x, c.y) for c in t.cones
-                     if (color is None or c.color == color) and (role is None or c.role == role)])
+                     if (color is None or c.color == color) and (c.role == role if role else c.role != "spare")])
 
 
 def point_at(t, s):
@@ -169,3 +170,25 @@ def test_dv_plans_feedforward_is_the_steady_state_car():
     assert np.allclose(yaw, v * k)
     # ...and the same the other way round
     assert steady_state_feedforward(CAR, -k, v)[1] == pytest.approx(-beta)
+
+
+@pytest.mark.parametrize("make", [D.acceleration, D.skidpad, lambda car: D.autocross(car, 1)])
+def test_spare_cones_beside_the_course_DD_1_2_1(make):
+    t = make(CAR)
+    spares = cones(t, role="spare")
+    course = np.array([(c.x, c.y) for c in t.cones if c.role != "spare"])
+    assert len(spares) >= 2
+    # Not the course: well outside the track's edges from the driven line, and off its cones
+    edge = max(t.w_left.max(), t.w_right.max())
+    for x, y in spares:
+        assert np.hypot(t.line.x - x, t.line.y - y).min() > edge + D.SMALL_CONE_BASE + 1.0
+        assert np.hypot(course[:, 0] - x, course[:, 1] - y).min() >= D.SPARE_OFF_CONES
+    # ...in the usual colours, and the same every time
+    assert {c.color for c in t.cones if c.role == "spare"} <= {D.BLUE, D.YELLOW, D.ORANGE}
+    assert (cones(make(CAR), role="spare") == spares).all()
+
+
+def test_spare_cones_add_nothing_to_the_course_DD_1_2_1():
+    t = D.acceleration(CAR)
+    assert len(cones(t, D.ORANGE_LARGE)) == 8
+    assert all(c.role != "spare" for c in t.cones if c.color == D.ORANGE_LARGE)
