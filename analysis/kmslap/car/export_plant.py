@@ -446,7 +446,7 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
     top of the kinematic L k). The follower's gains are the plans' usual, with its LQR, but its
     steer looks DV_STEER_PREVIEW ahead: a steady-state steer doesn't lead, as a minimum-time
     plan's does, and the stack's steering lags (the CAN round trip, the actuator's rate)."""
-    from kmslap.driving.follower import PathFollower, peak_lateral_accel, steady_state_feedforward
+    from kmslap.driving.follower import PathFollower, peak_lateral_accel, power_limited_accel, steady_state_feedforward
     from kmslap.driving.paths import speed_profile
     from kmslap.events import dv_tracks as D
     from kmslap.events import track as T
@@ -463,7 +463,7 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
 
         line = t.line
         stop_at = t.s_finish + t.stop_within / 2
-        v = speed_profile(line, a_lat, PathFollower.accel_max, 0.6 * PathFollower.brake_max, v_start=0.0)
+        v = speed_profile(line, a_lat, power_limited_accel(car, PathFollower.accel_max), 0.6 * PathFollower.brake_max, v_start=0.0)
         v[line.s >= stop_at] = 0.0
         for i in range(len(v) - 2, -1, -1):        # brake to that stop
             v[i] = min(v[i], np.sqrt(v[i + 1] ** 2 + 2 * 0.6 * PathFollower.brake_max * (line.s[i + 1] - line.s[i])))
