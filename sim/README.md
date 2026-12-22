@@ -65,11 +65,20 @@ flowchart LR
     kmslap -- "tracks/dv_*.json<br/>cones by colour, timing lines, stop" --> plant["ksu_daq_plant<br/>(starts the car where<br/>it's staged)"]
     kmslap -- "plans/dv_*_rwd_emrax.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver"]
     plant -- VectorNav --> stack
+    plant -- "cones in view, as a sensor<br/>would report them (ZeroMQ,<br/>perception/NAME/cones)" --> stack
     stack -- dv_drive_command --> vcu[VCU]
     vcu -- vcu_dv_status --> stack
     vcu -- vcu_dv_status --> plant
     plant -- "--check: scored<br/>(dv_score.hpp)" --> verdict["pass or fail"]
 ```
+
+With `--mission` the plant also runs two cone sensors (the ZED 2i and the OS1), a filter
+over the track's cones, not a renderer: the cones in each one's field of view and range, in
+the car's frame, with position noise growing with range, missed cones, colour mistakes and
+strays. Their numbers are all in `software/daq/sensors/cone_sensors.toml`. They publish
+`ksu.autonomy.v1.ConeArray` on `ipc:///tmp/ksu_plant_perception` (`--perception`) at each
+sensor's rate. Nothing in the stack reads them yet, so the driver below still has perfect
+knowledge.
 
 The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ
 bus. It knows the track and its plan: perfect knowledge, for now. At Go it drives the line.

@@ -74,13 +74,37 @@ target_include_directories(ksu_daq_plant_model PUBLIC plant)
 target_compile_options(ksu_daq_plant_model PRIVATE -O2 -ffp-contract=off -fno-fast-math -w)
 
 add_library(ksu_daq_sim STATIC ksu_daq_sim/src/plant_model.cpp ksu_daq_sim/src/track.cpp ksu_daq_sim/src/gamepad.cpp
-  ksu_daq_sim/src/plan_follower.cpp ksu_daq_sim/src/dv_hardware.cpp ksu_daq_sim/src/dv_score.cpp)
+  ksu_daq_sim/src/plan_follower.cpp ksu_daq_sim/src/dv_hardware.cpp ksu_daq_sim/src/dv_score.cpp
+  ksu_daq_sim/src/cone_sensor.cpp)
+find_package(tomlplusplus CONFIG REQUIRED)
 target_include_directories(ksu_daq_sim PUBLIC ksu_daq_sim/include)
-target_link_libraries(ksu_daq_sim PUBLIC ksu_daq_plant_model ksu_daq_models PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(ksu_daq_sim PUBLIC ksu_daq_plant_model ksu_daq_models
+  PRIVATE nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus)
+
+# The stack's transport and messages (software/autonomy, protocols/autonomy), so the plant's cone
+# sensors publish as the stack subscribes: built from its sources, not a copy. The messages are
+# an OBJECT library so their descriptors are linked in wherever it is, as software/autonomy has it
+set(KSU_AUTONOMY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../autonomy" CACHE PATH
+  "software/autonomy: the stack's transport")
+set(KSU_AUTONOMY_PROTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../protocols/autonomy" CACHE PATH
+  "protocols/autonomy: the stack's .proto files")
+find_package(cppzmq CONFIG REQUIRED)
+file(GLOB_RECURSE KSU_AUTONOMY_PROTOS CONFIGURE_DEPENDS ${KSU_AUTONOMY_PROTO_DIR}/*.proto)
+add_library(ksu_autonomy_msgs OBJECT ${KSU_AUTONOMY_PROTOS})
+target_link_libraries(ksu_autonomy_msgs PUBLIC protobuf::libprotobuf)
+set(KSU_AUTONOMY_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/autonomy_gen)
+file(MAKE_DIRECTORY ${KSU_AUTONOMY_GEN_DIR})
+target_include_directories(ksu_autonomy_msgs SYSTEM PUBLIC ${KSU_AUTONOMY_GEN_DIR})
+protobuf_generate(TARGET ksu_autonomy_msgs LANGUAGE cpp IMPORT_DIRS ${KSU_AUTONOMY_PROTO_DIR}
+  PROTOC_OUT_DIR ${KSU_AUTONOMY_GEN_DIR})
+target_compile_options(ksu_autonomy_msgs PRIVATE -w)
+add_library(ksu_autonomy_transport STATIC ${KSU_AUTONOMY_DIR}/src/transport.cpp)
+target_include_directories(ksu_autonomy_transport PUBLIC ${KSU_AUTONOMY_DIR}/include)
+target_link_libraries(ksu_autonomy_transport PUBLIC ksu_autonomy_msgs cppzmq protobuf::libprotobuf spdlog::spdlog)
 
 add_executable(ksu_daq_plant ksu_daq_plant_app/main.cpp)
 target_link_libraries(ksu_daq_plant PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_models ksu_daq_sim ksu_can foxglove_cpp
-  nlohmann_json::nlohmann_json spdlog::spdlog)
+  nlohmann_json::nlohmann_json spdlog::spdlog ksu_autonomy_transport ksu_autonomy_msgs)
 target_compile_definitions(ksu_daq_plant PRIVATE KSU_VEHICLE="${KSU_VEHICLE}" KSU_DAQ_SHARE_DIR="${CMAKE_INSTALL_PREFIX}/share")
 install(TARGETS ksu_daq_plant)
 
@@ -119,6 +143,16 @@ if(BUILD_TESTING)
   target_link_libraries(dv_score_test PRIVATE ksu_daq_sim GTest::gtest_main)
   target_compile_definitions(dv_score_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
   gtest_discover_tests(dv_score_test)
+
+  add_executable(cone_sensor_test tests/cone_sensor_test.cpp)
+  target_link_libraries(cone_sensor_test PRIVATE ksu_daq_sim GTest::gtest_main)
+  target_compile_definitions(cone_sensor_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
+  gtest_discover_tests(cone_sensor_test)
+
+  add_executable(cone_publisher_test tests/cone_publisher_test.cpp)
+  target_link_libraries(cone_publisher_test PRIVATE ksu_daq_sim ksu_autonomy_transport ksu_autonomy_msgs
+    GTest::gtest_main)
+  gtest_discover_tests(cone_publisher_test)
 
   add_executable(socket_can_test tests/socket_can_test.cpp)
   target_link_libraries(socket_can_test PRIVATE ksu_daq_comms GTest::gtest_main)

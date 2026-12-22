@@ -2,6 +2,7 @@
 # the sandbox, which can't create vcan interfaces) and the smoke test, which writes an MCAP
 # with one channel per message of the vehicle's schema and checks it with the mcap CLI.
 { lib, stdenv, cmake, protobuf, foxglove-sdk, spdlog, gtest, tomlplusplus, nlohmann_json, mcap-cli, ksu_can, vehicle
+, cppzmq, zeromq, libsodium, autonomySrc, autonomyProtos
 , daqRev ? "unknown", dbcRev ? "unknown" }:
 
 let
@@ -27,6 +28,7 @@ stdenv.mkDerivation {
       ../ksu_daq_sim
       ../plans
       ../plant
+      ../sensors
       ../tracks
       ../vehicle_params
       ../tests
@@ -34,13 +36,18 @@ stdenv.mkDerivation {
   };
 
   nativeBuildInputs = [ cmake mcap-cli ];
-  buildInputs = [ protobuf foxglove-sdk spdlog gtest tomlplusplus nlohmann_json ];
+  # libsodium: zeromq's CMake config links it, and without it here its directory never reaches the
+  # plant's RUNPATH
+  buildInputs = [ protobuf foxglove-sdk spdlog gtest tomlplusplus nlohmann_json cppzmq zeromq libsodium ];
 
   cmakeFlags = [
     "-DKSU_CAN_DIR=${can}"
     "-DKSU_VEHICLE=${vehicle}"
     "-DKSU_DAQ_REV=${daqRev}"
     "-DKSU_DBC_REV=${dbcRev}"
+    # The stack's transport and messages, for the plant's cone sensors
+    "-DKSU_AUTONOMY_DIR=${autonomySrc}"
+    "-DKSU_AUTONOMY_PROTO_DIR=${autonomyProtos}"
   ];
 
   outputs = [ "out" "tests" ];
@@ -57,7 +64,7 @@ stdenv.mkDerivation {
   postInstall = ''
     install -Dm755 socket_can_test $tests/bin/socket_can_test
     mkdir -p $out/share
-    cp -r $src/vehicle_params $src/tracks $src/plans $out/share/
+    cp -r $src/vehicle_params $src/tracks $src/plans $src/sensors $out/share/
     mkdir -p $out/share/plant && cp $src/plant/*.json $out/share/plant/
   '';
 

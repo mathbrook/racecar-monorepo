@@ -82,7 +82,9 @@
         "kms-vcu": "kms-vcu",
         "nixpkgs": [
           "nixpkgs"
-        ]
+        ],
+        "autonomy_src": "autonomy_src",
+        "autonomy_protos": "autonomy_protos"
       },
       "locked": {
         "path": "../daq",
@@ -372,6 +374,34 @@
         "repo": "default",
         "type": "github"
       }
+    },
+    "autonomy_src": {
+      "flake": false,
+      "locked": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
+    },
+    "autonomy_protos": {
+      "flake": false,
+      "locked": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
     }
   },
   "root": "root",

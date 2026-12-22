@@ -27,6 +27,11 @@ message Cone {
 }
 
 // Cones: the track's (ground truth, for the scorer and Foxglove), a sensor's, or the map's.
+//
+// A cone sensor's detections (the plant's, in the sim) go out as one ConeArray per scan on
+// perception/<sensor>/cones, in header.frame_id "base_link" (the car's origin; x forward, y
+// left). They are what a detector reports and nothing more: a colour that can be wrong, a
+// position with noise, cones missing, and detections of nothing, which have a low confidence.
 message ConeArray {
   Header header = 1;
   repeated Cone cones = 2;

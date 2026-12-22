@@ -21,9 +21,20 @@
     # The VCU firmware as a Linux program (its SIL), for checking the controller against
     # the VCU's supervisor in the VM test. On its own nixpkgs, the one it's tested with.
     kms-vcu.url = "path:../../firmware/vcu";
+
+    # The stack's transport and messages, for the plant's cone sensors to publish on (built from
+    # these sources: software/autonomy takes this directory the same way)
+    autonomy_src = {
+      url = "path:../autonomy";
+      flake = false;
+    };
+    autonomy_protos = {
+      url = "path:../../protocols/autonomy";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, ... }:
+  outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, autonomy_src, autonomy_protos, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
@@ -40,6 +51,8 @@
           ksu_can_default_vehicle = defaultVehicle;
           ksu_daq = perVehicle (vehicle: final.callPackage ./nix/ksu-daq-cpp.nix {
             inherit vehicle;
+            autonomySrc = autonomy_src;
+            autonomyProtos = autonomy_protos;
             daqRev = self.shortRev or self.dirtyShortRev or "unknown";
             # The DBC is in this repo (protocols/can), so its revision is the repo's
             dbcRev = can_pkg_flake.shortRev or self.shortRev or self.dirtyShortRev or "unknown";

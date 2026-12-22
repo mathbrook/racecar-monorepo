@@ -1,5 +1,29 @@
 {
   "nodes": {
+    "autonomy_protos": {
+      "flake": false,
+      "locked": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "autonomy_src": {
+      "flake": false,
+      "locked": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "parent": []
+    },
     "can": {
       "inputs": {
         "nixpkgs": "nixpkgs"
@@ -116,6 +140,8 @@
     },
     "root": {
       "inputs": {
+        "autonomy_protos": "autonomy_protos",
+        "autonomy_src": "autonomy_src",
         "can_pkg_flake": "can_pkg_flake",
         "kms-vcu": "kms-vcu",
         "nixpkgs": "nixpkgs_3"

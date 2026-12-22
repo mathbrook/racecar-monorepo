@@ -28,6 +28,7 @@
 #include "ksu_daq/sim/plant_model.hpp"
 #include "ksu_daq/sim/track.hpp"
 
+#include "cone_publisher.hpp"
 #include "ksu_can.hpp"  // the CAN codec (protocols/can)
 
 #include <foxglove/channel.hpp>
@@ -111,6 +112,9 @@ struct Options {
   double stop_at = -1;  // press Stop this long into the run (< 0: never)
   bool check = false;   // score the run, passing or failing
   bool smoke = false;   // stop once the VCU goes Ready, then Driving
+  // With --mission: the cone sensors (sim/AUTONOMY.md step 3), their numbers and where they publish
+  std::string sensors = std::string(KSU_DAQ_SHARE_DIR) + "/sensors/cone_sensors.toml";
+  std::string perception = "ipc:///tmp/ksu_plant_perception";
   int go_button = 0, stop_button = 2;
 };
 
@@ -143,6 +147,9 @@ void usage(const char* program, std::ostream& out) {
       << "                            the stop, Finished), stop when it's over, exit 0 if it passed\n"
       << "      --smoke               with --mission: stop once the VCU's Driverless System Status goes\n"
       << "                            Ready, then Driving: exit 0 if it did within 20 s\n"
+      << "      --sensors FILE        with --mission: the cone sensors' numbers (default sensors/cone_sensors.toml)\n"
+      << "      --perception ENDPOINT with --mission: where the cone sensors publish, for the stack\n"
+      << "                            (default ipc:///tmp/ksu_plant_perception)\n"
       << "      --go-button N         (default 0)   --stop-button N (default 2): the remote stop\n"
       << "      --steer-axis N        (default 0)   --throttle-axis N (default 5)\n"
       << "      --brake-axis N        (default 2)   --reset-button N  (default 1: back to the start)\n"
@@ -162,7 +169,7 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
-            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke };
+            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, PerceptionOpt };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -191,6 +198,8 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"stop-at", required_argument, nullptr, StopAt},
     {"check", no_argument, nullptr, Check},
     {"smoke", no_argument, nullptr, Smoke},
+    {"sensors", required_argument, nullptr, SensorsOpt},
+    {"perception", required_argument, nullptr, PerceptionOpt},
     {"go-button", required_argument, nullptr, GoButton},
     {"stop-button", required_argument, nullptr, StopButton},
     {"help", no_argument, nullptr, 'h'},
@@ -237,6 +246,8 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case StopAt: ok = parse(optarg, o.stop_at) && o.stop_at >= 0; break;
       case Check: o.check = true; break;
       case Smoke: o.smoke = true; break;
+      case SensorsOpt: o.sensors = optarg; break;
+      case PerceptionOpt: o.perception = optarg; break;
       case GoButton: ok = parse(optarg, o.go_button); break;
       case StopButton: ok = parse(optarg, o.stop_button); break;
       case 'p': ok = parse(optarg, o.port); break;
@@ -720,6 +731,22 @@ int main(int argc, char** argv) {
                  o.go_after > 0 ? fmt::format("{:.0f} s after Ready", o.go_after) : "from the gamepad",
                  o.stop_at >= 0 ? fmt::format(", Stop at {:.0f} s", o.stop_at) : "");
   }
+  // With --mission: the cone sensors, on the stack's transport. The stack is told only what a
+  // detector would say; a failure here costs the stack its eyes, not the run its checks
+  std::unique_ptr<ksu_daq::plant::ConePublisher> cone_sensors;
+  if (o.mission) {
+    std::string sensors_error;
+    if (const auto configs = ksu_daq::sim::load_cone_sensors(o.sensors, sensors_error)) {
+      try {
+        cone_sensors = std::make_unique<ksu_daq::plant::ConePublisher>(o.perception, *configs, 1);
+        spdlog::info("cone sensors: {} on {}", cone_sensors->sensors(), o.perception);
+      } catch (const std::exception& e) {
+        spdlog::error("cone sensors: can't publish on {}: {}", o.perception, e.what());
+      }
+    } else {
+      spdlog::error("cone sensors: {}", sensors_error);
+    }
+  }
 #ifndef KSU_CAN_HAS_M192_Command_Message
   if (!o.torque_from_gamepad && !driver) {
     spdlog::warn("ksu_daq_plant: {} has no Cascadia M192 command frame; hub-motor CAN feedback/commands aren't wired yet",
@@ -1066,6 +1093,9 @@ int main(int argc, char** argv) {
       }
       const std::string text = st.dump();
       state_channel->log(reinterpret_cast<const std::byte*>(text.data()), text.size(), now);
+    }
+    if (cone_sensors) {
+      cone_sensors->step(realtime_ns(), track->cones, {x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)]});
     }
     if (tick % 33 == 0) {
       car_channel->log(car_scene(*plant, *s, wheelbase, track_width), realtime_ns());

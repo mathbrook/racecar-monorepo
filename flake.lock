@@ -200,7 +200,9 @@
       "inputs": {
         "can_pkg_flake": "can_pkg_flake",
         "kms-vcu": "kms-vcu",
-        "nixpkgs": "nixpkgs_5"
+        "nixpkgs": "nixpkgs_5",
+        "autonomy_src": "autonomy_src",
+        "autonomy_protos": "autonomy_protos"
       },
       "locked": {
         "path": "./software/daq",
@@ -222,7 +224,9 @@
         "nixpkgs": [
           "os",
           "nixpkgs"
-        ]
+        ],
+        "autonomy_src": "autonomy_src_2",
+        "autonomy_protos": "autonomy_protos_2"
       },
       "locked": {
         "path": "../daq",
@@ -766,6 +770,64 @@
         "type": "path"
       },
       "parent": []
+    },
+    "autonomy_src": {
+      "flake": false,
+      "locked": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "daq"
+      ]
+    },
+    "autonomy_protos": {
+      "flake": false,
+      "locked": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "daq"
+      ]
+    },
+    "autonomy_src_2": {
+      "flake": false,
+      "locked": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "os",
+        "data_acq"
+      ]
+    },
+    "autonomy_protos_2": {
+      "flake": false,
+      "locked": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "os",
+        "data_acq"
+      ]
     }
   },
   "root": "root",
