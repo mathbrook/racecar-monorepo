@@ -29,6 +29,7 @@ torque until the throttle is back under 5% (EV.4.7).
     nix run .#big-sim -- --mission ebs-test --stop-at 20      # Go, then the remote stop
     nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
     nix run .#big-sim -- --private --mission skidpad --check  # scored: pass or fail
+    nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
 
 `--mission NAME` is a driverless run with nobody in the car. The plant plays the
 Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.hpp`):

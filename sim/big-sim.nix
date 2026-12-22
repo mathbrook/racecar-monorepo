@@ -6,6 +6,7 @@
 #   nix run .#big-sim -- --private --for 70 # no sudo, no Foxglove: a headless run
 #   nix run .#big-sim -- --laps 1           # one lap, then pass or fail (CI runs this)
 #   nix run .#big-sim -- --private --mission skidpad --check   # a driverless run, scored
+#   nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
 #
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
@@ -21,7 +22,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
-                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check]]
+                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -46,6 +47,8 @@ writeShellApplication {
       --check        score the run as the officials would (acceleration, skidpad, autocross
                      on their DV tracks): Ready in time, the time, cones, off course, the
                      stop and Finished. Stop when it's over: exit 0 if it passed
+      --smoke        only that the VCU goes Ready, then Driving (about 7 s): exit 0 if it
+                     did within 20 s (CI)
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
     Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
@@ -75,7 +78,7 @@ writeShellApplication {
         --mission) [[ $# -ge 2 ]] || usage; mission=$2; shift 2 ;;
         --track) [[ $# -ge 2 ]] || usage; track=$2; shift 2 ;;
         --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
-        --check) check=1; dv_args+=("$1"); shift ;;
+        --check|--smoke) check=1; dv_args+=("$1"); shift ;;
         *) usage ;;
       esac
     done
@@ -84,7 +87,7 @@ writeShellApplication {
       exit 1
     fi
     if (( ''${#dv_args[@]} )) && [[ -z $mission ]]; then
-      echo "--go-after, --stop-at and --check are for --mission" >&2
+      echo "--go-after, --stop-at, --check and --smoke are for --mission" >&2
       exit 1
     fi
     if [[ -n $track && -z $mission ]]; then

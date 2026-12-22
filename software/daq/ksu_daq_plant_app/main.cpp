@@ -15,7 +15,8 @@
 //     the DSMS and mission switch, the remote stop, the steering actuator, the DSB and the EBS,
 //     talking to the VCU's SIL (firmware/vcu docs/driverless.md). Nobody's in the car: the
 //     steering is the actuator's, the brakes the DSB's or the EBS's; with --check, the run
-//     scored as the officials would (ksu_daq/sim/dv_score.hpp), passing or failing
+//     scored as the officials would (ksu_daq/sim/dv_score.hpp), passing or failing; with
+//     --smoke, only that the VCU goes Ready, then Driving (CI)
 // The model has no sensor models: what goes out is exact, with only the frames' resolution.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
@@ -82,6 +83,7 @@ constexpr double kFullBrakeBar = 100;
 constexpr int64_t kVcuOutputsStaleNs = 100'000'000;
 constexpr int64_t kActuatorsStaleNs = int64_t(ksu::can::vcu_dv_actuators::kStaleAfterMs) * 1'000'000;
 constexpr int64_t kTickNs = 1'000'000;
+constexpr double kSmokeWithinS = 20;  // --smoke: Ready (under 1 s), Go 6 s later, Driving
 constexpr double kPedalMapNm = 230;     // the VCU's pedal map without TC: pedal x the EMRAX's peak
 constexpr double kSteeringWheelMax = 2.0;  // rad of steering wheel at full stick
 
@@ -108,6 +110,7 @@ struct Options {
   double go_after = 6;  // press Go once Ready this long (0: only from the gamepad)
   double stop_at = -1;  // press Stop this long into the run (< 0: never)
   bool check = false;   // score the run, passing or failing
+  bool smoke = false;   // stop once the VCU goes Ready, then Driving
   int go_button = 0, stop_button = 2;
 };
 
@@ -138,6 +141,8 @@ void usage(const char* program, std::ostream& out) {
       << "      --check               with --mission on its DV track (kmslap export-dv): score the run as\n"
       << "                            the officials would (Ready in time, the time, cones, off course,\n"
       << "                            the stop, Finished), stop when it's over, exit 0 if it passed\n"
+      << "      --smoke               with --mission: stop once the VCU's Driverless System Status goes\n"
+      << "                            Ready, then Driving: exit 0 if it did within 20 s\n"
       << "      --go-button N         (default 0)   --stop-button N (default 2): the remote stop\n"
       << "      --steer-axis N        (default 0)   --throttle-axis N (default 5)\n"
       << "      --brake-axis N        (default 2)   --reset-button N  (default 1: back to the start)\n"
@@ -157,7 +162,7 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
-            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check };
+            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -185,6 +190,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"go-after", required_argument, nullptr, GoAfter},
     {"stop-at", required_argument, nullptr, StopAt},
     {"check", no_argument, nullptr, Check},
+    {"smoke", no_argument, nullptr, Smoke},
     {"go-button", required_argument, nullptr, GoButton},
     {"stop-button", required_argument, nullptr, StopButton},
     {"help", no_argument, nullptr, 'h'},
@@ -230,6 +236,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case GoAfter: ok = parse(optarg, o.go_after) && o.go_after >= 0; break;
       case StopAt: ok = parse(optarg, o.stop_at) && o.stop_at >= 0; break;
       case Check: o.check = true; break;
+      case Smoke: o.smoke = true; break;
       case GoButton: ok = parse(optarg, o.go_button); break;
       case StopButton: ok = parse(optarg, o.stop_button); break;
       case 'p': ok = parse(optarg, o.port); break;
@@ -267,8 +274,8 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     exit_code = 2;
     return std::nullopt;
   }
-  if (o.check && !o.mission) {
-    std::cerr << argv[0] << ": --check needs --mission\n";
+  if ((o.check || o.smoke) && !o.mission) {
+    std::cerr << argv[0] << ": --check and --smoke need --mission\n";
     exit_code = 2;
     return std::nullopt;
   }
@@ -633,7 +640,8 @@ int main(int argc, char** argv) {
     spdlog::critical("autodrive: {}", e.what());
     return 1;
   }
-  // With --check, the run scored on the mission's own DV track, from the VCU's status
+  // With --check, the run scored on the mission's own DV track; with --smoke, only watched.
+  // Either from the VCU's status
   std::optional<ksu_daq::sim::DvScore> score;
   std::atomic<int> dv_status{0};
   std::unique_ptr<SocketCanReader> dv_status_reader;
@@ -643,6 +651,8 @@ int main(int argc, char** argv) {
       return 1;
     }
     score.emplace(*track);
+  }
+  if (o.check || o.smoke) {
     dv_status_reader = std::make_unique<SocketCanReader>(o.daq, [&](const CanFrame& f) {
       if (ksu::can::vcu_dv_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
         dv_status.store(m.vcu_dv_state);
@@ -794,6 +804,7 @@ int main(int argc, char** argv) {
   dv::VcuOutputs dv_last_pins;
   dv::Ebs dv_last_ebs = dv::Ebs::kUnavailable;
   DvStatus dv_last_status = DvStatus::kOff;
+  bool smoke_ready = false, smoke_passed = false;
   int sig = 0;
   while (!finished && (sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
     next += kTickNs;
@@ -970,17 +981,25 @@ int main(int argc, char** argv) {
       for (const size_t c : track->cones_touching(x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], 1.4, 0.7)) {
         cones_hit.insert(c);
       }
-      if (score) {
+      if (dv_status_reader) {
         const DvStatus status = DvStatus(dv_status.load());
         if (status != dv_last_status) {
           static constexpr const char* kStatus[] = {"Off", "Ready", "Driving", "Emergency", "Finished"};
-          spdlog::info("t {:.2f} s: {}, {:.1f} m along the line", double(tick) * 1e-3,
-                       size_t(status) < 5 ? kStatus[size_t(status)] : "?", score->along());
+          spdlog::info("t {:.2f} s: {}{}", double(tick) * 1e-3, size_t(status) < 5 ? kStatus[size_t(status)] : "?",
+                       score ? fmt::format(", {:.1f} m along the line", score->along()) : "");
           dv_last_status = status;
         }
-        score->step(double(tick) * 1e-3, x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], x[size_t(s->vx)],
-                    status);
-        finished = score->done();
+        if (score) {
+          score->step(double(tick) * 1e-3, x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], x[size_t(s->vx)],
+                      status);
+          finished = score->done();
+        }
+        // --smoke: Ready, then Driving, within kSmokeWithinS
+        smoke_ready = smoke_ready || status == DvStatus::kReady;
+        if (o.smoke && ((smoke_ready && status == DvStatus::kDriving) || double(tick) * 1e-3 > kSmokeWithinS)) {
+          smoke_passed = smoke_ready && status == DvStatus::kDriving;
+          finished = true;
+        }
       }
       if (driver && driver->laps_done() > laps_seen) {
         laps_seen = driver->laps_done();
@@ -1065,7 +1084,7 @@ int main(int argc, char** argv) {
     ++tick;
   }
 
-  if (score && finished) {
+  if ((score || o.smoke) && finished) {
     spdlog::info("the run's over");
   } else if (finished) {
     spdlog::info("stopping after {} laps", laps_seen);
@@ -1079,6 +1098,15 @@ int main(int argc, char** argv) {
   server->stop();
   if (recording) {
     recording->close();
+  }
+  if (o.smoke && !score) {
+    if (smoke_passed) {
+      spdlog::info("PASS: {}: Ready, then Driving", dv::mission_name(*o.mission));
+    } else {
+      spdlog::error("FAIL: {}: {} within {:.0f} s", dv::mission_name(*o.mission),
+                    smoke_ready ? "Ready, but not Driving" : "not Ready", kSmokeWithinS);
+    }
+    return smoke_passed ? 0 : 1;
   }
   if (score) {
     const auto r = score->result();
