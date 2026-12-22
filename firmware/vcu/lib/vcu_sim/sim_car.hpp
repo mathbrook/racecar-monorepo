@@ -207,6 +207,8 @@ struct Car : ResetFirst {
 
   // Walk the car from boot to READY_TO_DRIVE the way a driver would
   void drive_to_rtd();
+  // Boot to TS_ENERGIZED: the tractive system active, nobody's pressed RTD
+  void drive_to_ts_active();
 
   //
   //// Decoded views of what the VCU put on the wire

@@ -19,6 +19,11 @@ VCU::VCU(Pedals *pedals, Drivetrain *drivetrain, Accumulator *accumulator,
 }
 
 bool VCU::try_ts_enabled() {
+  // Driverless Mode: ready to drive only by the remote stop's Go, after 5 s
+  // in Ready (DD.3.2.2). The Driverless System has checked the DSB's brakes
+  // for Ready; the RTD button does nothing (nobody's in the car)
+  if (dv_hardware.dsms_on && dv::driverless(dv_hardware.mission))
+    return dv_out.ready_to_drive;
   // EV.10.6.2: the mechanical brakes engaged, so past any regen travel
   if (RTD_button_pressed &&
       (pedals->hydraulic_travel() > MINIMUM_BRAKE_FOR_RTD)) {

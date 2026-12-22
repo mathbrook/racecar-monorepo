@@ -21,7 +21,7 @@ flowchart TD
     ebs -- yes --> fin{"mission finished (the VCU ended it),<br/>at a standstill,<br/>not opened by the remote stop,<br/>no Emergency since"}
     fin -- yes --> F[Finished]
     fin -- no --> E[Emergency]
-    ebs -- no --> rtd{ready to drive?<br/>Go after 5 s in Ready}
+    ebs -- no --> rtd{"ready to drive?<br/>Go after 5 s in Ready,<br/>and the VCU is in READY_TO_DRIVE"}
     rtd -- yes --> D[Driving]
     rtd -- no --> rdy{"DV relay closed, a DV mission,<br/>DSMS on, EBS armed, DSB good,<br/>TS active, brakes engaged"}
     rdy -- yes --> R[Ready]
@@ -34,7 +34,7 @@ The same, as the transitions a run goes through:
 stateDiagram-v2
     [*] --> Off
     Off --> Ready: DSMS on, DV mission, EBS armed,<br/>DSB good, brakes held, TS active
-    Ready --> Driving: Go, after 5 s in Ready,<br/>the stack alive (DD.3.2.2)
+    Ready --> Driving: Go, after 5 s in Ready, the stack alive (DD.3.2.2);<br/>the VCU runs the buzzer, then READY_TO_DRIVE
     Ready --> Emergency: any fault opens the relay
     Driving --> Finished: the mission done at a standstill,<br/>the VCU opens the relay, EBS activates
     Driving --> Emergency: any fault, or the remote stop
@@ -68,12 +68,13 @@ sequenceDiagram
     VCU->>EBS: hold brakes (hold_brakes)
     EBS-->>VCU: startup check passed (armed), pressure held
     VCU->>VCU: close the DV relay (mission locked)
-    DSO->>VCU: TS on
-    Note over VCU: Ready (yellow steady)
+    DSO->>VCU: TS activation button (the ACU precharges)
+    Note over VCU: TRACTIVE_SYSTEM_ENERGIZED, Ready (yellow steady)
     Stack->>VCU: dv_drive_command, 100 Hz
     Note over VCU: at least 5 s
     RES->>VCU: Go
-    Note over VCU: Driving (yellow flashing)
+    Note over VCU: ENABLED: inverter on, buzzer 2.15 s
+    Note over VCU: READY_TO_DRIVE: Driving (yellow flashing)
     VCU->>Stack: vcu_dv_status: stack_drives
     Stack->>VCU: torque, steering, brake requests
     Stack->>VCU: mission finished
@@ -83,6 +84,34 @@ sequenceDiagram
     EBS-->>VCU: activated
     Note over VCU: Finished (blue steady)
 ```
+
+## The start sequence
+
+In Driverless Mode (the DSMS on, a driverless mission) the VCU's own state machine has no
+RTD button and no brake pedal to wait for:
+
+```mermaid
+stateDiagram-v2
+    [*] --> TRACTIVE_SYSTEM_DISABLED
+    TRACTIVE_SYSTEM_DISABLED --> TRACTIVE_SYSTEM_ENERGIZED: TS active (the TS activation button, DT.1.2.2),<br/>ts_safe(), as in Manual Mode
+    TRACTIVE_SYSTEM_ENERGIZED --> TRACTIVE_SYSTEM_ENABLED: Go accepted (DD.3.2.2): the Driverless System<br/>says ready_to_drive. The RTD button is ignored
+    TRACTIVE_SYSTEM_ENABLED --> READY_TO_DRIVE: the buzzer's 2.15 s, still safe
+    READY_TO_DRIVE --> [*]: the stack drives (Driving, DT.2.1.2)
+```
+
+- **TS active** is the TS activation button's, as in the driver's car: the ACU precharges,
+  and the VCU follows (DT.1.2.2). The VCU never asks for precharge, so there's nothing for
+  it to request in Driverless Mode. The button does nothing with the DSMS off (DT.1.2.3);
+  that's the ACU's side.
+- **Ready** (DD.3.1.5's 1 min is the DSO's to meet) needs the TS active, with the DSB
+  holding the brakes. The VCU stays in `TRACTIVE_SYSTEM_ENERGIZED`: not ready to drive.
+- **Go**, 5 s or more into Ready, is the only way to ready to drive (DD.3.2.2). It's what
+  the RTD button does in the driver's car, and the brakes were already checked for Ready,
+  so `MINIMUM_BRAKE_FOR_RTD` doesn't apply.
+- **Driving**, and the steering, wait until the VCU is in `READY_TO_DRIVE`, buzzer done
+  (DT.2.1.2). Go with the TS lost before that is forgotten: it has to be given again.
+- Manual Mode (the DSMS off, or the manual mission) is unchanged: the brake and the RTD
+  button.
 
 ## Faults
 
@@ -177,8 +206,9 @@ unavailable. With the relay closed, that's an Emergency.
 
 ## Not done yet
 
-- **The DV start sequence.** For now the TS goes active the manual way, with the RTD
-  button. In the big sim, the plant still presses it.
+- **A car already in ready to drive when the DSMS goes on.** If the driver got there
+  with the RTD button first, the VCU stays in `READY_TO_DRIVE` and Go, after Ready, only
+  starts the drive. DD.3.1 has the DSMS on at staging, so it's the procedure's to keep.
 - **The hardware's own signals.** The DSMS, the mission switch, the EBS, the DSB, the
   remote stop and the steering arrive through `VCU::dv_hardware`. In the big sim, the
   plant's stubs set it over `SIM_DV_INPUTS`. On the car, it'll be the board's pins and

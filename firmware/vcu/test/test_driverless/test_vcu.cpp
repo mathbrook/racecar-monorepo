@@ -62,7 +62,7 @@ DvStatus dv_status() {
 // The DSO stages the car for `m`: the DSMS on, the DSB checked and holding,
 // the EBS armed, the TS active
 void stage(Car &car, FakeStack &stack, dv::Mission m) {
-  car.drive_to_rtd(); // the TS active (the DV start sequence comes later)
+  car.drive_to_ts_active(); // the TS active, as the TS button leaves it
   auto &hw = car.vcu.dv_hardware;
   hw.mission = m;
   hw.dsms_on = true;
@@ -77,7 +77,8 @@ void press_go(Car &car, FakeStack &stack) {
   car.vcu.dv_hardware.go = true;
   stack.run(car, 50);
   car.vcu.dv_hardware.go = false;
-  stack.run(car, 50);
+  // The VCU takes the car to ready to drive itself: the inverter, the buzzer
+  stack.run(car, RTD_BUZZER_DURATION_MS + 200);
 }
 
 } // namespace
@@ -231,11 +232,83 @@ TEST_CASE("Driverless Mode: no torque from the pedal before Driving") {
   FakeStack stack;
   stage(car, stack, dv::Mission::ACCELERATION);
   REQUIRE(car.vcu.dv_out.status == dv::Status::READY);
-  REQUIRE(car.vcu.get_current_state() == READY_TO_DRIVE);
   car.set_throttle(1.0);
   stack.run(car, 500);
   CHECK(request_nm() == 0);
   CHECK(commanded_nm(car) == 0);
+}
+
+namespace {
+bool actuators_steering_enabled() {
+  ksu::can::vcu_dv_actuators m;
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN2), &m));
+  return m.vcu_dv_steering_enable;
+}
+} // namespace
+
+TEST_CASE("[DD.3.2.2] Driverless Mode: ready to drive only from Go, with no "
+          "RTD button") {
+  Car car;
+  FakeStack stack;
+  stage(car, stack, dv::Mission::ACCELERATION);
+  REQUIRE(car.vcu.dv_out.status == dv::Status::READY);
+  // Ready is not ready to drive: the TS is active and waiting for Go
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+
+  SUBCASE("the RTD button, brake held: nothing") {
+    car.set_hydraulic_brake(0.5);
+    car.dash_rtd_button(true);
+    stack.run(car, dv::READY_BEFORE_GO_MS + 500);
+    car.dash_rtd_button(false);
+    CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  }
+  SUBCASE("Go before the 5 s in Ready: nothing") {
+    stack.run(car, dv::READY_BEFORE_GO_MS - 1000);
+    press_go(car, stack);
+    CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+    CHECK(car.vcu.dv_out.status == dv::Status::READY);
+  }
+  SUBCASE("Go after 5 s: the buzzer, then ready to drive, then Driving") {
+    stack.run(car, dv::READY_BEFORE_GO_MS);
+    car.vcu.dv_hardware.go = true;
+    stack.run(car, 100);
+    car.vcu.dv_hardware.go = false;
+    CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENABLED);
+    // [DT.2.1.2] not driving, no steering, until it is
+    CHECK_FALSE(car.vcu.dv_out.stack_drives);
+    CHECK_FALSE(actuators_steering_enabled());
+    stack.run(car, RTD_BUZZER_DURATION_MS + 100);
+    CHECK(car.vcu.get_current_state() == READY_TO_DRIVE);
+    CHECK(car.vcu.dv_out.stack_drives);
+    CHECK(actuators_steering_enabled());
+  }
+  SUBCASE("the TS dropping out after Go: no ready to drive") {
+    stack.run(car, dv::READY_BEFORE_GO_MS);
+    car.vcu.dv_hardware.go = true;
+    stack.run(car, 100);
+    car.vcu.dv_hardware.go = false;
+    car.precharge_state(0); // the TS gives up
+    stack.run(car, 100);
+    car.make_ts_healthy();
+    stack.run(car, 3000);
+    CHECK(car.vcu.get_current_state() != READY_TO_DRIVE);
+  }
+}
+
+TEST_CASE("the driver's car (DSMS off) still needs the brake and the RTD "
+          "button") {
+  Car car;
+  FakeStack stack;
+  stack.talking = false;
+  car.drive_to_ts_active();
+  stack.run(car, 500);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
+  car.dash_rtd_button(true);
+  stack.run(car, 500);
+  CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED); // no brake
+  car.set_hydraulic_brake(0.5);
+  stack.run(car, 3000);
+  CHECK(car.vcu.get_current_state() == READY_TO_DRIVE);
 }
 
 TEST_CASE("the DSMS off: the driver's car, the pedal as before") {

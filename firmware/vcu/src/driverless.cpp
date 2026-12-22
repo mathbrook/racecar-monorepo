@@ -44,7 +44,10 @@ Status DriverlessSystem::decide(const Inputs &in) const {
   }
   // Ready to drive holds until the run ends: once the relay opens, the
   // armed EBS activates within its delay and that answers the flowchart
-  if (ready_to_drive && (relay || in.ebs == Ebs::ARMED))
+  // The VCU gets there after Go (inverter, buzzer): the stack drives only
+  // once it has (DT.2.1.2)
+  if (ready_to_drive && (in.vehicle_ready || current == Status::DRIVING) &&
+      (relay || in.ebs == Ebs::ARMED))
     return Status::DRIVING;
   if (relay && driverless(in.mission) && in.dsms_on && in.ebs == Ebs::ARMED &&
       in.dsb_ok && in.ts_active && in.brakes_engaged)
@@ -114,6 +117,11 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
     open_relay(Reason::NONE);
   }
 
+  // Go taken but the car never got there (the TS dropped meanwhile): Go has
+  // to be given again
+  if (!in.ts_active && current != Status::DRIVING)
+    ready_to_drive = false;
+
   const Status next = decide(in);
   if (next == Status::READY && current != Status::READY)
     ready_since_ms = now_ms;
@@ -133,7 +141,8 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
   Outputs out;
   out.status = current;
   out.close_relay = relay;
-  out.stack_drives = current == Status::DRIVING && relay && !finishing;
+  out.ready_to_drive = ready_to_drive;
+  out.stack_drives =current == Status::DRIVING && relay && !finishing;
   out.hold_brakes =
       in.dsms_on && driverless(in.mission) && !relay_opened && !out.stack_drives;
 

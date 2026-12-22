@@ -41,6 +41,8 @@ struct Bench {
     else if (sdc_was_closed && in.ebs == Ebs::ARMED)
       in.ebs = Ebs::ACTIVATED;
     in.ts_active = sdc_closed && ts_button;
+    // The VCU takes the car to ready to drive when asked (the buzzer first)
+    in.vehicle_ready = out.ready_to_drive && in.ts_active;
     in.brakes_engaged =
         in.ebs == Ebs::ACTIVATED || (out.hold_brakes && in.dsb_ok);
     now += 10;
@@ -181,6 +183,55 @@ TEST_CASE("[DD.3.2.2] Driving only by Go, after at least 5 s in Ready") {
     CHECK_FALSE(b.out.hold_brakes);
     CHECK(b.out.light == Light::YELLOW);
   }
+}
+
+TEST_CASE("[DD.3.2.2] ready to drive is asked for only by an accepted Go") {
+  Bench b;
+  b.stage(Mission::ACCELERATION);
+  REQUIRE(b.dv.status() == Status::READY);
+  b.run(dv::READY_BEFORE_GO_MS - 500);
+  b.press_go(); // too soon
+  CHECK_FALSE(b.out.ready_to_drive);
+  b.run(1000);
+  CHECK_FALSE(b.out.ready_to_drive); // Ready alone doesn't ask for it
+  b.press_go();
+  CHECK(b.out.ready_to_drive);
+}
+
+TEST_CASE("[DT.2.1.2] Driving, and the steering, wait for the VCU to be ready "
+          "to drive") {
+  Bench b;
+  b.stage(Mission::ACCELERATION);
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.in.go = true;
+  b.tick();
+  b.in.go = false;
+  // Go taken; the buzzer's playing
+  b.in.vehicle_ready = false;
+  b.out = b.dv.step(b.in, b.now);
+  CHECK(b.out.ready_to_drive);
+  CHECK(b.dv.status() == Status::READY);
+  CHECK_FALSE(b.out.stack_drives);
+  b.in.vehicle_ready = true;
+  b.out = b.dv.step(b.in, b.now + 10);
+  CHECK(b.dv.status() == Status::DRIVING);
+  CHECK(b.out.stack_drives);
+}
+
+TEST_CASE("[DD.3.2.2] Go taken, then the TS lost before ready to drive: Go "
+          "again") {
+  Bench b;
+  b.stage(Mission::ACCELERATION);
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.in.go = true;
+  b.tick();
+  b.in.go = false;
+  b.in.vehicle_ready = false;
+  b.out = b.dv.step(b.in, b.now);
+  REQUIRE(b.out.ready_to_drive);
+  b.in.ts_active = false;
+  b.out = b.dv.step(b.in, b.now + 10);
+  CHECK_FALSE(b.out.ready_to_drive);
 }
 
 TEST_CASE("[DT.2.1.2] the stack drives only when ready to drive") {

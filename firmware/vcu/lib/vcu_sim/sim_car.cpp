@@ -337,10 +337,14 @@ void Car::set_parameter(uint8_t target, uint32_t value) {
   send(inv(), other.parameter);
 }
 
-void Car::drive_to_rtd() {
+void Car::drive_to_ts_active() {
   run_for(10); // STARTUP -> TS_DISABLED
   make_ts_healthy();
   run_for(10); // -> TS_ENERGIZED
+}
+
+void Car::drive_to_rtd() {
+  drive_to_ts_active();
   set_hydraulic_brake(0.5);
   dash_rtd_button(true);
   run_until(READY_TO_DRIVE, 3000); // -> TS_ENABLED, buzzer, -> READY_TO_DRIVE

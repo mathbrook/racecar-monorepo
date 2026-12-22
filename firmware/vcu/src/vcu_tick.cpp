@@ -68,6 +68,7 @@ void VCU::tick(uint32_t now) {
     dvi.ts_active = current_state == TRACTIVE_SYSTEM_ENERGIZED ||
                     current_state == TRACTIVE_SYSTEM_ENABLED ||
                     current_state == READY_TO_DRIVE;
+    dvi.vehicle_ready = current_state == READY_TO_DRIVE;
     dvi.standstill = vn_fresh && vn_speed < dv::STANDSTILL_SPEED_MS &&
                      vn_speed > -dv::STANDSTILL_SPEED_MS;
     dv_out = driverless.step(dvi, now);

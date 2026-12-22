@@ -15,7 +15,7 @@
 //   EBS activated (opened after passing the startup check, DO.1.1.2)?
 //     yes: mission finished, at a standstill, and the shutdown circuit not
 //          opened by the remote stop -> Finished, otherwise Emergency
-//     no:  ready to drive -> Driving
+//     no:  ready to drive (Go accepted, and the VCU is there) -> Driving
 //          mission selected, DSMS on, DSB checks good, TS active and the
 //          brakes engaged -> Ready
 //          otherwise -> Off
@@ -102,6 +102,8 @@ struct Inputs {
   bool ts_active = false;     // tractive system active
   bool brakes_engaged = false; // the DSB holding pressure
   bool go = false;             // the remote stop's Go button
+  bool vehicle_ready = false;  // the VCU is in ready to drive (the inverter's
+                               // on, the buzzer's done)
   bool remote_stop = false;    // the remote stop has opened the circuit
   bool stack_alive = false;    // the stack's commands are fresh and valid
   bool stack_finished = false; // the stack says its mission is done
@@ -114,6 +116,9 @@ struct Outputs {
   // Close the Driverless System relay. Open, with the EBS armed, it
   // activates the EBS
   bool close_relay = false;
+  // Go was accepted (DD.3.2.2): the VCU takes the car to ready to drive, as
+  // the RTD button does in the driver's car. Held until the run ends
+  bool ready_to_drive = false;
   // The stack's commands go to the actuators (Driving only, DT.2.1.2)
   bool stack_drives = false;
   // The VCU holds the DSB's pressure itself (Driverless Mode, not driving)

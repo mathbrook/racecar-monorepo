@@ -970,6 +970,7 @@ int main(int argc, char** argv) {
 
     // Driving a VCU: the pedals go to it and the motor gets its torque. Until it's ready to
     // drive (and whenever it drops out), the driver holds the brake and presses RTD
+    // (a driverless run has no driver: Go does it, in the VCU)
     if (vcu_inputs) {
       const bool ready = vcu_state.load() == 4;  // READY_TO_DRIVE
       if (ready != vcu_ready) {
@@ -998,7 +999,7 @@ int main(int argc, char** argv) {
       }
       if (tick % 100 == 0) {
         ksu::can::dash_buttons d;
-        d.dash_button5status = !ready;
+        d.dash_button5status = !ready && !dv_hw;  // a driverless run has no RTD: Go does it
         send(*dash, d);
       }
     }
@@ -1006,8 +1007,7 @@ int main(int argc, char** argv) {
     // A driverless run: the stub hardware takes the VCU's latest commands, the DSO and the
     // remote stop press their buttons, and the hardware tells the VCU what it sees. Nobody's in
     // the car, so the steering is the actuator's (or straight ahead) and the brakes the DSB's
-    // or the EBS's. (Ready to drive still comes from the RTD button above, until the VCU has
-    // the driverless start sequence)
+    // or the EBS's. (Ready to drive comes from the VCU on Go: no RTD button)
     if (dv_hw) {
       const int64_t now_ns = monotonic_ns();
       const double run_s = double(tick) * 1e-3;
