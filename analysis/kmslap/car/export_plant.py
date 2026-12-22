@@ -416,6 +416,7 @@ def dv_track_json(t, origin) -> dict:
     """A DV track (events/dv_tracks.py) as tracks/<name>.json: track_json's fields, its
     centerline being the line the car drives from where it's staged (so the plant starts
     the car there), each cone's colour, and the event's timing lines and stop."""
+    from kmslap.events import dv_tracks as D
     from kmslap.events import track as T
     c = t.line
     nx, ny = T.normals(c)
@@ -431,6 +432,7 @@ def dv_track_json(t, origin) -> dict:
             "cone_radius_m": 0.114,
             "lines": [{"name": ln.name, "a": list(ln.a), "b": list(ln.b), "s": list(ln.s)} for ln in t.lines],
             "s_finish": t.s_finish, "stop_within_m": t.stop_within,
+            **({"s_ebs_m": t.s_ebs, "ebs_speed_ms": D.EBS_SPEED} if t.s_ebs >= 0 else {}),
             "note": f"{t.note}. The centerline is the line driven, from where the car's staged to past "
                     "where it must have stopped; s along it"}
 
@@ -453,7 +455,7 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
     car = variant(drivetrain)
     origin = T.michigan_ac18().origin      # the DV tracks sit at the ac18 course's place on the earth
     a_lat = grip * peak_lateral_accel(car, v=15.0)
-    tracks = [D.acceleration(car), D.skidpad(car)] + [D.autocross(car, s) for s in seeds]
+    tracks = [D.acceleration(car), D.ebs_test(car), D.skidpad(car)] + [D.autocross(car, s) for s in seeds]
     paths = []
     for t in tracks:
         p = out / "tracks" / f"{t.name}.json"
@@ -464,6 +466,8 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
         line = t.line
         stop_at = t.s_finish + t.stop_within / 2
         v = speed_profile(line, a_lat, power_limited_accel(car, PathFollower.accel_max), 0.6 * PathFollower.brake_max, v_start=0.0)
+        if t.kind == "ebs-test":
+            v = np.minimum(v, D.EBS_PLAN_SPEED)        # accelerate to 40 km/h and hold it
         v[line.s >= stop_at] = 0.0
         for i in range(len(v) - 2, -1, -1):        # brake to that stop
             v[i] = min(v[i], np.sqrt(v[i + 1] ** 2 + 2 * 0.6 * PathFollower.brake_max * (line.s[i + 1] - line.s[i])))

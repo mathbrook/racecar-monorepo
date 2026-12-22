@@ -192,3 +192,41 @@ def test_spare_cones_add_nothing_to_the_course_DD_1_2_1():
     t = D.acceleration(CAR)
     assert len(cones(t, D.ORANGE_LARGE)) == 8
     assert all(c.role != "spare" for c in t.cones if c.color == D.ORANGE_LARGE)
+
+
+def test_ebs_test_layout_DI_2_2():
+    t = D.ebs_test(CAR)
+    assert t.kind == "ebs-test"
+    # DI.2.2: 40 km/h within 20 m, then the remote stop; stopped within 8.5 m of it
+    assert D.EBS_SPEED == pytest.approx(40 / 3.6)
+    assert t.s_ebs == D.EBS_ACCEL_WITHIN == 20.0
+    assert t.stop_within == D.EBS_STOP == 8.5
+    # The plan holds a little over 40 km/h, so the car has it when the stop's pressed
+    assert D.EBS_PLAN_SPEED > D.EBS_SPEED
+    # Staged as acceleration is (DD.4.2.2), on a straight along +x
+    assert t.line.x[0] + D.nose_ahead(CAR) == pytest.approx(-D.ACCEL_STAGE)
+    assert np.allclose(t.line.y, 0)
+    # Room to hold the speed past the 20 m, and the cones run on to where the stop ends
+    assert t.s_finish > t.s_ebs + 10
+    assert t.line.length > t.s_stop
+    blue, yellow = cones(t, D.BLUE), cones(t, D.YELLOW)
+    assert blue[:, 0].max() >= t.s_stop + t.line.x[0] - D.ACCEL_CONE_STEP
+    assert blue[:, 1].min() - yellow[:, 1].max() - D.SMALL_CONE_BASE >= D.ACCEL_WIDTH - 1e-9   # as D.9.1.2
+
+
+def test_ebs_test_plan_holds_40_kmh_after_reaching_it_in_20_m():
+    # DI.2.2: the plan is quasi-steady with the car's accel limit: 40 km/h inside 20 m, held to
+    # where it brakes
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from kmslap.car.export_plant import write_dv
+    with tempfile.TemporaryDirectory() as d:
+        write_dv([], "rwd_emrax", 0.7, Path(d))
+        plan = np.genfromtxt(Path(d) / "plans" / "dv_ebs_test_rwd_emrax.csv", delimiter=",", names=True)
+        track = json.loads((Path(d) / "tracks" / "dv_ebs_test.json").read_text())
+    assert track["s_ebs_m"] == 20.0 and track["ebs_speed_ms"] == pytest.approx(40 / 3.6)
+    s, v = plan["s"], plan["v"]
+    assert np.interp(track["s_ebs_m"], s, v) >= D.EBS_SPEED
+    assert v.max() == pytest.approx(D.EBS_PLAN_SPEED, abs=0.01)

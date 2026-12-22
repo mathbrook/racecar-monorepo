@@ -16,6 +16,10 @@ at; the 2026 main rules weren't to hand):
     and 13 outside each outer. Run (D.10.2.3): in perpendicular, two laps of the right
     circle, two of the left, out the same way. Staged 15 m from the starting line; stopped
     within 25 m past the finish.
+  - EBS test (DI.2.2): a straight, laid like the acceleration track. The car accelerates to
+    40 km/h within 20 m of where it's staged, then the remote stop is pressed and it must stop
+    within 8.5 m. The plan holds 41 km/h on to the line's finish so the speed is there when
+    the plant presses Stop; the plant's decision, not the track's.
   - Autocross (DD.4.4): one lap of 200-500 m, straights at most 80 m, at least 3 m wide,
     turns down to a 9 m diameter. Staged with the front wheels 6 m behind the starting
     line; stopped within 30 m past the finish, on the track.
@@ -57,6 +61,12 @@ SKIDPAD_STAGE = 15.0        # m, foremost part from the starting line (DD.4.3.2)
 SKIDPAD_STOP = 25.0         # m past the finish (DD.4.3.4)
 SKIDPAD_CROSSOVER = 10.0    # m of line easing from one circle to the other (|x| < 5 m)
 
+EBS_SPEED = 40 / 3.6         # m/s, reached within EBS_ACCEL_WITHIN (DI.2.2)
+EBS_ACCEL_WITHIN = 20.0     # m from where the car's staged
+EBS_STOP = 8.5              # m from where the remote stop is pressed
+EBS_PLAN_SPEED = 41 / 3.6   # m/s, what the plan holds: a km/h over, for the follower's lag
+EBS_RUN = 50.0              # m, the starting line to where the plan brakes
+
 AUTOX_LENGTH = (200.0, 500.0)   # m, a lap (DD.4.4.1)
 AUTOX_MAX_STRAIGHT = 80.0       # m
 AUTOX_MIN_WIDTH = 3.0           # m
@@ -94,7 +104,7 @@ class DvTrack:
     """A DV event's course: its cones, and the line the car drives (open, from where it's
     staged to where it must have stopped), with the track's width either side of it."""
     name: str
-    kind: str                   # acceleration, skidpad, autocross
+    kind: str                   # acceleration, ebs-test, skidpad, autocross
     line: Path
     w_left: np.ndarray
     w_right: np.ndarray
@@ -104,6 +114,7 @@ class DvTrack:
     stop_within: float          # m past the finish the car must have stopped by
     note: str = ""
     lap: Path | None = field(default=None)  # autocross: the closed course itself
+    s_ebs: float = -1.0         # ebs-test: along the line, where 40 km/h must have been reached
 
     def __post_init__(self):
         if not any(c.role == "spare" for c in self.cones):
@@ -217,6 +228,25 @@ def acceleration(car) -> DvTrack:
                    [TimingLine("start", (0.0, half), (0.0, -half), [s_start]),
                     TimingLine("finish", (ACCEL_LENGTH, half), (ACCEL_LENGTH, -half), [s_finish])],
                    s_finish, ACCEL_STOP, "FSAE D.9.1 and DV DD.4.2")
+
+
+def ebs_test(car) -> DvTrack:
+    """DI.2.2: along +x, staged as acceleration is (nose 0.30 m behind the starting line at x = 0).
+    The car must reach 40 km/h within 20 m of where it's staged; the remote stop is pressed
+    once it has, and it must stop within 8.5 m of that. The cones run on to where it can
+    stop; s_finish is where the plan brakes to a stop of its own, were the Stop never pressed."""
+    half = ACCEL_WIDTH / 2 + SMALL_CONE_BASE / 2
+    x0 = -ACCEL_STAGE - nose_ahead(car)
+    s_start = -x0
+    s_finish = s_start + EBS_RUN
+    line = Path.from_segments([("straight", s_finish + EBS_STOP + 10.0)], start=(x0, 0.0), step=0.5)
+    cones = (_edge_cones(line, half, BLUE, ACCEL_CONE_STEP, s_start, s_finish + EBS_STOP)
+             + _edge_cones(line, -half, YELLOW, ACCEL_CONE_STEP, s_start, s_finish + EBS_STOP)
+             + _timing_cones(0.0, 0.0, 0.0, half + 0.5))
+    n = len(line.s)
+    return DvTrack("dv_ebs_test", "ebs-test", line, np.full(n, half), np.full(n, half), cones,
+                   [TimingLine("start", (0.0, half), (0.0, -half), [s_start])],
+                   s_finish, EBS_STOP, "DV DI.2.2, laid as FSAE D.9.1", s_ebs=EBS_ACCEL_WITHIN)
 
 
 def skidpad(car) -> DvTrack:

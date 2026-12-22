@@ -341,7 +341,7 @@ def export_dv(seed: Annotated[Optional[list[int]], typer.Option("--seed", help="
               grip: Annotated[float, typer.Option(help="the plans' fraction of the tires' grip")] = 0.7,
               out: Out = None):
     """The FSAE Driverless tracks for ksu_daq's plant and the stack's driver: acceleration
-    and skidpad from the rules' layouts, generated autocross courses, each with its cones
+    and skidpad from the rules' layouts, the EBS test, generated autocross courses, each with its cones
     coloured and a plan to drive it (tracks/dv_*.json, plans/dv_*_<drivetrain>.{csv,json})."""
     from pathlib import Path
     from kmslap.car.export_plant import write_dv
