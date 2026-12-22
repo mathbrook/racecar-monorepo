@@ -11,7 +11,7 @@ endif()
 
 find_package(tomlplusplus CONFIG REQUIRED)
 
-add_library(ksu_daq_models STATIC src/vehicle_params.cpp src/wheel_loads.cpp src/pack.cpp src/cascadia_cm.cpp)
+add_library(ksu_daq_models STATIC src/vehicle_params.cpp src/wheel_loads.cpp src/pack.cpp src/cascadia_cm.cpp src/acu.cpp)
 target_include_directories(ksu_daq_models PUBLIC include)
 target_link_libraries(ksu_daq_models PRIVATE tomlplusplus::tomlplusplus)
 target_compile_options(ksu_daq_models PRIVATE -Wall -Wextra)
@@ -36,7 +36,7 @@ set(KSU_DAQ_MODELS_DATA "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH
 if(BUILD_TESTING)
   find_package(GTest CONFIG REQUIRED)
   include(GoogleTest)
-  add_executable(models_test tests/models_test.cpp tests/cascadia_cm_test.cpp)
+  add_executable(models_test tests/models_test.cpp tests/cascadia_cm_test.cpp tests/acu_test.cpp)
   target_link_libraries(models_test PRIVATE ksu_daq_models GTest::gtest_main)
   target_compile_definitions(models_test PRIVATE KSU_DAQ_MODELS_DATA="${KSU_DAQ_MODELS_DATA}")
   gtest_discover_tests(models_test)
