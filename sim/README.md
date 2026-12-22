@@ -200,10 +200,12 @@ step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
 
 ### Found along the way
 
-- **Two packs.** The plant has its own pack model (605 V, SOC 1.000 at the start) and the
-  BMS sim another (SOC 0.90). The VCU's power loop sees the plant's voltage on M167 and the
-  BMS's current on 0x6B1. One pack should feed both: probably the BMS sim's, with the plant
-  taking its voltage from it.
+- **One pack (was two).** The plant had its own pack model (605 V, SOC 1.000 at the start)
+  beside the BMS sim's (SOC 0.90). The BMS sim owns it now: the plant reads the pack voltage
+  (0x6B1), temperature (0x6B2) and SOC (0x6B3) from the DAQ bus as the Orion reports them
+  (ksu_daq/sim/pack_feed.hpp) and writes them over its own `bus_v`, `pack_temp` and `soc`
+  each millisecond; its bus current still comes from its motor power over that voltage.
+  Without a BMS sim the plant keeps its own pack. SOC is the Orion's 0.5 % steps.
 - **Torque tops out near 113 N m** on the straights. It's probably the VCU's 80 kW power
   limit (EV.3.3.1) at speed; check it against the plan's torque before step 2 sets the lap
   time tolerance.

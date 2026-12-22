@@ -148,6 +148,10 @@ if(BUILD_TESTING)
   target_compile_definitions(dv_score_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
   gtest_discover_tests(dv_score_test)
 
+  add_executable(pack_feed_test tests/pack_feed_test.cpp)
+  target_link_libraries(pack_feed_test PRIVATE ksu_daq_sim GTest::gtest_main)
+  gtest_discover_tests(pack_feed_test)
+
   add_executable(cone_sensor_test tests/cone_sensor_test.cpp)
   target_link_libraries(cone_sensor_test PRIVATE ksu_daq_sim GTest::gtest_main)
   target_compile_definitions(cone_sensor_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")

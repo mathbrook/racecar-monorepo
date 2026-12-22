@@ -26,6 +26,7 @@
 #include "ksu_daq/sim/dv_hardware.hpp"
 #include "ksu_daq/sim/dv_score.hpp"
 #include "ksu_daq/sim/gamepad.hpp"
+#include "ksu_daq/sim/pack_feed.hpp"
 #include "ksu_daq/sim/plan_follower.hpp"
 #include "ksu_daq/sim/plant_model.hpp"
 #include "ksu_daq/sim/track.hpp"
@@ -700,6 +701,22 @@ int main(int argc, char** argv) {
     });
     dv_status_reader->start();
   }
+  // The pack is the BMS sim's: its voltage, charge and temperature as the Orion reports them on
+  // the DAQ bus, in place of the plant's own pack until the BMS is heard
+  ksu_daq::sim::PackFeed pack_feed;
+  SocketCanReader pack_reader(o.daq, [&](const CanFrame& f) {
+    if (f.extended) {
+      return;
+    }
+    if (ksu::can::MSGID_0X6B1 m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      pack_feed.on_voltage(m.Pack_Inst_Voltage);
+    } else if (ksu::can::MSGID_0X6B2 m2; f.id == m2.kId && m2.decode(f.data.data(), f.len)) {
+      pack_feed.on_temp(m2.Average_Temperature);
+    } else if (ksu::can::MSGID_0X6B3 m3; f.id == m3.kId && m3.decode(f.data.data(), f.len)) {
+      pack_feed.on_soc(m3.Pack_SOC / 100.0);
+    }
+  });
+  pack_reader.start();
   spdlog::info("ksu_daq_plant: {} ({}) on {}, {} cones; CAN {} and {}; Foxglove {}:{}", plant->vehicle(),
                plant->generated_by(), track->name, track->cones.size(), o.inv, o.daq, o.host, o.port);
 
@@ -1035,6 +1052,8 @@ int main(int argc, char** argv) {
                                              std::min(1.0, dv_hw->brake_bar() / kFullBrakeBar) * max_brake);
     }
 
+    pack_feed.apply(plant->state(), s->bus_v, s->soc, s->pack_temp);
+
     // Driving a VCU, the car holds where it starts until the VCU first lets it go
     if (!vcu_inputs || ever_ready) {
       for (int i = 0; i < substeps; ++i) {
@@ -1166,6 +1185,7 @@ int main(int argc, char** argv) {
   } else {
     spdlog::info("{}: stopping", strsignal(sig));
   }
+  pack_reader.stop();
   reader.stop();
   if (dv_status_reader) {
     dv_status_reader->stop();
