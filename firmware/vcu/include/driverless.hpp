@@ -84,7 +84,8 @@ constexpr uint32_t READY_BEFORE_GO_MS = 5000;
 constexpr uint32_t ALERT_MS = 9000;
 constexpr uint32_t FLASH_HALF_PERIOD_MS = 250; // 2 Hz
 // DO.1.3.2: the inspection mission goes to Finished 25-30 s after Go. The
-// stack's drive ends here; Finished follows once the drivetrain stops
+// stack's drive ends this long after Driving (Go plus the buzzer, about 28 s
+// after Go); Finished follows once the drivetrain stops, inside 30 s of Go
 constexpr uint32_t INSPECTION_DRIVE_MS = 26000;
 // At a standstill below this speed, m/s (the VCU's, from VectorNav)
 constexpr double STANDSTILL_SPEED_MS = 0.1;

@@ -335,24 +335,32 @@ TEST_CASE("[DO.1.1.1] Finished: the mission done, at a standstill, the EBS "
   }
 }
 
-TEST_CASE("[DO.1.3.2] inspection goes to Finished 25 to 30 s after Go") {
+TEST_CASE("[DO.1.3.2] inspection goes to Finished 25 to 30 s after Go, and "
+          "after Driving") {
   Bench b;
   b.stage(Mission::INSPECTION);
   b.run(dv::READY_BEFORE_GO_MS);
+  b.auto_vehicle = false; // the VCU's buzzer before ready to drive
   b.press_go();
   const uint32_t go_at = b.now - 100; // press_go's Go edge
+  REQUIRE(b.out.ready_to_drive);
+  b.run(2150 - 100);
+  CHECK(b.dv.status() == Status::READY);
+  b.in.vehicle_ready = true;
+  b.tick();
   REQUIRE(b.dv.status() == Status::DRIVING);
+  const uint32_t driving_at = b.now - 10;
   b.in.standstill = false; // the drivetrain spinning, wheels off
 
   while (b.out.stack_drives && b.now - go_at < 40000)
     b.tick();
-  CHECK(b.now - go_at >= 25000);
+  CHECK(b.now - driving_at >= 25000);
   b.run(1000); // the drivetrain stops
   b.in.standstill = true;
   while (b.dv.status() != Status::FINISHED && b.now - go_at < 40000)
     b.tick();
   CHECK(b.dv.status() == Status::FINISHED);
-  CHECK(b.now - go_at >= 25000);
+  CHECK(b.now - driving_at >= 25000);
   CHECK(b.now - go_at <= 30000);
 }
 

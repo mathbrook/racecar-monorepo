@@ -106,7 +106,6 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
   if (current == Status::READY && relay && go && in.stack_alive &&
       now_ms - ready_since_ms >= READY_BEFORE_GO_MS) {
     ready_to_drive = true;
-    driving_since_ms = now_ms;
   }
 
   // The mission's drive ends: the stack says so, or the inspection's time is
@@ -130,6 +129,9 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
     ready_to_drive = false;
   if (next == Status::READY && current != Status::READY)
     ready_since_ms = now_ms;
+  // Driving starts when the VCU's ready to drive, after the buzzer, not at Go
+  if (next == Status::DRIVING && current != Status::DRIVING)
+    driving_since_ms = now_ms;
   if (next == Status::EMERGENCY && !emergency) {
     emergency = true;
     emergency_since_ms = now_ms;
