@@ -144,7 +144,7 @@ TEST_CASE("a driverless run through the firmware: Ready, Go, Driving") {
     CHECK(s.relay); // still rolling
     CHECK_FALSE(s.stack_drives);
     stack.speed_ms = 0;
-    stack.run(car, 100);
+    stack.run(car, dv::STANDSTILL_HOLD_MS + 100); // a standstill that lasts
     s = dv_status();
     CHECK_FALSE(s.relay);
     car.vcu.dv_hardware.ebs = dv::Ebs::ACTIVATED;
@@ -411,6 +411,52 @@ TEST_CASE("[DD.3.2.2] the mission switched to another driverless mission "
   stack.run(car, RTD_BUZZER_DURATION_MS + 1000);
   CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
   CHECK_FALSE(car.vcu.dv_out.stack_drives);
+}
+
+TEST_CASE("[DT.3.1] a fault during the buzzer: the relay opens, Emergency, "
+          "never ready to drive") {
+  Car car;
+  FakeStack stack;
+  stage(car, stack, dv::Mission::ACCELERATION);
+  go_and_buzz(car, stack);
+  dv::Reason want = dv::Reason::NONE;
+  SUBCASE("the DSB's fault") {
+    car.vcu.dv_hardware.dsb_ok = false;
+    want = dv::Reason::DSB_FAULT;
+  }
+  SUBCASE("the brakes let go") {
+    car.vcu.dv_hardware.brakes_engaged = false;
+    want = dv::Reason::BRAKE_RELEASED;
+  }
+  stack.run(car, 50);
+  CHECK_FALSE(car.vcu.dv_out.close_relay);
+  CHECK(car.vcu.driverless.reason() == want);
+  car.vcu.dv_hardware.ebs = dv::Ebs::ACTIVATED; // the EBS answers
+  car.set_throttle(1.0);
+  stack.run(car, RTD_BUZZER_DURATION_MS + 1000);
+  CHECK(car.vcu.dv_out.status == dv::Status::EMERGENCY);
+  CHECK(car.vcu.get_current_state() != READY_TO_DRIVE);
+  CHECK(car.vcu.get_current_state() != TRACTIVE_SYSTEM_ENABLED);
+  CHECK_FALSE(car.vcu.dv_out.stack_drives);
+  CHECK(commanded_nm(car) == 0);
+}
+
+TEST_CASE("[DD.3.2.2] Go in the same pass the DSMS goes off: not ready to "
+          "drive") {
+  Car car;
+  FakeStack stack;
+  stage(car, stack, dv::Mission::ACCELERATION);
+  stack.run(car, dv::READY_BEFORE_GO_MS);
+  car.vcu.dv_hardware.go = true;
+  car.vcu.dv_hardware.dsms_on = false;
+  stack.run(car, 100);
+  car.vcu.dv_hardware.go = false;
+  car.set_throttle(1.0);
+  stack.run(car, RTD_BUZZER_DURATION_MS + 1000);
+  CHECK(car.vcu.get_current_state() != READY_TO_DRIVE);
+  CHECK(car.vcu.get_current_state() != TRACTIVE_SYSTEM_ENABLED);
+  CHECK_FALSE(car.vcu.dv_out.stack_drives);
+  CHECK(commanded_nm(car) == 0);
 }
 
 TEST_CASE("[DT.2.1.2] ready to drive by Go, then the DSMS off or the mission "

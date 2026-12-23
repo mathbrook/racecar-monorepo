@@ -38,7 +38,8 @@ void DriverlessSystem::start_over() {
 
 Status DriverlessSystem::decide(const Inputs &in) const {
   if (in.ebs == Ebs::ACTIVATED) {
-    if (!emergency && finished && in.standstill && !in.remote_stop)
+    if (!emergency && finished && !in.remote_stop &&
+        (stopped || current == Status::FINISHED))
       return Status::FINISHED;
     return Status::EMERGENCY;
   }
@@ -58,6 +59,9 @@ Status DriverlessSystem::decide(const Inputs &in) const {
 Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
   const bool go = in.go && !last_go;
   last_go = in.go;
+  if (!in.standstill)
+    moving_at_ms = now_ms;
+  stopped = in.standstill && now_ms - moving_at_ms >= STANDSTILL_HOLD_MS;
 
   // The relay closed: anything wrong opens it, the first cause kept. The
   // remote stop has already opened the circuit; the relay follows. The EBS
@@ -117,7 +121,7 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
          now_ms - driving_since_ms >= INSPECTION_DRIVE_MS))
       finishing = true;
   }
-  if (finishing && relay && in.standstill) {
+  if (finishing && relay && stopped) {
     finished = true;
     open_relay(Reason::NONE);
   }

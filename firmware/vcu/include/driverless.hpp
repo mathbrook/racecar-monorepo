@@ -89,6 +89,10 @@ constexpr uint32_t FLASH_HALF_PERIOD_MS = 250; // 2 Hz
 constexpr uint32_t INSPECTION_DRIVE_MS = 26000;
 // At a standstill below this speed, m/s (the VCU's, from VectorNav)
 constexpr double STANDSTILL_SPEED_MS = 0.1;
+// ... for this long without a break: the VectorNav's speed is noisy, and a
+// frame over the line mustn't make or break a standstill. Finished, once
+// there, holds without it (only the remote stop takes it to Emergency)
+constexpr uint32_t STANDSTILL_HOLD_MS = 200;
 // vcu_dv_actuators: the pressure the DSB holds when the VCU holds the
 // brakes, bar, and the most the steering is sent either way, deg at the
 // front wheels. Both stand-ins until the actuators are designed
@@ -160,6 +164,8 @@ private:
   uint32_t ready_since_ms = 0;
   uint32_t driving_since_ms = 0;
   uint32_t emergency_since_ms = 0;
+  uint32_t moving_at_ms = 0; // the last pass not at a standstill
+  bool stopped = false;      // at a standstill for STANDSTILL_HOLD_MS
 };
 
 } // namespace dv

@@ -299,6 +299,26 @@ TEST_CASE("[DT.2.1.2] the stack drives only when ready to drive") {
   CHECK_FALSE(b.out.stack_drives);
 }
 
+TEST_CASE("[DO.1.1.1] a standstill is one that lasts: a frame under the line "
+          "while rolling doesn't open the relay") {
+  Bench b;
+  b.drive(Mission::ACCELERATION);
+  b.run(4000);
+  b.in.stack_finished = true;
+  b.run(500);
+  for (int i = 0; i < 50; ++i) { // every third frame under 0.1 m/s
+    b.in.standstill = i % 3 == 0;
+    b.tick();
+    CHECK(b.out.close_relay);
+    CHECK(b.dv.status() == Status::DRIVING);
+  }
+  b.in.standstill = true;
+  b.run(dv::STANDSTILL_HOLD_MS - 20);
+  CHECK(b.out.close_relay);
+  b.run(500);
+  CHECK(b.dv.status() == Status::FINISHED);
+}
+
 TEST_CASE("[DO.1.1.1] Finished: the mission done, at a standstill, the EBS "
           "activated") {
   Bench b;
@@ -326,6 +346,13 @@ TEST_CASE("[DO.1.1.1] Finished: the mission done, at a standstill, the EBS "
     b.in.stack_alive = false;
     b.run(1000);
     CHECK(b.dv.status() == Status::FINISHED);
+  }
+  SUBCASE("the speed's noise at a standstill: Finished holds") {
+    for (int i = 0; i < 20; ++i) {
+      b.in.standstill = i % 3 != 0;
+      b.tick();
+      CHECK(b.dv.status() == Status::FINISHED);
+    }
   }
   SUBCASE("a remote stop after it: Emergency") {
     b.in.remote_stop = true;

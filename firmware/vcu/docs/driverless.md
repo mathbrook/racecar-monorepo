@@ -18,7 +18,7 @@ DO.1.1.1's flowchart, as `DriverlessSystem::step()` answers it every pass:
 ```mermaid
 flowchart TD
     start([each pass]) --> ebs{EBS activated?<br/>opened after the startup check}
-    ebs -- yes --> fin{"mission finished (the VCU ended it),<br/>at a standstill,<br/>not opened by the remote stop,<br/>no Emergency since"}
+    ebs -- yes --> fin{"mission finished (the VCU ended it),<br/>at a standstill (0.2 s under 0.1 m/s),<br/>or already Finished,<br/>not opened by the remote stop,<br/>no Emergency since"}
     fin -- yes --> F[Finished]
     fin -- no --> E[Emergency]
     ebs -- no --> rtd{"ready to drive?<br/>Go after 5 s in Ready,<br/>and the VCU is in READY_TO_DRIVE"}
@@ -50,6 +50,10 @@ Two things the flowchart leaves open, and how they're decided here:
   happens to be stopped, that's still Emergency.
 - **Emergency holds until the EBS is released.** Letting go of the remote stop doesn't
   turn it back into Finished.
+- **A standstill is one that lasts, and Finished holds.** The VectorNav's speed is noisy: the
+  car counts as stopped after 0.2 s under 0.1 m/s without a break, before the relay opens
+  for Finished. Once Finished, only the remote stop (or the EBS released) leaves it; the
+  speed wandering over the line at a standstill doesn't turn it into Emergency.
 
 The DV relay closes once per DSMS cycle. After an Emergency, the run starts over only once
 the DSMS is off and the EBS released.
