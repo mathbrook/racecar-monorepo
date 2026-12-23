@@ -178,7 +178,8 @@ int main(int argc, char** argv) {
     if (!driver) {
       cmd = inspector.step(t, drives, rear_rpm);
       if (drives && ++status_ticks % 200 == 0) {
-        spdlog::info("sweeping: {:.1f} N m at {:.0f} rpm, {:.1f} deg", cmd.torque_nm, rear_rpm, cmd.steer_deg);
+        spdlog::info("sweeping: {:.1f} N m at {:.0f} rpm, {:.1f} deg", cmd.torque_nm, rear_rpm,
+                     cmd.steer_deg);
       }
     } else {
       const auto obs = to_track_frame(vn, track->origin_lat, track->origin_lon);

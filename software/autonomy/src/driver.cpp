@@ -67,7 +67,8 @@ DriveCommand InspectionDriver::step(double t, bool driving, double rear_rpm) {
   // A linear chirp: the phase is the integral of the frequency, f0 + (f1 - f0) t / T, and on
   // at the last frequency after it
   const double u = std::min(t - started_, kSweepS), late = std::max(t - started_ - kSweepS, 0.0);
-  const double cycles = kSweepFromHz * u + (kSweepToHz - kSweepFromHz) * u * u / (2 * kSweepS) + kSweepToHz * late;
+  const double cycles =
+      kSweepFromHz * u + (kSweepToHz - kSweepFromHz) * u * u / (2 * kSweepS) + kSweepToHz * late;
   const double phase = 2 * std::numbers::pi * cycles;
   out.torque_nm = std::clamp(kTorqueGain * (kWheelRpm - rear_rpm), 0.0, kTorqueMaxNm);
   out.steer_deg = kSteerDeg * std::sin(phase);

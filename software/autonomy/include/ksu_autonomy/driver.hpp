@@ -67,8 +67,8 @@ class Driver {
 // mission's finished: the VCU ends it 25-30 s after Go
 class InspectionDriver {
  public:
-  static constexpr double kWheelRpm = 30;      // a slow drivetrain: the rear wheels' speed it holds
-  static constexpr double kTorqueGain = 0.3;   // N m per rpm short of that
+  static constexpr double kWheelRpm = 30;     // a slow drivetrain: the rear wheels' speed it holds
+  static constexpr double kTorqueGain = 0.3;  // N m per rpm short of that
   static constexpr double kTorqueMaxNm = 20;
   static constexpr double kSteerDeg = 25;      // the front wheels either way (the VCU allows 30)
   static constexpr double kSweepFromHz = 0.1;  // the sweep's frequency at Go...
