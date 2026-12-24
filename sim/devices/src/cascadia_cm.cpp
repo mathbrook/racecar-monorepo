@@ -93,7 +93,8 @@ const CmOutputs& CascadiaCm::step(double dt, const CmInputs& in) {
   if (running) {
     const double limit = last_.torque_limit_nm > 0 ? std::min(last_.torque_limit_nm, p_.default_torque_limit_nm)
                                                     : p_.default_torque_limit_nm;
-    t = std::clamp(last_.torque_nm, -limit, limit);
+    const double iq_torque = p_.iq_limit_a * 1.5 * p_.pole_pairs * p_.psi_fw;
+    t = std::clamp(last_.torque_nm, -std::min(limit, iq_torque), std::min(limit, iq_torque));
   }
   out_.torque_nm = t;
   out_.iq_a = t / (1.5 * p_.pole_pairs * p_.psi_fw);

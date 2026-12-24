@@ -1,6 +1,6 @@
 schema = 1
 vehicle = "4wd_amk"
-generated_by = "kmslap export-params, python-data-analysis e2296c2"
+generated_by = "kmslap export-params, python-data-analysis 81f081e-dirty"
 
 # what each field's source means
 [sources]
@@ -48,7 +48,7 @@ note = "loaded radius; carried over from accel_weight_transfer.ipynb (KS6e-ish),
 value = 4.18
 unit = "1"
 source = "estimate"
-note = "motor rev / wheel rev: the VCU's GEAR_RATIO (kms-vcu include/parameters.hpp); not measured"
+note = "motor rev / wheel rev: the VCU's GEAR_RATIO (firmware/vcu/include/parameters.hpp); not measured"
 
 [car.driveline_eff]
 value = 0.95

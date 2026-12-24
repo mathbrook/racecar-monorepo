@@ -22,7 +22,7 @@ def test_pedal_full_scale_is_the_vcus_pedal_map():
 
 def test_motor_peak_is_the_datasheets_and_the_vcus_motor_table():
     emrax = re.search(r'EMRAX_228_HV\{"[^"]*",\s*([\d.]+)', (VCU / "motors.hpp").read_text()).group(1)
-    assert PEAK_TORQUE["228HV"] == float(emrax) == 230.0
+    assert PEAK_TORQUE["228HV"] == float(emrax) == 240.0
 
 
 def test_power_limited_accel_follows_the_vcu_cap():

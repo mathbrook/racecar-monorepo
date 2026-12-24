@@ -249,7 +249,7 @@ def plant_json(name: str, hub_kind: str, params, state0) -> dict:
                         "vcu_to_inverters": ["torque_cmd", "hub_cmd_fl", "hub_cmd_fr", "hub_cmd_rl", "hub_cmd_rr"]},
         "driver_mapping": "drive(): road wheel steer = steering wheel angle / steer_ratio; brake_torque = "
                           "brake pedal (0..1) x max_brake_torque; the pedal goes to the VCU, whose pedal "
-                          "map without TC is pedal x 230 N m (the EMRAX peak)",
+                          "map without TC is pedal x 240 N m (MAX_TORQUE_LIMIT_NM, the EMRAX datasheet peak)",
     }
 
 
