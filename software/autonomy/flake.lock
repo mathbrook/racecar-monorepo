@@ -28,6 +28,18 @@
       },
       "parent": []
     },
+    "devices": {
+      "flake": false,
+      "locked": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "parent": []
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1771207753,
@@ -60,6 +72,7 @@
       "inputs": {
         "can": "can",
         "daq": "daq",
+        "devices": "devices",
         "nixpkgs": "nixpkgs",
         "protos": "protos"
       }

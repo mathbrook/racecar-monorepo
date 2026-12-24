@@ -393,3 +393,49 @@ TEST_CASE("lifetime distance counts reversing too, and never goes negative") {
   car.inverter.calculate_motor_distance_M(t0 + 10000); // 10 s backwards
   CHECK(car.inverter.get_motor_distance_M() == doctest::Approx(100).epsilon(0.02));
 }
+
+#if VEHICLE_HAS_CASCADIA
+//
+//// The inverter as the shared device model (sim/devices CascadiaCm)
+
+TEST_CASE("the CM200DX model runs the VCU's command: Ready until enabled, then "
+          "delivering the commanded torque") {
+  using ksu_daq::models::CmVsm;
+  Car car;
+  car.inverter_model = true;
+  car.drive_to_ts_active();
+  car.run_for(500); // the bus is up: the VSM walks to Ready
+  CHECK(car.inverter_state().vsm_state == CmVsm::Ready);
+  CHECK(!car.inverter_state().enable_state);
+  CHECK(car.inverter_state().torque_nm == 0);
+
+  car.drive_to_rtd();
+  car.set_throttle(0.5);
+  car.run_for(500);
+  Car::InverterCommand cmd;
+  REQUIRE(car.last_inverter_command(&cmd));
+  REQUIRE(cmd.enable);
+  REQUIRE(cmd.torque_nm > 0);
+  CHECK(car.inverter_state().vsm_state == CmVsm::Running);
+  CHECK(car.inverter_state().enable_state);
+  CHECK(!car.inverter_state().faulted());
+  // What the model delivers is the command, under its own torque limit
+  CHECK(car.inverter_state().torque_nm ==
+        doctest::Approx(std::min(cmd.torque_nm, 230.0)).epsilon(0.02));
+}
+
+TEST_CASE("the CM200DX model that stops hearing the VCU faults, with no torque") {
+  Car car;
+  car.inverter_model = true;
+  car.drive_to_rtd();
+  car.set_throttle(0.5);
+  car.run_for(300);
+  REQUIRE(car.inverter_state().torque_nm > 0);
+
+  car.inverter_model_deaf = true;
+  car.run_for(1200); // the CM's CAN timeout is 999 ms (manual 8.7.1)
+  CHECK((car.inverter_state().run_fault_lo &
+         ksu_daq::models::kRunFaultCommandLost) != 0);
+  CHECK(car.inverter_state().torque_nm == 0);
+}
+#endif

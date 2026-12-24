@@ -81,12 +81,18 @@ With the VCU's firmware driving it, and the logger and controller, it's the big 
 
 The models and their data come from kmslap (`analysis/`): `kmslap export-params`
 and `kmslap export-plant --out .` write `vehicle_params/`, `plant/`, `tracks/` and
-`tests/vectors/`, and the tests check this code against them. `ksu_daq_models`
-(wheel loads, the pack) is also a Python module, `.#ksu_daq_models_py`.
+`tests/vectors/`, and the tests check this code against them.
+
+The device models (the Cascadia inverter, the ACU, the pack; vehicle parameters and wheel loads)
+are not here any more: they are `sim/devices`, one library for every simulation, with its own
+CMake project, Nix flake, tests and Python module (`nix build ./sim/devices#python`). This build
+takes them as the flake input `devices_src` (`-DKSU_DEVICES_DIR`) and runs their kmslap parity
+tests against `vehicle_params/` and `tests/vectors/` here. The plant steps the inverter model
+with the VCU's M192 and says M170/M171 with it; the BMS sim's `--acu` is the ACU model.
 
 Layout: `ksu_daq_core` (arguments, signals), `ksu_daq_comms` (SocketCAN, chrony),
 `ksu_daq_logging` (queue, MCAP recorder, Foxglove server), `ksu_daq_control` (the
-supervisor's frames), `ksu_daq_models` (vehicle models from kmslap), `ksu_daq_sim` (the plant,
+supervisor's frames), `ksu_daq_sim` (the plant,
 tracks, gamepad), the `*_app` programs, and `codegen`, which
 generates each vehicle's decoders from its DBC (`nix/vehicle-can.nix`).
 

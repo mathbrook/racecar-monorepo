@@ -2,7 +2,7 @@
 # the sandbox, which can't create vcan interfaces) and the smoke test, which writes an MCAP
 # with one channel per message of the vehicle's schema and checks it with the mcap CLI.
 { lib, stdenv, cmake, protobuf, foxglove-sdk, spdlog, gtest, tomlplusplus, nlohmann_json, mcap-cli, ksu_can, vehicle
-, cppzmq, zeromq, libsodium, autonomySrc, autonomyProtos, vcuControlSrc
+, cppzmq, zeromq, libsodium, autonomySrc, autonomyProtos, vcuControlSrc, devicesSrc
 , daqRev ? "unknown", dbcRev ? "unknown" }:
 
 let
@@ -23,7 +23,6 @@ stdenv.mkDerivation {
       ../ksu_daq_control_app
       ../ksu_daq_core
       ../ksu_daq_logging
-      ../ksu_daq_models
       ../ksu_daq_plant_app
       ../ksu_daq_sim
       ../plans
@@ -50,6 +49,8 @@ stdenv.mkDerivation {
     "-DKSU_AUTONOMY_PROTO_DIR=${autonomyProtos}"
     # The controller the VCU runs, for slip control on the Pi
     "-DKSU_VCU_CONTROL_DIR=${vcuControlSrc}"
+    # The device models (sim/devices), shared with every simulation
+    "-DKSU_DEVICES_DIR=${devicesSrc}"
   ];
 
   outputs = [ "out" "tests" ];

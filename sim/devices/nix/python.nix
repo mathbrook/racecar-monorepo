@@ -1,6 +1,6 @@
-# ksu_daq_models as a Python module, for kmslap (python-data-analysis) to call the car
+# The device models as a Python module, for kmslap (python-data-analysis) to call the car
 # computer's models beside its own Python versions:
-#   python3.withPackages (ps: [ ksu_daq.packages.x86_64-linux.ksu_daq_models_py ])
+#   python3.withPackages (ps: [ devices.packages.x86_64-linux.python ])
 { lib, stdenv, cmake, python3, tomlplusplus }:
 
 python3.pkgs.toPythonModule (stdenv.mkDerivation {
@@ -8,8 +8,8 @@ python3.pkgs.toPythonModule (stdenv.mkDerivation {
   version = "0";
 
   src = lib.fileset.toSource {
-    root = ../ksu_daq_models;
-    fileset = ../ksu_daq_models;
+    root = ../.;
+    fileset = lib.fileset.unions [ ../CMakeLists.txt ../include ../src ../python ../tests ];
   };
 
   nativeBuildInputs = [ cmake python3 ];
@@ -59,7 +59,7 @@ python3.pkgs.toPythonModule (stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "ksu_daq's vehicle models and estimators, from Python";
+    description = "the device models and estimators, from Python";
     platforms = lib.platforms.linux;
   };
 })

@@ -17,10 +17,14 @@
     daq.url = "path:./software/daq";
     os.url = "path:./software/os";
     autonomy.url = "path:./software/autonomy";
+    devices = {
+      url = "path:./sim/devices";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     nixpkgs.follows = "daq/nixpkgs";
   };
 
-  outputs = { nixpkgs, can, vcu, daq, os, autonomy, ... }:
+  outputs = { nixpkgs, can, vcu, daq, os, autonomy, devices, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -51,6 +55,8 @@
         vcu-sil = vcu.packages.${system}.sil;
         vcu-sil-4wd_dti = vcu.packages.${system}."sil-4wd_dti";
         os-virtual = os.packages.${system}.virtual;
+        devices = devices.packages.${system}.default;
+        devices-python = devices.packages.${system}.python;
       } // prefixed "daq" daq.checks.${system}
         // prefixed "autonomy" autonomy.checks.${system};
 

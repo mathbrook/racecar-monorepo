@@ -26,15 +26,16 @@ stdenv.mkDerivation {
   pname = "vcu-sil-${vehicle}";
   version = "0";
 
-  # Rooted at firmware/ so lib/ksu-fw-common, a symlink to ../../common,
-  # resolves inside the source
+  # Rooted at the repo so lib/ksu-fw-common, a symlink to ../../common,
+  # and lib/ksu_devices, one to sim/devices, resolve inside the source
   src = lib.fileset.toSource {
-    root = ../..;
+    root = ../../..;
     fileset = lib.fileset.unions [
       ../include ../src ../sil ../lib ../keys/ota-dev.pub ../../common
+      ../../../sim/devices
     ];
   };
-  sourceRoot = "source/vcu";
+  sourceRoot = "source/firmware/vcu";
 
   buildPhase = ''
     runHook preBuild
@@ -50,9 +51,12 @@ stdenv.mkDerivation {
       -D${define} -DVCU_OTA_PUBLIC_KEY=$key
       -Iinclude -Isrc -I${car} -I${codec}/include
       ${lib.concatMapStringsSep " " (l: "-Ilib/${l}") libs}
+      -Ilib/ksu_devices/include
     )
 
-    sources=(src/*.cpp sil/sil_main.cpp)
+    # sim/devices (lib/ksu_devices): the models the SIL shares with the virtual car; its
+    # library.json says which sources PlatformIO takes
+    sources=(src/*.cpp sil/sil_main.cpp lib/ksu_devices/src/cascadia_cm.cpp lib/ksu_devices/src/acu.cpp)
     for l in ${lib.concatStringsSep " " libs}; do
       sources+=(lib/$l/*.c lib/$l/*.cpp)
     done

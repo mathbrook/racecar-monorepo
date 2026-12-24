@@ -20,6 +20,7 @@
       "inputs": {
         "can": "can",
         "daq": "daq",
+        "devices": "devices",
         "nixpkgs": "nixpkgs",
         "protos": "protos"
       },
@@ -259,6 +260,7 @@
         "autonomy_protos": "autonomy_protos",
         "autonomy_src": "autonomy_src",
         "can_pkg_flake": "can_pkg_flake",
+        "devices_src": "devices_src",
         "kms-vcu": "kms-vcu",
         "nixpkgs": "nixpkgs_5",
         "vcu_control_src": "vcu_control_src"
@@ -317,6 +319,50 @@
         "repo": "data_offload_app",
         "type": "github"
       }
+    },
+    "devices": {
+      "flake": false,
+      "locked": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "parent": [
+        "autonomy"
+      ]
+    },
+    "devices_2": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "path": "./sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "./sim/devices",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "devices_src": {
+      "flake": false,
+      "locked": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "parent": [
+        "daq"
+      ]
     },
     "flake-compat": {
       "locked": {
@@ -746,6 +792,7 @@
         "autonomy": "autonomy",
         "can": "can_2",
         "daq": "daq_2",
+        "devices": "devices_2",
         "nixpkgs": [
           "daq",
           "nixpkgs"

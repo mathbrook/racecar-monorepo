@@ -33,6 +33,14 @@
       flake = false;
     };
 
+    # The device models (Cascadia, ACU, the pack ...), the one emulation every simulation uses
+    # (protocols/DESIGN.md "One emulation per device"): built into the plant and the BMS sim from
+    # these sources
+    devices_src = {
+      url = "path:../../sim/devices";
+      flake = false;
+    };
+
     # kmslap's launch/traction controller, the one the VCU vendors (lib/vcu_control): the Pi's slip
     # control builds from the same source, not a copy
     vcu_control_src = {
@@ -41,7 +49,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, autonomy_src, autonomy_protos, vcu_control_src, ... }:
+  outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, autonomy_src, autonomy_protos, vcu_control_src, devices_src, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
@@ -61,6 +69,7 @@
             autonomySrc = autonomy_src;
             autonomyProtos = autonomy_protos;
             vcuControlSrc = vcu_control_src;
+            devicesSrc = devices_src;
             daqRev = self.shortRev or self.dirtyShortRev or "unknown";
             # The DBC is in this repo (protocols/can), so its revision is the repo's
             dbcRev = can_pkg_flake.shortRev or self.shortRev or self.dirtyShortRev or "unknown";
@@ -91,7 +100,6 @@
         inherit (pkgs) can_pkg foxglove-sdk;
         default = pkgs.ksu_daq.${defaultVehicle};
         ksu_daq = pkgs.ksu_daq.${defaultVehicle};
-        ksu_daq_models_py = pkgs.callPackage ./nix/ksu-daq-models-py.nix { };
         virtual-car = pkgs.callPackage ./nix/virtual-car.nix { ksu_daq = pkgs.ksu_daq.${defaultVehicle}; };
       }
       // nixpkgs.lib.mapAttrs' (vehicle: pkg: nixpkgs.lib.nameValuePair "ksu-can-${vehicle}" pkg) pkgs.ksu_can

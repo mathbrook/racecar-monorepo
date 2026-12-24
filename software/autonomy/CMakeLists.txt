@@ -58,6 +58,8 @@ target_link_libraries(ksu_autonomy_replay PRIVATE ksu_autonomy_core ksu_autonomy
 # car's parameters, the track, and SocketCAN. And protocols/can's codec for the frames.
 set(KSU_DAQ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../daq" CACHE PATH
   "software/daq: the path follower, vehicle parameters, tracks, plans and SocketCAN")
+set(KSU_DEVICES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../sim/devices" CACHE PATH
+  "sim/devices: the device models (here, the vehicle parameters)")
 set(KSU_CAN_CODEC_DIR "" CACHE PATH "protocols/can's C++ codec (nix build ./protocols/can#codec)")
 set(KSU_VEHICLE "rwd_emrax" CACHE STRING "The car: its CAN codec, lap plans and parameters")
 if(NOT KSU_CAN_CODEC_DIR)
@@ -69,10 +71,10 @@ find_package(tomlplusplus CONFIG REQUIRED)
 add_library(ksu_autonomy_daq STATIC
   ${KSU_DAQ_DIR}/ksu_daq_sim/src/plan_follower.cpp
   ${KSU_DAQ_DIR}/ksu_daq_sim/src/track.cpp
-  ${KSU_DAQ_DIR}/ksu_daq_models/src/vehicle_params.cpp
+  ${KSU_DEVICES_DIR}/src/vehicle_params.cpp
   ${KSU_DAQ_DIR}/ksu_daq_comms/src/socket_can.cpp)
 target_include_directories(ksu_autonomy_daq SYSTEM PUBLIC
-  ${KSU_DAQ_DIR}/ksu_daq_sim/include ${KSU_DAQ_DIR}/ksu_daq_models/include ${KSU_DAQ_DIR}/ksu_daq_comms/include)
+  ${KSU_DAQ_DIR}/ksu_daq_sim/include ${KSU_DEVICES_DIR}/include ${KSU_DAQ_DIR}/ksu_daq_comms/include)
 target_link_libraries(ksu_autonomy_daq PUBLIC spdlog::spdlog
   PRIVATE nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus)
 # daq's code, held to daq's standards

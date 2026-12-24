@@ -12,10 +12,11 @@
 // which the plant node sends on a virtual car.
 //
 // With --acu it also stands in for the ACU, for a VCU on the virtual car: the IMD and BMS
-// relays closed (0x06A) and precharge done (0x069), every 96 ms. Always healthy for now;
-// the shutdown circuit and precharge aren't modelled.
+// relays closed (0x06A) and precharge (0x069), every 96 ms, from the shared ACU model (sim/devices).
+// Always healthy and the tractive system always requested for now: no faults are injected.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
+#include "ksu_daq/models/acu.hpp"
 #include "ksu_daq/models/pack.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
 
@@ -94,7 +95,7 @@ void usage(const char* program, std::ostream& out) {
       << "      --cooling-sd F        cell cooling spread (default 0.10; from another pack)\n"
       << "      --soc-sd F            starting charge spread (default 0.002)\n"
       << "      --no-spread           identical cells: the pack is exactly kmslap's lumped one\n"
-      << "      --acu                 also be the ACU: relays closed, precharge done\n"
+      << "      --acu                 also be the ACU: relays closed, precharge, then online\n"
       << "  -h, --help                show this help\n";
 }
 
@@ -342,20 +343,30 @@ void send_summary(Bus& bus, const Pack& pack, bool with_soc) {
   }
 }
 
-// The ACU with nothing wrong: both shutdown relays closed, the IMD at its normal 10 Hz and
-// ~5%, precharge done
-void send_acu(Bus& bus) {
+// The ACU's two frames from the shared model (sim/devices Acu): the shutdown relays and the IMD,
+// and the precharge sequence
+void send_acu(Bus& bus, const ksu_daq::models::AcuOutputs& acu) {
   ksu::can::acu_shutdown_status s;
-  s.acu_imd_relay_state = true;
-  s.acu_bms_relay_state = true;
-  s.acu_imd_gpio_state = true;
-  s.acu_bms_gpio_state = true;
-  s.acu_imd_pwm_frequency = 10;
-  s.acu_imd_pwm_duty = 5;
+  s.acu_imd_relay_state = acu.imd_relay_closed;
+  s.acu_bms_relay_state = acu.bms_relay_closed;
+  s.acu_imd_gpio_state = acu.imd_gpio_ok;
+  s.acu_bms_gpio_state = acu.bms_gpio_ok;
+  s.acu_imd_pwm_frequency = acu.imd_pwm_hz;
+  s.acu_imd_pwm_duty = acu.imd_pwm_duty;
   bus.send(s);
   ksu::can::precharge_status p;
-  p.precharge_state = 2;  // online
+  p.precharge_state = static_cast<uint8_t>(acu.precharge_state);
+  p.precharge_errorCode = static_cast<uint8_t>(acu.error);
   bus.send(p);
+}
+
+// The accumulator's voltage at its terminals
+double pack_terminal_volts(const Pack& pack) {
+  double v = 0;
+  for (const auto& c : pack.cells()) {
+    v += pack.voltage(c);
+  }
+  return v;
 }
 
 void send_charge_limit(Bus& bus, const Pack& pack) {
@@ -475,6 +486,7 @@ int main(int argc, char** argv) {
   int64_t next = monotonic_ns();
   uint64_t tick = 0;
   int voltage_group = 0, temp_group = 0;
+  ksu_daq::models::Acu acu;
   int sig = 0;
   while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
     next += kTickNs;
@@ -486,8 +498,16 @@ int main(int argc, char** argv) {
     if (tick % 100 == 0) {
       send_charge_limit(bus, pack);
     }
-    if (o.acu && tick % 12 == 0) {
-      send_acu(bus);
+    if (o.acu) {
+      // Nothing is wrong and the tractive system is always requested, so the ACU precharges at
+      // start and then stays online; its model does the sequence
+      ksu_daq::models::AcuInputs in;
+      in.ts_request = true;
+      in.pack_v = pack_terminal_volts(pack);
+      acu.step(kTickNs / 1e9, in);
+      if (tick % 12 == 0) {
+        send_acu(bus, acu.out());
+      }
     }
     // Every cell frame once per kCellFramesTicks ticks, a few each tick
     const int frames = voltage_groups + temp_groups;

@@ -1,7 +1,9 @@
 // ksu_daq_plant: the car's physics for a virtual car, closing the loop over CAN. Runs
 // kmslap's double-track model (ksu_daq_sim's PlantModel) in real time, 5 steps of 0.2 ms
 // each millisecond:
-//   - in: the VCU's torque command to the inverter (Cascadia M192, on the inverter bus), or a
+//   - in: the VCU's command to the inverter (Cascadia M192, on the inverter bus), which the
+//     shared inverter model (sim/devices CascadiaCm: state machine, enable lockout, command
+//     timeout) turns into the torque delivered, or a
 //     gamepad's throttle through the VCU's pedal map when there's no VCU; the driver's
 //     steering and brake from the gamepad
 //   - out, at 100 Hz, as the car's own boards would send them: the inverter's motor speed, DC
@@ -21,6 +23,7 @@
 // The model has no sensor models: what goes out is exact, with only the frames' resolution.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
+#include "ksu_daq/models/cascadia_cm.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
 #include "ksu_daq/sim/dv_fault.hpp"
 #include "ksu_daq/sim/dv_hardware.hpp"
@@ -53,6 +56,7 @@
 #include <ctime>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <filesystem>
 #include <optional>
@@ -414,7 +418,7 @@ class CanOut {
   // With this, the wheel speeds and the VectorNav go out with its noise and bias
   void set_noise(ksu_daq::sim::StateSensorNoise noise) { noise_.emplace(std::move(noise)); }
 
-  void send(const PlantModel& m, const Signals& s, const Track& track) {
+  void send(const PlantModel& m, const Signals& s, const Track& track, const ksu_daq::models::CmOutputs& cm) {
     const auto& x = m.state();
     const auto& y = m.outputs();
 
@@ -431,6 +435,20 @@ class CanOut {
     ksu::can::M172_Torque_And_Timer_Info m172;
     m172.INV_Torque_Feedback = y[s.motor_torque];
     ::send(inv_, m172);
+    // The inverter's own state: the model's (the VSM, the enable lockout, its faults)
+    ksu::can::M170_Internal_States m170;
+    m170.INV_VSM_State = static_cast<uint8_t>(cm.vsm_state);
+    m170.INV_Inverter_State = cm.inverter_state;
+    m170.INV_Inverter_Enable_State = cm.enable_state;
+    m170.INV_Inverter_Enable_Lockout = cm.enable_lockout;
+    m170.INV_Direction_Command = cm.direction;
+    ::send(inv_, m170);
+    ksu::can::M171_Fault_Codes m171;
+    m171.INV_Run_Fault_Lo = cm.run_fault_lo;
+    m171.INV_Run_Fault_Hi = cm.run_fault_hi;
+    m171.INV_Post_Fault_Lo = cm.post_fault_lo;
+    m171.INV_Post_Fault_Hi = cm.post_fault_hi;
+    ::send(inv_, m171);
 #endif
 
     // Wheel speeds, rpm: the four frames share a layout
@@ -766,8 +784,12 @@ int main(int argc, char** argv) {
   spdlog::info("ksu_daq_plant: {} ({}) on {}, {} cones; CAN {} and {}; Foxglove {}:{}", plant->vehicle(),
                plant->generated_by(), track->name, track->cones.size(), o.inv, o.daq, o.host, o.port);
 
-  // The VCU's latest torque command, 0 unless it enables the inverter
-  std::atomic<double> vcu_torque{0};
+  // The inverter: the shared CM200DX model (sim/devices). The reader's thread hands it each M192
+  // the VCU sends; the loop steps it and takes the torque it delivers (0 until it's running)
+  ksu_daq::models::CascadiaCm cm;
+  std::mutex cm_mutex;
+  std::optional<ksu_daq::models::CmCommand> cm_pending;
+  double vcu_torque = 0;
   std::atomic<uint64_t> vcu_frames{0};
   // Its state machine from vcu_status (sent on every bus), -1 until heard
   std::atomic<int> vcu_state{-1};
@@ -792,7 +814,16 @@ int main(int argc, char** argv) {
     }
 #ifdef KSU_CAN_HAS_M192_Command_Message
     if (ksu::can::M192_Command_Message m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
-      vcu_torque.store(m.VCU_INV_Inverter_Enable ? m.VCU_INV_Torque_Command : 0.0);
+      ksu_daq::models::CmCommand c;
+      c.torque_nm = m.VCU_INV_Torque_Command;
+      c.torque_limit_nm = m.VCU_INV_Torque_Limit_Command;
+      c.enable = m.VCU_INV_Inverter_Enable;
+      c.direction = m.VCU_INV_Direction_Command;
+      c.counter = static_cast<uint8_t>(m.VCU_INV_Rolling_Counter);
+      {
+        const std::lock_guard lock(cm_mutex);
+        cm_pending = c;  // the latest one: a step takes one message
+      }
       vcu_frames.fetch_add(1);
     }
 #else
@@ -949,6 +980,19 @@ int main(int argc, char** argv) {
       next = monotonic_ns();  // behind by more than 10 ms: don't try to catch up
     }
 
+    // The inverter, a millisecond on: the command that came in, the bus it sees
+    {
+      std::optional<ksu_daq::models::CmCommand> command;
+      {
+        const std::lock_guard lock(cm_mutex);
+        command.swap(cm_pending);
+      }
+      ksu_daq::models::CmInputs cm_in;
+      cm_in.command = command ? &*command : nullptr;
+      cm_in.dc_bus_v = plant->state()[size_t(s->bus_v)];
+      vcu_torque = cm.step(1e-3, cm_in).torque_nm;
+    }
+
     // Inputs, held through the tick's steps
     auto& in = plant->inputs();
     double steer = 0, brake = 0, throttle = 0;
@@ -984,7 +1028,7 @@ int main(int argc, char** argv) {
     } else {
       in[size_t(s->steer)] = steer * kSteeringWheelMax / steer_ratio;
       in[size_t(s->brake_torque)] = brake * max_brake;
-      in[size_t(s->torque_cmd)] = o.torque_from_gamepad ? throttle * kPedalMapNm : vcu_torque.load();
+      in[size_t(s->torque_cmd)] = o.torque_from_gamepad ? throttle * kPedalMapNm : vcu_torque;
     }
 
     // Driving a VCU: the pedals go to it and the motor gets its torque. Until it's ready to
@@ -1012,7 +1056,7 @@ int main(int argc, char** argv) {
         brake = 0.6;
         in[size_t(s->brake_torque)] = ever_ready ? max_brake : 0;
       }
-      in[size_t(s->torque_cmd)] = vcu_torque.load();
+      in[size_t(s->torque_cmd)] = vcu_torque;
       if (tick % 10 == 0) {
         vcu_inputs->send(kSimDriverInputs, false, sim_driver_inputs(throttle, brake).data(), 8);
       }
@@ -1157,7 +1201,7 @@ int main(int argc, char** argv) {
     const auto& x = plant->state();
     const auto& y = plant->outputs();
     if (tick % 10 == 0) {
-      can_out.send(*plant, *s, *track);
+      can_out.send(*plant, *s, *track, cm.out());
       for (const size_t c : track->cones_touching(x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], 1.4, 0.7)) {
         cones_hit.insert(c);
       }

@@ -22,9 +22,16 @@
       url = "path:../daq";
       flake = false;
     };
+
+    # sim/devices: the device models, shared with every simulation; the driver builds the vehicle
+    # parameters from them
+    devices = {
+      url = "path:../../sim/devices";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, protos, can, daq, ... }:
+  outputs = { self, nixpkgs, protos, can, daq, devices, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
@@ -32,7 +39,7 @@
         mcap-cpp = final.callPackage ./nix/mcap-cpp.nix { };
         kalman = final.callPackage ./nix/kalman.nix { };
         ksu_autonomy = final.callPackage ./nix/ksu-autonomy.nix {
-          inherit protos daq;
+          inherit protos daq devices;
           revision = self.shortRev or self.dirtyShortRev or "unknown";
         };
       };

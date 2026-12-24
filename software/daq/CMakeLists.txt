@@ -72,7 +72,11 @@ install(TARGETS ksu_daq_bms_sim)
 
 include(CTest)
 
-add_subdirectory(ksu_daq_models)
+# The device models, shared with every simulation (sim/devices); their parity tests need daq's
+# kmslap vectors and parameters
+set(KSU_DEVICES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../sim/devices" CACHE PATH "sim/devices: the device models")
+set(KSU_DAQ_MODELS_DATA "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH "")
+add_subdirectory(${KSU_DEVICES_DIR} devices)
 
 # The virtual car: kmslap's double-track model as it exports it (CasADi-generated C), built
 # as kmslap builds it, without contracting a*b+c into FMAs, so it matches kmslap bit for bit

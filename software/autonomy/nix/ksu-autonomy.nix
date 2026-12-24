@@ -3,7 +3,7 @@
 { lib, stdenv, cmake, pkg-config, protobuf, cppzmq, zeromq, libsodium, spdlog, gtest, lz4, zstd, mcap-cpp, mcap-cli, jq
 , eigen, kalman
 , nlohmann_json, tomlplusplus, ksu_can_codec
-, protos, daq, revision ? "unknown" }:
+, protos, daq, devices, revision ? "unknown" }:
 
 stdenv.mkDerivation {
   pname = "ksu-autonomy";
@@ -28,6 +28,7 @@ stdenv.mkDerivation {
   cmakeFlags = [
     "-DKSU_AUTONOMY_PROTO_DIR=${protos}"
     "-DKSU_DAQ_DIR=${daq}"
+    "-DKSU_DEVICES_DIR=${devices}"
     "-DKSU_CAN_CODEC_DIR=${ksu_can_codec}"
     "-DKSU_AUTONOMY_REV=${revision}"
     "-DKSU_AUTONOMY_WERROR=ON"

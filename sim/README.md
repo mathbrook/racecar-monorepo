@@ -157,9 +157,20 @@ one (tried 2026-11-29), so it stays a novelty. Everything below is judged by aut
    failing on a VCU fault, a dropout, cones, or a lap time too far from kmslap's. Done.
 3. **Real device emulation instead of "always healthy"**: a Cascadia CM model (state machine,
    enable lockout, command timeout, rolling counter, faults: M170/M171) and an ACU model
-   (precharge, the shutdown circuit). The same behaviour is written three times today
-   (`firmware/vcu/lib/vcu_sim/sim_car.cpp`, `firmware/vcu/renode/fakecar.py`, the plant);
-   this is where `protocols/DESIGN.md`'s "one emulation per device" starts.
+   (precharge, the shutdown circuit), written once in `sim/devices` (`protocols/DESIGN.md`'s
+   "one emulation per device"). The plant and the BMS sim use them, and so does the VCU's
+   `sim_car.cpp` (opt in per test); `firmware/vcu/renode/fakecar.py` is still its own copy.
+   Done except that, and the Orion's frames and the DTI's drive enable, which have no model yet.
+
+   ```mermaid
+   flowchart LR
+       dev["sim/devices<br/>CascadiaCm, Acu, pack<br/>(C++ and Python)"]
+       dev -- "add_subdirectory<br/>(flake input devices_src)" --> plant["ksu_daq_plant<br/>M192 in, M170/M171 out"]
+       dev -- "same" --> bms["ksu_daq_bms_sim --acu<br/>0x69, 0x6A"]
+       dev -- "lib/ksu_devices symlink,<br/>library.json: PlatformIO native,<br/>the SIL's gcc" --> sim_car["vcu_sim sim_car.cpp<br/>(pio test, vcu-sil)"]
+       dev -- "driver: vehicle parameters" --> drv["ksu_autonomy_driver"]
+       dev -. "not yet" .-> fake["renode/fakecar.py"]
+   ```
 4. **A real controller**: slip-based traction control on the ceiling instead of a fixed
    240 N m, and the VCU's supervisor enforcing it. Done: `ksu_daq_control --controller slip`,
    the big sim's default (`--controller fixed` is the old behaviour).
@@ -263,6 +274,33 @@ step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
   hasn't run on the car.
 - Regression (default `--controller slip`): acceleration (`--smoke` and `--check`), skidpad,
   autocross, ebs-test and inspection pass, and one ac18 lap in 58-61 s (59.59 s, 0 cones).
+
+### 2026-12-23: step 3, one emulation per device
+
+- The models moved out of `software/daq/ksu_daq_models` to `sim/devices`: its own CMake project,
+  Nix flake (`nix flake check ./sim/devices`: the library, its tests, the Python module) and tests.
+  The C++ API and the Python module keep their names (`ksu_daq::models`, `ksu_daq_models`).
+  daq, the autonomy driver and the root flake take it as a path input (`devices_src` / `devices`);
+  daq's build runs the models' kmslap parity tests against its own `vehicle_params/` and
+  `tests/vectors/`, which stay with daq.
+- The plant: the VCU's M192 goes through `CascadiaCm` (VSM walk to Ready 0.25 s after the bus is
+  up, the enable lockout, the 999 ms command timeout), and the plant says M170/M171 with it.
+  The torque the plant gets is the model's, so a VCU that falls silent now loses its torque
+  after a second instead of holding the last command.
+- The BMS sim's `--acu` is the `Acu` model: precharge now takes about a second after start
+  (`precharge_state` 1, then 2) where it was online at once.
+- The VCU's `sim_car.cpp` builds the same sources: PlatformIO reaches them through
+  `firmware/vcu/lib/ksu_devices`, a symlink to `sim/devices` (as `ksu-fw-common` is one to
+  `firmware/common`), whose `library.json` takes only `cascadia_cm.cpp` and `acu.cpp`, and the
+  SIL's Nix build compiles those two files. `Car::inverter_model = true` makes a test's inverter
+  the model (two new tests in `test_powertrain`). Existing tests still send the inverter's
+  frames by hand; none had to change.
+- Left: `renode/fakecar.py` (its Python needs `.#python` built into the Renode tests'
+  environment), the Orion's frames and the DTI's drive enable, which have no model yet, and
+  `sim_car`'s ACU and BMS helpers.
+- Regression: `pio test -e native` 439 passed; acceleration `--smoke`, `--check` on acceleration,
+  skidpad, autocross, ebs-test and inspection, `--fault remote-stop`, and one ac18 lap in
+  59.59 s (as before), 0 cones.
 
 ### Found along the way
 

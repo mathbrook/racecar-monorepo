@@ -56,6 +56,18 @@
       },
       "parent": []
     },
+    "devices_src": {
+      "flake": false,
+      "locked": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "parent": []
+    },
     "flake-utils": {
       "inputs": {
         "systems": "systems"
@@ -143,6 +155,7 @@
         "autonomy_protos": "autonomy_protos",
         "autonomy_src": "autonomy_src",
         "can_pkg_flake": "can_pkg_flake",
+        "devices_src": "devices_src",
         "kms-vcu": "kms-vcu",
         "nixpkgs": "nixpkgs_3",
         "vcu_control_src": "vcu_control_src"

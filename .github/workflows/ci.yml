@@ -57,6 +57,7 @@ jobs:
               - '.github/workflows/_vcu.yml'
               - 'firmware/vcu/**'
               - 'firmware/common/**'
+              - 'sim/devices/**'
               - 'protocols/can/**'
             daq:
               - *ci
@@ -65,6 +66,7 @@ jobs:
               - 'protocols/can/**'
               - 'firmware/vcu/**'
               - 'firmware/common/**'
+              - 'sim/devices/**'
             os:
               - *ci
               - '.github/workflows/_os.yml'
@@ -73,6 +75,7 @@ jobs:
               - 'protocols/can/**'
               - 'firmware/vcu/**'
               - 'firmware/common/**'
+              - 'sim/devices/**'
             analysis:
               - *ci
               - '.github/workflows/_analysis.yml'
@@ -99,6 +102,7 @@ jobs:
               - 'protocols/autonomy/**'
               - 'protocols/can/**'
               - 'software/daq/**'
+              - 'sim/devices/**'
 
   can:
     needs: changes
