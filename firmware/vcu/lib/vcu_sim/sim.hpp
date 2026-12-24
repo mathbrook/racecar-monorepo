@@ -19,6 +19,9 @@ struct Bus {
   std::unique_ptr<CanRxQueue<CAN_RX_QUEUE_SIZE>> rx =
       std::make_unique<CanRxQueue<CAN_RX_QUEUE_SIZE>>();
   std::vector<can_message> tx; // everything the VCU has sent
+  // How many it has sent in all, so a reader can tell frames from before tx
+  // was cleared (the SIL does, each loop) from the ones it hasn't seen
+  uint64_t tx_total = 0;
 
   // A frame arriving on the bus (what the interrupt does on target)
   void inject(const can_message &msg) { rx->push(msg); }

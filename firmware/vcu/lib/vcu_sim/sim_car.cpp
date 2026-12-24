@@ -239,13 +239,22 @@ void Car::step_inverter_model() {
   // The newest M192 since the last step: the model takes one per step, as the
   // plant does
   ksu_daq::models::CmCommand command;
-  bool have = false;
+  bool have = false, clear = false;
   const auto &tx = inv().tx;
-  for (; inverter_cursor < tx.size(); inverter_cursor++) {
+  // tx may have been cleared since (the SIL does, each loop): take what is
+  // still there of what is new, by the bus's running total
+  const size_t unseen =
+      size_t(std::min<uint64_t>(inv().tx_total - inverter_cursor, tx.size()));
+  inverter_cursor = inv().tx_total;
+  for (size_t i = tx.size() - unseen; i < tx.size(); i++) {
     if (inverter_model_deaf)
       continue;
+    ksu::can::M193_Read_Write_Param_Command p;
+    if (tx[i].id == p.kId && from_frame(tx[i], p) &&
+        p.VCU_INV_Parameter_Address == 0x14 && p.VCU_INV_Parameter_Data == 0)
+      clear = true; // Clear Faults (5.6.2)
     ksu::can::M192_Command_Message m;
-    if (tx[inverter_cursor].id != m.kId || !from_frame(tx[inverter_cursor], m))
+    if (tx[i].id != m.kId || !from_frame(tx[i], m))
       continue;
     command.torque_nm = m.VCU_INV_Torque_Command;
     command.torque_limit_nm = m.VCU_INV_Torque_Limit_Command;
@@ -257,6 +266,7 @@ void Car::step_inverter_model() {
   ksu_daq::models::CmInputs in;
   in.command = have ? &command : nullptr;
   in.dc_bus_v = other.voltage.INV_DC_Bus_Voltage;
+  in.clear_faults = clear;
   const ksu_daq::models::CmOutputs &out = cascadia.step(0.001, in);
 
   if (!inverter_talking || sim::now() % 10 != 0)

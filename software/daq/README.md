@@ -89,6 +89,14 @@ CMake project, Nix flake, tests and Python module (`nix build ./sim/devices#pyth
 takes them as the flake input `devices_src` (`-DKSU_DEVICES_DIR`) and runs their kmslap parity
 tests against `vehicle_params/` and `tests/vectors/` here. The plant steps the inverter model
 with the VCU's M192 and says M170/M171 with it; the BMS sim's `--acu` is the ACU model.
+Things to know when running them apart:
+- The BMS sim's `--acu` precharges at start: `precharge_state` is 1 for about 1.3 s, then 2
+  (it was online at once). Start the VCU after it, or give it the time.
+- The inverter model is true to the CM: its enable lockout needs a disable (enable=0) before an
+  enable is taken. Restarting the plant while the VCU sits in Ready to Drive leaves the torque at
+  0 until the VCU sends a disabled command once (leaving Ready to Drive does).
+- A VCU silent for over 999 ms makes the model fault (Command Lost, 0x800, no torque); the
+  VCU's Clear Faults (M193, parameter 0x14 written 0, sent on entering TS enabled) clears it.
 
 Layout: `ksu_daq_core` (arguments, signals), `ksu_daq_comms` (SocketCAN, chrony),
 `ksu_daq_logging` (queue, MCAP recorder, Foxglove server), `ksu_daq_control` (the

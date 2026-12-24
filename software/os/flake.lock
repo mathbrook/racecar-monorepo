@@ -109,6 +109,7 @@
         "can_pkg_flake": [
           "can"
         ],
+        "devices_src": "devices_src",
         "kms-vcu": "kms-vcu",
         "nixpkgs": [
           "nixpkgs"
@@ -143,6 +144,20 @@
         "repo": "data_offload_app",
         "type": "github"
       }
+    },
+    "devices_src": {
+      "flake": false,
+      "locked": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
     },
     "flake-compat": {
       "locked": {

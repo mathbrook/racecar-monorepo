@@ -789,6 +789,7 @@ int main(int argc, char** argv) {
   ksu_daq::models::CascadiaCm cm;
   std::mutex cm_mutex;
   std::optional<ksu_daq::models::CmCommand> cm_pending;
+  std::atomic<bool> cm_clear_faults{false};  // M193: parameter 0x14 (Clear Faults) written 0
   double vcu_torque = 0;
   std::atomic<uint64_t> vcu_frames{0};
   // Its state machine from vcu_status (sent on every bus), -1 until heard
@@ -825,6 +826,12 @@ int main(int argc, char** argv) {
         cm_pending = c;  // the latest one: a step takes one message
       }
       vcu_frames.fetch_add(1);
+    }
+    // The VCU's Clear Faults (5.6.2): parameter 0x14 written 0, on entering TS enabled
+    if (ksu::can::M193_Read_Write_Param_Command m;
+        !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len) && m.VCU_INV_Parameter_Address == 0x14 &&
+        m.VCU_INV_Parameter_RW_Command == 1 && m.VCU_INV_Parameter_Data == 0) {
+      cm_clear_faults.store(true);
     }
 #else
     (void)f;
@@ -990,6 +997,7 @@ int main(int argc, char** argv) {
       ksu_daq::models::CmInputs cm_in;
       cm_in.command = command ? &*command : nullptr;
       cm_in.dc_bus_v = plant->state()[size_t(s->bus_v)];
+      cm_in.clear_faults = cm_clear_faults.exchange(false);
       vcu_torque = cm.step(1e-3, cm_in).torque_nm;
     }
 

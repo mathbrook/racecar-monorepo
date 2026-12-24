@@ -438,4 +438,53 @@ TEST_CASE("the CM200DX model that stops hearing the VCU faults, with no torque")
          ksu_daq::models::kRunFaultCommandLost) != 0);
   CHECK(car.inverter_state().torque_nm == 0);
 }
+
+TEST_CASE("the CM200DX model keeps up when the bus's tx is cleared each loop, "
+          "as the SIL does") {
+  using ksu_daq::models::CmVsm;
+  Car car;
+  car.inverter_model = true;
+  car.drive_to_ts_active();
+  car.set_hydraulic_brake(0.5);
+  car.dash_rtd_button(true);
+  // drive_to_rtd(), clearing tx after every tick
+  for (int i = 0; i < 3000 && car.vcu.get_current_state() != READY_TO_DRIVE; i++) {
+    car.tick();
+    sim::advance(1);
+    car.inv().tx.clear();
+  }
+  REQUIRE(car.vcu.get_current_state() == READY_TO_DRIVE);
+  car.dash_rtd_button(false);
+  car.set_brake(0);
+  car.set_throttle(0.5);
+  for (int i = 0; i < 500; i++) {
+    car.tick();
+    sim::advance(1);
+    car.inv().tx.clear();
+  }
+  CHECK(car.inverter_state().vsm_state == CmVsm::Running);
+  CHECK(car.inverter_state().torque_nm > 0);
+}
+
+TEST_CASE("the CM200DX model is cleared of its faults by the VCU's Clear "
+          "Faults and then runs again") {
+  using ksu_daq::models::CmVsm;
+  Car car;
+  car.inverter_model = true;
+  car.drive_to_rtd();
+  car.set_throttle(0.5);
+  car.run_for(300);
+  REQUIRE(car.inverter_state().vsm_state == CmVsm::Running);
+
+  // A stall of the VCU's commands past the timeout: Command Lost
+  car.inverter_model_deaf = true;
+  car.run_for(1200);
+  REQUIRE(car.inverter_state().faulted());
+  car.inverter_model_deaf = false;
+
+  // The VCU's Clear Faults (the Inverter's, as it sends on entering TS enabled)
+  car.inverter.send_clear_faults();
+  car.run_for(50);
+  CHECK(!car.inverter_state().faulted());
+}
 #endif

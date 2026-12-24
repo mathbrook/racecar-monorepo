@@ -104,10 +104,6 @@ struct Car : ResetFirst {
 
   // One pass of loop(), same order as main.cpp
   void tick() {
-#if VEHICLE_HAS_CASCADIA
-    if (inverter_model)
-      step_inverter_model();
-#endif
     repeat_status();
     pedals.update_travel(apps1_raw, apps2_raw, brake_raw, sim::now());
     pedals.update_steering(steering_raw);
@@ -117,6 +113,12 @@ struct Car : ResetFirst {
     state s = vcu.get_current_state();
     if (transitions.empty() || transitions.back().to != s)
       transitions.push_back({sim::now(), s});
+#if VEHICLE_HAS_CASCADIA
+    // After the VCU, so what it just sent is taken even if the caller clears
+    // tx before the next tick (the SIL does)
+    if (inverter_model)
+      step_inverter_model();
+#endif
   }
 
   // Run the loop at 1 kHz for `ms` of simulated time
@@ -304,7 +306,7 @@ private:
   void repeat_status();
 #if VEHICLE_HAS_CASCADIA
   void step_inverter_model();
-  size_t inverter_cursor = 0; // into inv().tx: what the model has taken
+  uint64_t inverter_cursor = 0; // of inv().tx_total: what the model has taken
 #endif
 #if VEHICLE_HAS_DTI
   struct HubState {

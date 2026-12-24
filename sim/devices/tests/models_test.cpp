@@ -197,7 +197,7 @@ void expect_close(double got, double want, int& exact, const std::string& contex
 TEST(WheelLoads, MatchesKmslap) {
   const auto all = load_vectors("wheel_loads", "vx,ax,ay,fz_fl,fz_fr,fz_rl,fz_rr");
   if (all.empty()) {
-    GTEST_SKIP() << "no wheel_loads vectors from kmslap";
+    GTEST_SKIP() << "no wheel_loads vectors from kmslap in KSU_DAQ_MODELS_DATA=\"" << KSU_DAQ_MODELS_DATA << "\" (they are software/daq's: its build runs this)";
   }
   for (const auto& v : all) {
     std::string error;
@@ -219,7 +219,7 @@ TEST(WheelLoads, MatchesKmslap) {
 TEST(Pack, SolveMatchesKmslap) {
   const auto all = load_vectors("pack_solve", "soc,temp_c,power_w,charge_peak,bus_v,current_a");
   if (all.empty()) {
-    GTEST_SKIP() << "no pack_solve vectors from kmslap";
+    GTEST_SKIP() << "no pack_solve vectors from kmslap in KSU_DAQ_MODELS_DATA=\"" << KSU_DAQ_MODELS_DATA << "\" (they are software/daq's: its build runs this)";
   }
   for (const auto& v : all) {
     std::string error;
@@ -243,7 +243,7 @@ TEST(Pack, StepMatchesKmslap) {
   const auto all = load_vectors(
     "pack_step", "soc,temp_c,current_a,dt,charge_peak_used,soc_next,temp_next,charge_peak_used_next");
   if (all.empty()) {
-    GTEST_SKIP() << "no pack_step vectors from kmslap";
+    GTEST_SKIP() << "no pack_step vectors from kmslap in KSU_DAQ_MODELS_DATA=\"" << KSU_DAQ_MODELS_DATA << "\" (they are software/daq's: its build runs this)";
   }
   for (const auto& v : all) {
     std::string error;

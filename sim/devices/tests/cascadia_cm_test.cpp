@@ -172,6 +172,24 @@ TEST(CascadiaCm, FaultClearRestartsTheVsm) {
   EXPECT_FALSE(q.cm.out().faulted());
 }
 
+// A VCU that stalled past the timeout, then restarts: it sends Clear Faults, then disable, then
+// enable. The plant does exactly this with the VCU's M193 and M192.
+TEST(CascadiaCm, VcuRestartAfterCommandLostRecovers) {
+  Rig r;
+  r.ready();
+  r.run(cmd(100, true), 0.5);
+  ASSERT_EQ(r.cm.out().vsm_state, CmVsm::Running);
+  for (int i = 0; i < 120; i++) r.tick();  // the VCU is silent for 1.2 s
+  ASSERT_EQ(r.cm.out().run_fault_lo, 0x800);
+  ASSERT_EQ(r.cm.out().torque_nm, 0);
+  r.tick(nullptr, true);  // Clear Faults
+  r.run(cmd(0, false), 0.5);  // the VCU commands disabled again: lockout off
+  EXPECT_EQ(r.cm.out().vsm_state, CmVsm::Ready);
+  EXPECT_FALSE(r.cm.out().enable_lockout);
+  r.run(cmd(100, true), 0.1);
+  EXPECT_EQ(r.cm.out().vsm_state, CmVsm::Running);
+  EXPECT_NEAR(r.cm.out().torque_nm, 100, 1e-9);
+}
 
 // Appendix D.2: Hardware Gate/Desaturation (0x00000100) can't be cleared with the Clear
 // Faults command (power cycle only)

@@ -283,11 +283,13 @@
           "os",
           "can"
         ],
+        "devices_src": "devices_src_2",
         "kms-vcu": "kms-vcu_2",
         "nixpkgs": [
           "os",
           "nixpkgs"
-        ]
+        ],
+        "vcu_control_src": "vcu_control_src_2"
       },
       "locked": {
         "path": "../daq",
@@ -362,6 +364,21 @@
       },
       "parent": [
         "daq"
+      ]
+    },
+    "devices_src_2": {
+      "flake": false,
+      "locked": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "parent": [
+        "os",
+        "data_acq"
       ]
     },
     "flake-compat": {
@@ -889,6 +906,21 @@
       },
       "parent": [
         "daq"
+      ]
+    },
+    "vcu_control_src_2": {
+      "flake": false,
+      "locked": {
+        "path": "../../firmware/vcu/lib/vcu_control",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../firmware/vcu/lib/vcu_control",
+        "type": "path"
+      },
+      "parent": [
+        "os",
+        "data_acq"
       ]
     }
   },
