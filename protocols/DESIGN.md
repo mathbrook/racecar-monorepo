@@ -294,8 +294,8 @@ written. For the Cascadia, the CM manual's command rules:
   M170).
 - **Direction change while enabled:** the inverter disables silently.
 - **Command lost:** RUN fault 0x800 when commands stop or the counter's debounce
-  reaches 20. Fault clearing (a write of 0 to parameter 20) is honoured only while
-  disabled.
+  reaches 20. Clear Faults (a write of 0 to parameter 20) clears them with no condition
+  on the inverter being disabled (5.6.2), all but the hardware gate fault (Appendix D.2).
 - **Its state machines:** the VSM states (start, precharge, wait, ready, running,
   fault, ...) and the inverter states.
 
