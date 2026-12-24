@@ -36,7 +36,7 @@ double pymod(double a, double b) {
 
 }  // namespace
 
-std::optional<Plan> Plan::load(const std::string& json_path, std::string& error) {
+std::optional<Plan> Plan::load(const std::string& json_path, std::string& error, bool with_line) {
   try {
     std::ifstream jin(json_path);
     if (!jin) {
@@ -45,10 +45,12 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
     }
     const auto j = nlohmann::json::parse(jin);
     Plan p;
-    p.length = j.at("plan").at("line_length_m").get<double>();
-    p.lap_time = j.at("plan").value("lap_time_s", 0.0);
-    p.closed = j.at("plan").value("closed", true);
-    p.s_finish = j.at("plan").value("s_finish", -1.0);
+    if (with_line) {
+      p.length = j.at("plan").at("line_length_m").get<double>();
+      p.lap_time = j.at("plan").value("lap_time_s", 0.0);
+      p.closed = j.at("plan").value("closed", true);
+      p.s_finish = j.at("plan").value("s_finish", -1.0);
+    }
     const auto& g = j.at("follower").at("gains");
     p.lateral = g.value("lateral", "lqr");
     if (p.lateral != "lqr" && p.lateral != "pid") {
@@ -78,6 +80,9 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
     if (p.lqr.size() != p.lqr_speeds.size() || p.lqr.front().size() != p.lqr_fracs.size()) {
       error = json_path + ": the LQR table doesn't match its speeds and fractions";
       return std::nullopt;
+    }
+    if (!with_line) {
+      return p;
     }
 
     std::string csv_path = json_path;

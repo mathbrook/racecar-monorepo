@@ -16,6 +16,8 @@
 #include <optional>
 #include <thread>
 
+#include "ksu/autonomy/v1/cones.pb.h"
+#include "ksu/autonomy/v1/path.pb.h"
 #include "ksu/autonomy/v1/state.pb.h"
 #include "ksu_autonomy/app.hpp"
 #include "ksu_autonomy/clock.hpp"
@@ -37,9 +39,13 @@ namespace {
 
 constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track FILE] [--plan FILE]
                            [--params FILE] [--laps N] [--for SEC] [--inspection]
-                           [--pub ENDPOINT] [--raw-pose]
+                           [--pub ENDPOINT] [--raw-pose] [--map [--perception ENDPOINT]]
 
   --can IF       the DAQ bus (default vcan_daq)
+  --map          drive a track it hasn't been given: map the cones the sensors report, plan the
+                 line as it goes, stop past the finish line it maps (autocross). --plan then
+                 gives only the follower's gains
+  --perception ENDPOINT  where the cone sensors publish (default ipc:///tmp/ksu_plant_perception)
   --inspection   the inspection mission (DO.1.3): sweep the steering and turn the drivetrain
                  slowly; no track, plan or parameters
   --track FILE   the track (default ac18): where its frame sits on the earth
@@ -55,6 +61,64 @@ using Clock = std::chrono::steady_clock;
 constexpr auto kStale = std::chrono::milliseconds(100);
 // How long the estimate may go without a position frame and still be driven on, s
 constexpr double kCoast = 0.5;
+
+constexpr const char* kConeTopics[] = {"perception/zed2i/cones", "perception/os1/cones"};
+
+ksu_autonomy::Colour to_colour(ksu::autonomy::v1::ConeColor c, bool& known) {
+  known = true;
+  switch (c) {
+    case ksu::autonomy::v1::CONE_COLOR_BLUE: return ksu_autonomy::Colour::kBlue;
+    case ksu::autonomy::v1::CONE_COLOR_YELLOW: return ksu_autonomy::Colour::kYellow;
+    case ksu::autonomy::v1::CONE_COLOR_ORANGE: return ksu_autonomy::Colour::kOrange;
+    case ksu::autonomy::v1::CONE_COLOR_ORANGE_LARGE: return ksu_autonomy::Colour::kOrangeLarge;
+    default: known = false; return ksu_autonomy::Colour::kBlue;
+  }
+}
+
+ksu::autonomy::v1::ConeColor to_proto(ksu_autonomy::Colour c) {
+  switch (c) {
+    case ksu_autonomy::Colour::kBlue: return ksu::autonomy::v1::CONE_COLOR_BLUE;
+    case ksu_autonomy::Colour::kYellow: return ksu::autonomy::v1::CONE_COLOR_YELLOW;
+    case ksu_autonomy::Colour::kOrange: return ksu::autonomy::v1::CONE_COLOR_ORANGE;
+    case ksu_autonomy::Colour::kOrangeLarge: return ksu::autonomy::v1::CONE_COLOR_ORANGE_LARGE;
+  }
+  return ksu::autonomy::v1::CONE_COLOR_UNSPECIFIED;
+}
+
+ksu::autonomy::v1::ConeMap to_message(const std::vector<ksu_autonomy::MapCone>& cones, uint32_t seq) {
+  ksu::autonomy::v1::ConeMap m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.mutable_header()->set_frame_id("map");
+  for (const auto& c : cones) {
+    auto* out = m.add_cones();
+    out->mutable_cone()->set_x(c.x);
+    out->mutable_cone()->set_y(c.y);
+    out->mutable_cone()->set_color(to_proto(c.colour));
+    out->mutable_cone()->set_confidence(float(c.colour_share));
+    out->set_observations(uint32_t(c.hits));
+    out->set_std_m(c.std_m);
+  }
+  return m;
+}
+
+ksu::autonomy::v1::PlannedPath to_message(const ksu_autonomy::PlannedLine& line, uint32_t seq) {
+  ksu::autonomy::v1::PlannedPath m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.mutable_header()->set_frame_id("map");
+  for (size_t i = 0; i < line.x.size(); ++i) {
+    auto* p = m.add_points();
+    p->set_x(line.x[i]);
+    p->set_y(line.y[i]);
+    p->set_heading(line.heading[i]);
+    p->set_curvature(line.curvature[i]);
+    p->set_speed(line.speed[i]);
+  }
+  m.set_s_finish(line.s_finish);
+  m.set_s_stop(line.s_stop);
+  return m;
+}
 
 ksu::autonomy::v1::StateEstimate to_message(const ksu_autonomy::StateEstimate& e, uint32_t seq) {
   ksu::autonomy::v1::StateEstimate m;
@@ -105,10 +169,13 @@ int main(int argc, char** argv) {
   double duration = 0;
   bool inspection = false;
   std::string pub_endpoint;
-  bool raw_pose = false;
+  bool raw_pose = false, map = false;
+  std::string perception_endpoint;
   try {
-    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for", "pub"},
-              {"help", "inspection", "raw-pose"});
+    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for", "pub", "perception"},
+              {"help", "inspection", "raw-pose", "map"});
+    map = args.has("map");
+    perception_endpoint = args.get("perception", "ipc:///tmp/ksu_plant_perception");
     inspection = args.has("inspection");
     if (args.has("help") || !args.positional().empty()) {
       std::cerr << kUsage;
@@ -130,29 +197,39 @@ int main(int argc, char** argv) {
   std::string error;
   std::optional<ksu_daq::sim::Track> track;
   std::optional<Driver> driver;
+  std::optional<MappedDriver> mapped;
   InspectionDriver inspector;
   double tire_radius = 0.229;
   if (!inspection) {
+    // Where the frame sits on the earth comes from the track's file; its cones aren't used
     track = ksu_daq::sim::Track::load(track_path, error);
-    auto plan = ksu_daq::sim::Plan::load(plan_path, error);
+    auto plan = ksu_daq::sim::Plan::load(plan_path, error, !map);
     const auto params = ksu_daq::models::VehicleParams::load(params_path, error);
     if (!track || !plan || !params) {
       spdlog::critical("{}", error);
       return 1;
     }
     const auto* ratio = params->find("steer_ratio");
-    auto follower = ksu_daq::sim::PlanFollower::create(std::move(*plan), *params, error);
-    if (!follower || ratio == nullptr) {
-      spdlog::critical("{}", ratio == nullptr ? "the car's parameters have no steer_ratio" : error);
-      return 1;
-    }
     const auto* tire = params->find("tire_radius");
-    if (tire == nullptr) {
-      spdlog::critical("the car's parameters have no tire_radius");
+    if (ratio == nullptr || tire == nullptr) {
+      spdlog::critical("the car's parameters have no {}", ratio == nullptr ? "steer_ratio" : "tire_radius");
       return 1;
     }
     tire_radius = tire->value;
-    driver.emplace(std::move(*follower), ratio->value, laps);
+    if (map) {
+      mapped = MappedDriver::create(std::move(*plan), *params, error);
+      if (!mapped) {
+        spdlog::critical("{}", error);
+        return 1;
+      }
+    } else {
+      auto follower = ksu_daq::sim::PlanFollower::create(std::move(*plan), *params, error);
+      if (!follower) {
+        spdlog::critical("{}", error);
+        return 1;
+      }
+      driver.emplace(std::move(*follower), ratio->value, laps);
+    }
   }
 
   install_stop_handlers();
@@ -212,16 +289,24 @@ int main(int argc, char** argv) {
   if (inspection) {
     spdlog::info("ksu_autonomy_driver on {}: the inspection's sweep", can_if);
   } else {
-    spdlog::info("ksu_autonomy_driver on {}: {} ({} laps), {}; the car's pose from {}, the estimate on {}",
-                 can_if, plan_path, laps, track->name,
-                 raw_pose ? "the VectorNav as it is" : "its own estimate", pub_endpoint);
+    spdlog::info("ksu_autonomy_driver on {}: {}, {}; the car's pose from {}, the estimate on {}", can_if,
+                 map ? "mapping the cones from " + perception_endpoint + " and planning as it goes"
+                     : plan_path + " (" + std::to_string(laps) + " laps)",
+                 track->name, raw_pose ? "the VectorNav as it is" : "its own estimate", pub_endpoint);
   }
 
   static constexpr const char* kStatus[] = {"off",      "ready", "driving", "emergency",
                                             "finished", "?",     "?",       "?"};
   zmq::context_t zmq_context;
   Publisher publisher(zmq_context, pub_endpoint);
-  uint32_t seq = 0;
+  std::optional<Subscriber> perception;
+  if (mapped) {
+    perception.emplace(zmq_context, std::vector<std::string>{perception_endpoint},
+                       std::vector<std::string>(std::begin(kConeTopics), std::end(kConeTopics)));
+  }
+  PoseHistory history;
+  auto next_map_at = Clock::now();
+  uint32_t seq = 0, map_seq = 0, path_seq = 0;
   const auto start = Clock::now();
   auto next = start;
   int last_status = -1;
@@ -261,11 +346,61 @@ int main(int argc, char** argv) {
 
     const double t = std::chrono::duration<double>(now - start).count();
     DriveCommand cmd;
-    if (!driver) {
+    if (inspection) {
       cmd = inspector.step(t, drives, rear_rpm);
       if (drives && ++status_ticks % 200 == 0) {
         spdlog::info("sweeping: {:.1f} N m at {:.0f} rpm, {:.1f} deg", cmd.torque_nm, rear_rpm,
                      cmd.steer_deg);
+      }
+    } else if (mapped) {
+      const auto obs = raw_pose ? to_track_frame(vn, track->origin_lat, track->origin_lon) : to_obs(estimate);
+      if (ready) {
+        publisher.publish("state/estimate", to_message(estimate, seq++));
+        history.add(now_ns(), {estimate.x, estimate.y, estimate.yaw, estimate.x_std, estimate.y_std,
+                               estimate.yaw_std});
+        // Every scan the sensors have sent, put where the car was when it was made
+        for (int n = 0; n < 100; ++n) {
+          const auto envelope = perception->receive(std::chrono::milliseconds(0));
+          if (!envelope) {
+            break;
+          }
+          ksu::autonomy::v1::ConeArray scan;
+          Pose pose;
+          if (!scan.ParseFromString(envelope->bytes) || !history.at(scan.header().stamp_ns(), pose)) {
+            continue;
+          }
+          std::vector<Detection> detections;
+          for (const auto& c : scan.cones()) {
+            bool known = false;
+            const Colour colour = to_colour(c.color(), known);
+            if (known) {
+              detections.push_back({c.x(), c.y(), colour, c.confidence()});
+            }
+          }
+          mapped->mapper().update(scan.header().stamp_ns(), pose, detections);
+        }
+      }
+      cmd = mapped->step(t, drives, obs);
+      if (mapped->replanned()) {
+        publisher.publish("planner/path", to_message(mapped->line(), path_seq++));
+      }
+      if (ready && now >= next_map_at) {
+        next_map_at = now + std::chrono::milliseconds(500);
+        publisher.publish("map/cones", to_message(mapped->mapper().cones(), map_seq++));
+      }
+      if (mapped->finished() && !was_finished) {
+        spdlog::info("past the finish and stopped: the mission's done");
+        was_finished = true;
+      }
+      if (drives && ++status_ticks % 200 == 0) {
+        const auto& f = mapped->follower();
+        const auto& line = mapped->line();
+        spdlog::info(
+            "{} cones mapped, line {:.0f} m to {}, {:.1f} m/s (plan {:.1f}), off the line {:.2f} m: {:.0f} N m, "
+            "{:.1f} deg, {:.0f} bar",
+            mapped->mapper().cones().size(), line.s.empty() ? 0.0 : line.s.back(),
+            line.s_finish >= 0 ? "the finish" : "its end", obs.vx, f.plan().v[f.index()], f.lateral_error(),
+            cmd.torque_nm, cmd.steer_deg, cmd.brake_bar);
       }
     } else {
       const auto obs = raw_pose ? to_track_frame(vn, track->origin_lat, track->origin_lon) : to_obs(estimate);
