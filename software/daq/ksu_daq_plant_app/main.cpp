@@ -173,7 +173,8 @@ void usage(const char* program, std::ostream& out) {
       << "      --plant FILE          the plant layout (default the " KSU_VEHICLE " build's)\n"
       << "      --params FILE         vehicle parameters (steering ratio, brakes)\n"
       << "      --tire-scale X        the plant's grip scale on the tyre table (its own: 0.6 on the EMRAX car); lower\n"
-      << "                            to see traction control work (a test knob, not the car's)\n"      << "      --track FILE          (default ac18)\n"
+      << "                            to see traction control work (a test knob, not the car's)\n"
+      << "      --track FILE          (default ac18)\n"
       << "      --host ADDR           Foxglove server address (default 0.0.0.0)\n"
       << "  -p, --port PORT           Foxglove server port (default 8770)\n"
       << "  -h, --help                show this help\n";

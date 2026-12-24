@@ -30,7 +30,6 @@
 #include <ctime>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -48,6 +47,7 @@ struct Options {
   bool slip = false;  // --controller slip; else fixed
   std::string params = std::string(KSU_DAQ_SHARE_DIR) + "/vehicle_params/" KSU_VEHICLE ".toml";
   double ceiling_nm = 240;
+  bool ceiling_given = false;  // --ceiling: only the fixed controller takes it
   bool engage = true;
   unsigned rate_hz = 100;
   int rt_priority = 0;
@@ -105,6 +105,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         o.interface = optarg;
         break;
       case Ceiling:
+        o.ceiling_given = true;
         if (!parse(optarg, o.ceiling_nm) || o.ceiling_nm < 0 || o.ceiling_nm > 6553.5) {
           return fail("--ceiling takes newton-meters, 0 to 6553.5");
         }
@@ -164,8 +165,8 @@ int64_t monotonic_ns() {
   return int64_t{ts.tv_sec} * 1'000'000'000 + ts.tv_nsec;
 }
 
-// For the controller's freshness checks: wraps every 49 days, which the unsigned differences take in stride
-uint32_t now_ms() { return static_cast<uint32_t>(monotonic_ns() / 1'000'000); }
+// For the controller's freshness checks: wraps every 71 minutes, which the unsigned differences take in stride
+uint32_t now_us() { return static_cast<uint32_t>(monotonic_ns() / 1'000); }
 
 timespec to_timespec(int64_t ns) {
   return {static_cast<time_t>(ns / 1'000'000'000), static_cast<long>(ns % 1'000'000'000)};
@@ -182,10 +183,9 @@ int main(int argc, char** argv) {
     return exit_code;
   }
   const Options o = *options;
-  // The slip controller's car model, from the vehicle's parameters. It is fed from the reader's thread and
-  // stepped by the control loop, under a lock held for a few microseconds
+  // The slip controller's car model, from the vehicle's parameters. The reader's thread feeds it and the
+  // control loop steps it, with no lock between them: the SCHED_FIFO loop never waits for the reader
   std::unique_ptr<SlipController> slip;
-  std::mutex slip_lock;
   if (o.slip) {
     std::string error;
     const auto params = ksu_daq::models::VehicleParams::load(o.params, error);
@@ -195,6 +195,15 @@ int main(int argc, char** argv) {
     if (!slip) {
       spdlog::critical("--controller slip: {}", error);
       return 1;
+    }
+    if (o.ceiling_given) {
+      spdlog::warn("--ceiling {} is ignored by --controller slip (the ceiling is the controller's, or the VCU's maximum)",
+                   o.ceiling_nm);
+    }
+    if (!SlipController::sees_motor()) {
+      spdlog::warn("this build's CAN has no inverter motor speed (M165): --controller slip will never control, the "
+                   "ceiling stays {} Nm",
+                   SlipController::kMaxCeilingNm);
     }
     spdlog::info("ksu_daq_control on {}: slip control ({}), {}, {} Hz", o.interface, o.params,
                  o.engage ? "asking for control" : "not asking for control", o.rate_hz);
@@ -212,9 +221,8 @@ int main(int argc, char** argv) {
   std::atomic<uint64_t> status_raw{0};
   std::atomic<uint64_t> status_frames{0};
   SocketCanReader reader(o.interface, [&](const CanFrame& frame) {
-    if (slip && !frame.extended) {
-      const std::lock_guard lock(slip_lock);
-      slip->on_frame(frame.id, frame.data.data(), frame.len, now_ms());
+    if (slip && !frame.extended && SlipController::wants(frame.id)) {
+      slip->on_frame(frame.id, frame.data.data(), frame.len, now_us());
     }
     if (!frame.extended && frame.id == vcu_pi_status_id() && frame.len == 8) {
       uint64_t raw = 0;
@@ -235,6 +243,7 @@ int main(int argc, char** argv) {
   } summary;
   // ...and for the log while it is taking torque away
   std::atomic<uint64_t> reducing{0};
+  std::atomic<uint8_t> reasons{0};  // why it isn't controlling, for the log (SlipController::Reason)
   std::atomic<float> last_ceiling_nm{0}, last_slip{0};
 
   std::jthread control([&](std::stop_token stop) {
@@ -277,11 +286,8 @@ int main(int argc, char** argv) {
     while (!stop.stop_requested()) {
       wait_for_period();
       if (slip) {
-        SlipController::Result r;
-        {
-          const std::lock_guard lock(slip_lock);
-          r = slip->step(now_ms());
-        }
+        const SlipController::Result r = slip->step(now_us());
+        reasons.store(r.reasons, std::memory_order_relaxed);
         ceiling_nm = r.ceiling_nm;
         ++summary.sent;
         if (r.reducing) {
@@ -323,6 +329,7 @@ int main(int argc, char** argv) {
   auto next_stats = std::chrono::steady_clock::now() + o.stats_interval;
   auto next_reducing_log = std::chrono::steady_clock::now();
   uint64_t reducing_logged = 0;
+  uint8_t reasons_logged = 0;
   int sig = 0;
   while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(100))) == 0) {
     const auto now = std::chrono::steady_clock::now();
@@ -359,6 +366,26 @@ int main(int argc, char** argv) {
     }
     if (sending) {
       failed_seen = sender.failed();
+    }
+
+    // Why it isn't controlling, when that changes. A gear ratio fault stays until the inputs drop out and
+    // return, or the process restarts: the VCU's TC keeps its own until it is chosen again
+    if (slip) {
+      const uint8_t now_reasons = reasons.load(std::memory_order_relaxed);
+      if (now_reasons != reasons_logged) {
+        if (now_reasons == 0) {
+          spdlog::info("slip control: controlling");
+        } else if (now_reasons & SlipController::kGearRatio) {
+          spdlog::error(
+            "slip control: the motor and wheel speeds disagree with the final drive; the ceiling stays at the "
+            "maximum until its inputs drop out and return");
+        } else {
+          spdlog::info("slip control: not controlling (reasons {:#x}: 1 no VectorNav, 2 no motor speed, 4 no "
+                       "vcu_pi_status)",
+                       now_reasons);
+        }
+        reasons_logged = now_reasons;
+      }
     }
 
     // While traction control takes torque away: once a second, what it did in it

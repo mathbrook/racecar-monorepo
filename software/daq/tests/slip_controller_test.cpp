@@ -12,8 +12,6 @@
 
 using ksu_daq::control::SlipController;
 
-#ifdef KSU_CAN_HAS_M165_Motor_Position_Info
-
 namespace {
 
 constexpr double kTyreRadius = 0.229;  // vehicle_params/rwd_emrax.toml
@@ -50,12 +48,14 @@ class Car {
     ksu::can::an1_rr_wheelspeed rr;
     rr.wheel_rpm = uint16_t(std::lround(rear_rpm));
     send(rr);
+#ifdef KSU_CAN_HAS_M165_Motor_Position_Info
     ksu::can::M165_Motor_Position_Info motor;
     motor.INV_Motor_Speed = std::lround(rear_rpm * motor_ratio);
     send(motor);
     ksu::can::M172_Torque_And_Timer_Info torque;
     torque.INV_Torque_Feedback = driver_nm;
     send(torque);
+#endif
     if (vectornav) {
       ksu::can::vectornav_velocity velocity;
       velocity.vn_v_n = kSpeed * 0.6;
@@ -70,26 +70,57 @@ class Car {
       s.vcu_pi_driver_torque = driver_nm;
       send(s);
     }
-    now_ms += 10;
-    return controller->step(now_ms);
+    now_us += next_step_us();
+    return controller->step(now_us);
   }
 
   template <typename M>
   void send(M message) {
     uint8_t data[8] = {};
     const uint8_t len = message.encode(data);
-    EXPECT_TRUE(controller->on_frame(M::kId, data, len, now_ms));
+    EXPECT_TRUE(controller->on_frame(M::kId, data, len, now_us));
   }
 
   std::unique_ptr<SlipController> controller;
-  uint32_t now_ms = 1000;
+  uint32_t now_us = 1000000;
+  // Each tick lasts this long: 10 ms, or jittered between 9.6 and 10.4 ms
+  bool jitter = false;
+  uint32_t next_step_us() {
+    if (!jitter) {
+      return 10000;
+    }
+    rng_ = rng_ * 1664525u + 1013904223u;
+    return 9600 + (rng_ >> 8) % 801;
+  }
   double motor_ratio = kFinalDrive;  // motor revs per rear wheel rev, as the motor reports them
 
  private:
   std::string error_;
+  uint32_t rng_ = 12345;
 };
 
 }  // namespace
+
+#ifdef KSU_CAN_HAS_M165_Motor_Position_Info
+
+TEST(SlipController, ControlStepRunsEveryPeriodWhateverTheJitter) {
+  // Ticks 9.6 to 10.4 ms apart, a 10 ms period: vcu_control gates its control step on the time, so on
+  // the loop's clock every tick that came a little early would skip it. 12% slip, just over the target:
+  // the PI's scale falls a little every control step, so a step skipped is a tick it didn't fall
+  Car car;
+  car.jitter = true;
+  for (int i = 0; i < 100; ++i) {
+    car.tick(0.12);
+  }
+  float last = car.tick(0.12).scale;
+  int fell = 0;
+  for (int i = 0; i < 100; ++i) {
+    const float scale = car.tick(0.12).scale;
+    fell += scale < last - 1e-7f;
+    last = scale;
+  }
+  EXPECT_GE(fell, 98);
+}
 
 TEST(SlipController, TakesNothingAwayWhileTheWheelsRoll) {
   Car car;
@@ -186,7 +217,28 @@ TEST(SlipController, WrongFinalDriveTakesItOut) {
   EXPECT_EQ(r.ceiling_nm, SlipController::kMaxCeilingNm);
 }
 
+#else  // no M165: a build for a car without the Cascadia's frames
+
+TEST(SlipController, HoldsTheMaximumWithoutTheMotorSpeed) {
+  // Everything else the controller needs is there, the motor's speed can't be: it never controls
+  EXPECT_FALSE(SlipController::sees_motor());
+  Car car;
+  SlipController::Result r;
+  for (int i = 0; i < 300; ++i) {
+    r = car.tick(0.3);
+    EXPECT_FALSE(r.reducing) << i;
+    EXPECT_EQ(r.ceiling_nm, SlipController::kMaxCeilingNm) << i;
+  }
+  EXPECT_TRUE(r.reasons & SlipController::kNoMotorSpeed);
+}
+
 #endif  // KSU_CAN_HAS_M165_Motor_Position_Info
+
+TEST(SlipController, WantsOnlyItsFrames) {
+  EXPECT_TRUE(SlipController::wants(ksu::can::vectornav_velocity::kId));
+  EXPECT_TRUE(SlipController::wants(ksu::can::vcu_pi_status::kId));
+  EXPECT_FALSE(SlipController::wants(0x7FF));
+}
 
 TEST(SlipController, IgnoresOtherFrames) {
   std::string error;

@@ -17,8 +17,7 @@
 // a fault, or no slip to control. The VCU commands min(driver, ceiling), so the worst it can
 // do is the VCU's own behaviour.
 //
-// Not thread safe: a caller feeding it from the CAN thread and stepping it from the control
-// loop holds a lock around both.
+// One thread feeds it (on_frame) and one steps it, without a lock between them: per-signal atomics.
 
 #include <cstdint>
 #include <memory>
@@ -41,9 +40,17 @@ class SlipController {
   // The most the VCU takes (its MAX_TORQUE_LIMIT_NM): the ceiling that takes no torque away
   static constexpr double kMaxCeilingNm = 240;
 
-  // A frame from the DAQ bus (11-bit IDs), at now_ms (any monotonic clock). Returns whether
-  // it is one the controller uses; anything else is ignored
-  bool on_frame(uint32_t id, const uint8_t* data, uint8_t len, uint32_t now_ms);
+  // Whether the controller uses frames with this (11-bit) ID: a cheap test before decoding
+  static bool wants(uint32_t id);
+  // Whether this build's CAN has the inverter frames it needs (the motor's speed). Without, it
+  // never controls: the ceiling stays at the maximum
+  static bool sees_motor();
+
+  // A frame from the DAQ bus (11-bit IDs), at now_us (a monotonic clock in microseconds, wrapping
+  // at 2^32 is fine). Returns whether it is one the controller uses; anything else is ignored.
+  // Callable from one thread (the CAN reader) while another calls step(), with no lock: the
+  // control loop never waits for the reader
+  bool on_frame(uint32_t id, const uint8_t* data, uint8_t len, uint32_t now_us);
 
   // Why it isn't controlling (bits)
   enum Reason : uint8_t {
@@ -62,8 +69,10 @@ class SlipController {
     float speed = 0;        // its ground speed estimate, m/s
   };
 
-  // Every period: the ceiling for the next frame
-  Result step(uint32_t now_ms);
+  // Every period: the ceiling for the next frame, at now_us on the same clock. The controller runs on
+  // its own clock, a period on per step, so a loop that wakes 9.6 ms after the last (10 ms period)
+  // still gets a control step every time
+  Result step(uint32_t now_us);
 
  private:
   struct Impl;

@@ -2,6 +2,8 @@
 
 #include <vcu_control.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -23,7 +25,8 @@ constexpr double kRotorInertia = 0.0421;
 
 // The VCU's configuration in slip mode (firmware/vcu/src/traction_control.cpp, kmslap's
 // FirmwareController.config() with the sweeps behind it), with the car's numbers from the
-// vehicle's parameters instead of the VCU's headers. Keep the tuning in step with the VCU's
+// vehicle's parameters instead of the VCU's headers. The tuning is a copy of the VCU's: when one changes,
+// change the other (firmware/vcu/src/traction_control.cpp has the same note)
 bool config(const models::VehicleParams& params, uint32_t period_us, vcu_config_t& c, std::string& error) {
   const auto car = [&](const char* name, double& out) {
     const auto* p = params.find(name);
@@ -99,6 +102,29 @@ bool config(const models::VehicleParams& params, uint32_t period_us, vcu_config_
 
 }  // namespace
 
+namespace {
+
+// One input as the CAN thread leaves it for the control loop: the latest value, when it came, and
+// a count of frames so the loop can tell a new one. The reader writes (one thread), the control
+// loop reads, neither waits for the other; signals are independent, so no one needs a consistent set
+struct Signal {
+  std::atomic<float> value{0};
+  std::atomic<uint32_t> at_us{0};
+  std::atomic<uint32_t> frames{0};
+
+  void put(float v, uint32_t now_us) {
+    value.store(v, std::memory_order_relaxed);
+    at_us.store(now_us, std::memory_order_relaxed);
+    frames.fetch_add(1, std::memory_order_release);
+  }
+  bool heard() const { return frames.load(std::memory_order_acquire) != 0; }
+  bool fresh(uint32_t now_us, uint32_t timeout_ms) const {
+    return heard() && now_us - at_us.load(std::memory_order_relaxed) <= timeout_ms * 1000u;
+  }
+};
+
+}  // namespace
+
 struct SlipController::Impl {
   vcu_config_t cfg{};
   // The controller's state, its size known only to vcu_control.cpp; max_align_t for alignment
@@ -108,18 +134,20 @@ struct SlipController::Impl {
   bool started = false;  // the controller was set up at least once (out.learned is then what it learned)
   bool running = false;  // ...and has been stepping since its inputs last came back
 
-  bool vn_heard = false, motor_heard = false, status_heard = false;
-  uint32_t vn_at = 0, motor_at = 0, status_at = 0;
-
-  static bool fresh(bool heard, uint32_t at, uint32_t now, uint32_t timeout) { return heard && now - at <= timeout; }
+  // Written by the CAN thread
+  Signal wheel[4], vn_velocity, vn_accel, motor_rpm, motor_torque, driver_torque;
+  // Control loop only: the frame counts it has taken in, and its clock
+  uint32_t wheel_seen[4] = {}, vn_seen = 0, motor_rpm_seen = 0, motor_torque_seen = 0;
+  // The controller's own clock: one control period on each step, however the loop's timer jittered
+  // (a step 9.6 ms after the last would otherwise miss vcu_control's gate, now >= next control)
+  uint32_t clock_us = 0, last_real_us = 0;
 
   // The controller's ground speed starts at 0 and takes the VectorNav's 20% a frame: started
   // while moving, its first control periods would see the wheels racing the "ground" and cut the
   // torque. So it hears the latest inputs 40 times in a few microseconds first (no control
   // period passes, so no PI ticks, and no time to integrate acceleration), then steps from there
-  void start(uint32_t now_ms) {
+  void start(uint32_t now_us) {
     constexpr uint32_t kPrerollSteps = 40;
-    const uint32_t now_us = now_ms * 1000u;
     const uint32_t t0 = now_us - cfg.control_period_us - 100;
     // What it learned (radii, accel bias) carries over a gap in its inputs
     vcu_init(state.data(), &cfg, started ? &out.learned : nullptr, t0);
@@ -141,11 +169,42 @@ struct SlipController::Impl {
     }
     // The first of them ran a control period against a speed of 0, but the real step that follows is
     // a whole period on: it runs control again, with the speed the controller has by now
+    clock_us = t0 + 100;  // the step that follows adds a period
+    last_real_us = now_us;
+  }
+
+  // The latest inputs into in, flagged new where a frame came since the last step
+  void take_inputs() {
+    for (int w = 0; w < 4; ++w) {
+      in.ws_rpm[w] = wheel[w].value.load(std::memory_order_relaxed);
+      const uint32_t n = wheel[w].frames.load(std::memory_order_acquire);
+      in.ws_rpm_new[w] = n != wheel_seen[w];
+      wheel_seen[w] = n;
+    }
+    const auto take = [](const Signal& s, uint32_t& seen, float& value, uint8_t& is_new) {
+      value = s.value.load(std::memory_order_relaxed);
+      const uint32_t n = s.frames.load(std::memory_order_acquire);
+      is_new = n != seen;
+      seen = n;
+    };
+    take(vn_velocity, vn_seen, in.vn_vel_x, in.vn_new);
+    take(motor_rpm, motor_rpm_seen, in.motor_rpm, in.motor_rpm_new);
+    take(motor_torque, motor_torque_seen, in.motor_torque_fb, in.motor_torque_new);
+    in.vn_accel_x = vn_accel.value.load(std::memory_order_relaxed);
+    in.driver_torque_nm = driver_torque.value.load(std::memory_order_relaxed);
   }
 };
 
 SlipController::SlipController(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 SlipController::~SlipController() = default;
+
+bool SlipController::sees_motor() {
+#ifdef KSU_CAN_HAS_M165_Motor_Position_Info
+  return true;
+#else
+  return false;
+#endif
+}
 
 std::unique_ptr<SlipController> SlipController::create(const models::VehicleParams& params, uint32_t period_us,
                                                        std::string& error) {
@@ -157,12 +216,30 @@ std::unique_ptr<SlipController> SlipController::create(const models::VehiclePara
   return std::unique_ptr<SlipController>(new SlipController(std::move(impl)));
 }
 
-bool SlipController::on_frame(uint32_t id, const uint8_t* data, uint8_t len, uint32_t now_ms) {
+bool SlipController::wants(uint32_t id) {
+  switch (id) {
+    case ksu::can::an1_fl_wheelspeed::kId:
+    case ksu::can::an1_fr_wheelspeed::kId:
+    case ksu::can::an1_rl_wheelspeed::kId:
+    case ksu::can::an1_rr_wheelspeed::kId:
+    case ksu::can::vectornav_velocity::kId:
+    case ksu::can::vectornav_acceleration::kId:
+#ifdef KSU_CAN_HAS_M165_Motor_Position_Info
+    case ksu::can::M165_Motor_Position_Info::kId:
+    case ksu::can::M172_Torque_And_Timer_Info::kId:
+#endif
+    case ksu::can::vcu_pi_status::kId:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool SlipController::on_frame(uint32_t id, const uint8_t* data, uint8_t len, uint32_t now_us) {
   Impl& s = *impl_;
   const auto wheel = [&](auto message, int w) {
     if (message.decode(data, len)) {
-      s.in.ws_rpm[w] = float(message.wheel_rpm);
-      s.in.ws_rpm_new[w] = 1;
+      s.wheel[w].put(float(message.wheel_rpm), now_us);
     }
     return true;
   };
@@ -182,17 +259,14 @@ bool SlipController::on_frame(uint32_t id, const uint8_t* data, uint8_t len, uin
       if (m.decode(data, len)) {
         // Ground speed: the car doesn't reverse, and in a corner it's the speed along the path
         // the rear tyres slip against, near enough (as the VCU takes it)
-        s.in.vn_vel_x = float(std::hypot(m.vn_v_n, m.vn_v_e));
-        s.in.vn_new = 1;
-        s.vn_heard = true;
-        s.vn_at = now_ms;
+        s.vn_velocity.put(float(std::hypot(m.vn_v_n, m.vn_v_e)), now_us);
       }
       return true;
     }
     case ksu::can::vectornav_acceleration::kId: {
       ksu::can::vectornav_acceleration m;
       if (m.decode(data, len)) {
-        s.in.vn_accel_x = float(m.vn_accel_x);
+        s.vn_accel.put(float(m.vn_accel_x), now_us);
       }
       return true;
     }
@@ -201,18 +275,14 @@ bool SlipController::on_frame(uint32_t id, const uint8_t* data, uint8_t len, uin
     case ksu::can::M165_Motor_Position_Info::kId: {
       ksu::can::M165_Motor_Position_Info m;
       if (m.decode(data, len)) {
-        s.in.motor_rpm = float(m.INV_Motor_Speed);
-        s.in.motor_rpm_new = 1;
-        s.motor_heard = true;
-        s.motor_at = now_ms;
+        s.motor_rpm.put(float(m.INV_Motor_Speed), now_us);
       }
       return true;
     }
     case ksu::can::M172_Torque_And_Timer_Info::kId: {
       ksu::can::M172_Torque_And_Timer_Info m;
       if (m.decode(data, len)) {
-        s.in.motor_torque_fb = float(m.INV_Torque_Feedback);
-        s.in.motor_torque_new = 1;
+        s.motor_torque.put(float(m.INV_Torque_Feedback), now_us);
       }
       return true;
     }
@@ -221,9 +291,7 @@ bool SlipController::on_frame(uint32_t id, const uint8_t* data, uint8_t len, uin
     case ksu::can::vcu_pi_status::kId: {
       ksu::can::vcu_pi_status m;
       if (m.decode(data, len)) {
-        s.in.driver_torque_nm = float(m.vcu_pi_driver_torque);
-        s.status_heard = true;
-        s.status_at = now_ms;
+        s.driver_torque.put(float(m.vcu_pi_driver_torque), now_us);
       }
       return true;
     }
@@ -232,34 +300,38 @@ bool SlipController::on_frame(uint32_t id, const uint8_t* data, uint8_t len, uin
   }
 }
 
-SlipController::Result SlipController::step(uint32_t now_ms) {
+SlipController::Result SlipController::step(uint32_t now_us) {
   Impl& s = *impl_;
   Result r;
 
-  if (!Impl::fresh(s.vn_heard, s.vn_at, now_ms, kInputTimeoutMs)) {
+  if (!s.vn_velocity.fresh(now_us, kInputTimeoutMs)) {
     r.reasons |= kNoVectornav;
   }
-  if (!Impl::fresh(s.motor_heard, s.motor_at, now_ms, kInputTimeoutMs)) {
+  if (!s.motor_rpm.fresh(now_us, kInputTimeoutMs)) {
     r.reasons |= kNoMotorSpeed;
   }
-  if (!Impl::fresh(s.status_heard, s.status_at, now_ms, kStatusTimeoutMs)) {
+  if (!s.driver_torque.fresh(now_us, kStatusTimeoutMs)) {
     r.reasons |= kNoDriverRequest;
   }
   if (r.reasons != 0) {
-    // It can't control blind: no ceiling, and it starts again when its inputs are back
+    // It can't control blind: no ceiling, and it starts again when its inputs are back. That is
+    // also what clears a gear ratio fault, as the VCU's TC clears its own by being chosen again
     s.running = false;
     return r;
   }
+
+  s.take_inputs();
   if (!s.running) {
-    s.start(now_ms);
+    s.start(now_us);
   }
 
-  s.in.now_us = now_ms * 1000u;
+  // A control period per step; more if the loop was held up for whole periods
+  const uint32_t period = s.cfg.control_period_us;
+  const uint32_t periods = std::max<uint32_t>(1, (now_us - s.last_real_us + period / 2) / period);
+  s.last_real_us = now_us;
+  s.clock_us += periods * period;
+  s.in.now_us = s.clock_us;
   vcu_step(s.state.data(), &s.in, &s.out);
-  s.in.motor_rpm_new = s.in.motor_torque_new = s.in.vn_new = 0;
-  for (auto& n : s.in.ws_rpm_new) {
-    n = 0;
-  }
 
   r.slip = s.out.slip;
   r.scale = s.out.scale;
