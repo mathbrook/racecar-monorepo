@@ -2,7 +2,7 @@
 # the sandbox, which can't create vcan interfaces) and the smoke test, which writes an MCAP
 # with one channel per message of the vehicle's schema and checks it with the mcap CLI.
 { lib, stdenv, cmake, protobuf, foxglove-sdk, spdlog, gtest, tomlplusplus, nlohmann_json, mcap-cli, ksu_can, vehicle
-, cppzmq, zeromq, libsodium, autonomySrc, autonomyProtos
+, cppzmq, zeromq, libsodium, autonomySrc, autonomyProtos, vcuControlSrc
 , daqRev ? "unknown", dbcRev ? "unknown" }:
 
 let
@@ -48,6 +48,8 @@ stdenv.mkDerivation {
     # The stack's transport and messages, for the plant's cone sensors
     "-DKSU_AUTONOMY_DIR=${autonomySrc}"
     "-DKSU_AUTONOMY_PROTO_DIR=${autonomyProtos}"
+    # The controller the VCU runs, for slip control on the Pi
+    "-DKSU_VCU_CONTROL_DIR=${vcuControlSrc}"
   ];
 
   outputs = [ "out" "tests" ];

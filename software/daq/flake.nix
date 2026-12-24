@@ -32,9 +32,16 @@
       url = "path:../../protocols/autonomy";
       flake = false;
     };
+
+    # kmslap's launch/traction controller, the one the VCU vendors (lib/vcu_control): the Pi's slip
+    # control builds from the same source, not a copy
+    vcu_control_src = {
+      url = "path:../../firmware/vcu/lib/vcu_control";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, autonomy_src, autonomy_protos, ... }:
+  outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, autonomy_src, autonomy_protos, vcu_control_src, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
@@ -53,6 +60,7 @@
             inherit vehicle;
             autonomySrc = autonomy_src;
             autonomyProtos = autonomy_protos;
+            vcuControlSrc = vcu_control_src;
             daqRev = self.shortRev or self.dirtyShortRev or "unknown";
             # The DBC is in this repo (protocols/can), so its revision is the repo's
             dbcRev = can_pkg_flake.shortRev or self.shortRev or self.dirtyShortRev or "unknown";

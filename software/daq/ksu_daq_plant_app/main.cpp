@@ -95,6 +95,7 @@ constexpr double kSteeringWheelMax = 2.0;  // rad of steering wheel at full stic
 struct Options {
   std::string plant = std::string(KSU_DAQ_SHARE_DIR) + "/plant/" KSU_VEHICLE ".json";
   std::string params = std::string(KSU_DAQ_SHARE_DIR) + "/vehicle_params/" KSU_VEHICLE ".toml";
+  double tire_scale = 0;  // the plant's grip scale, when given (0: the plant's own)
   std::string track = std::string(KSU_DAQ_SHARE_DIR) + "/tracks/ac18.json";
   std::string inv = "vcan_inv";
   std::string daq = "vcan_daq";
@@ -171,7 +172,8 @@ void usage(const char* program, std::ostream& out) {
       << "      --brake-axis N        (default 2)   --reset-button N  (default 1: back to the start)\n"
       << "      --plant FILE          the plant layout (default the " KSU_VEHICLE " build's)\n"
       << "      --params FILE         vehicle parameters (steering ratio, brakes)\n"
-      << "      --track FILE          (default ac18)\n"
+      << "      --tire-scale X        the plant's grip scale on the tyre table (its own: 0.6 on the EMRAX car); lower\n"
+      << "                            to see traction control work (a test knob, not the car's)\n"      << "      --track FILE          (default ac18)\n"
       << "      --host ADDR           Foxglove server address (default 0.0.0.0)\n"
       << "  -p, --port PORT           Foxglove server port (default 8770)\n"
       << "  -h, --help                show this help\n";
@@ -186,7 +188,7 @@ bool parse(const char* text, T& out) {
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
             Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, PerceptionOpt,
-            FaultOpt, StackPid, StateNoise };
+            FaultOpt, StackPid, StateNoise, TireScale };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -204,6 +206,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"reset-button", required_argument, nullptr, ResetButton},
     {"plant", required_argument, nullptr, Plant},
     {"params", required_argument, nullptr, Params},
+    {"tire-scale", required_argument, nullptr, TireScale},
     {"track", required_argument, nullptr, TrackOpt},
     {"host", required_argument, nullptr, Host},
     {"port", required_argument, nullptr, 'p'},
@@ -247,6 +250,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case ResetButton: ok = parse(optarg, o.reset_button); break;
       case Plant: o.plant = optarg; break;
       case Params: o.params = optarg; break;
+      case TireScale: ok = parse(optarg, o.tire_scale) && o.tire_scale > 0; break;
       case TrackOpt: o.track = optarg; break;
       case Host: o.host = optarg; break;
       case LapsOpt: ok = parse(optarg, o.laps) && o.laps > 0; break;
@@ -633,6 +637,15 @@ int main(int argc, char** argv) {
     spdlog::critical("{}", error);
     return 1;
   }
+  if (o.tire_scale > 0) {
+    const int i = plant->param_index("tire_scale");
+    if (i < 0) {
+      spdlog::critical("{}: no tire_scale to set", o.plant);
+      return 1;
+    }
+    plant->params()[size_t(i)] = o.tire_scale;
+    spdlog::info("tyre grip scale {}", o.tire_scale);
+  }
   const auto car = [&](const char* name, double fallback) {
     const auto* p = params->find(name);
     return p != nullptr ? p->value : fallback;
@@ -920,6 +933,11 @@ int main(int argc, char** argv) {
   dv::Ebs dv_last_ebs = dv::Ebs::kUnavailable;
   DvStatus dv_last_status = DvStatus::kOff;
   bool smoke_ready = false, smoke_passed = false;
+  // The rear tyres' slip ratio while the car is under power, for the summary
+  struct RearSlip {
+    double peak = 0, sum = 0;
+    uint64_t ticks = 0;
+  } rear_slip;
   int sig = 0;
   while (!finished && (sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
     next += kTickNs;
@@ -1118,6 +1136,12 @@ int main(int argc, char** argv) {
         }
       }
       sim_time += substeps * plant->dt();
+      if (in[size_t(s->torque_cmd)] > 20 && plant->state()[size_t(s->vx)] > 1) {
+        const double kappa = 0.5 * (plant->state()[size_t(s->kappa[2])] + plant->state()[size_t(s->kappa[3])]);
+        rear_slip.peak = std::max(rear_slip.peak, kappa);
+        rear_slip.sum += kappa;
+        ++rear_slip.ticks;
+      }
       if (on_stands) {
         auto& body = plant->state();
         for (const int i : {s->X, s->Y, s->psi, s->vy, s->r}) {
@@ -1252,6 +1276,10 @@ int main(int argc, char** argv) {
     spdlog::info("stopping after {} laps", laps_seen);
   } else {
     spdlog::info("{}: stopping", strsignal(sig));
+  }
+  if (rear_slip.ticks > 0) {
+    spdlog::info("rear slip under power (torque over 20 N m): peak {:.3f}, mean {:.3f}, over {:.1f} s", rear_slip.peak,
+                 rear_slip.sum / double(rear_slip.ticks), double(rear_slip.ticks) * substeps * plant->dt());
   }
   pack_reader.stop();
   reader.stop();

@@ -16,6 +16,34 @@
         "type": "github"
       }
     },
+    "autonomy_protos": {
+      "flake": false,
+      "locked": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
+    },
+    "autonomy_src": {
+      "flake": false,
+      "locked": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
+    },
     "can": {
       "inputs": {
         "nixpkgs": [
@@ -76,6 +104,8 @@
     },
     "data_acq": {
       "inputs": {
+        "autonomy_protos": "autonomy_protos",
+        "autonomy_src": "autonomy_src",
         "can_pkg_flake": [
           "can"
         ],
@@ -83,8 +113,7 @@
         "nixpkgs": [
           "nixpkgs"
         ],
-        "autonomy_src": "autonomy_src",
-        "autonomy_protos": "autonomy_protos"
+        "vcu_control_src": "vcu_control_src"
       },
       "locked": {
         "path": "../daq",
@@ -375,28 +404,14 @@
         "type": "github"
       }
     },
-    "autonomy_src": {
+    "vcu_control_src": {
       "flake": false,
       "locked": {
-        "path": "../autonomy",
+        "path": "../../firmware/vcu/lib/vcu_control",
         "type": "path"
       },
       "original": {
-        "path": "../autonomy",
-        "type": "path"
-      },
-      "parent": [
-        "data_acq"
-      ]
-    },
-    "autonomy_protos": {
-      "flake": false,
-      "locked": {
-        "path": "../../protocols/autonomy",
-        "type": "path"
-      },
-      "original": {
-        "path": "../../protocols/autonomy",
+        "path": "../../firmware/vcu/lib/vcu_control",
         "type": "path"
       },
       "parent": [

@@ -30,6 +30,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
+                   [--controller slip|fixed] [--tire-scale X]
                    [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
                    [--sensor-noise] [--raw-pose]]
 
@@ -69,6 +70,11 @@ writeShellApplication {
                      would have (software/daq/sensors/state_sensors.toml); else exact
       --raw-pose     the stack drives on the VectorNav's pose as it is, not on its own
                      estimate of its state
+      --controller NAME  the car computer's torque ceiling for the VCU: slip (default), slip-based
+                     traction control on the plant's wheel and VectorNav speeds, or fixed, 240 N m,
+                     which takes no torque away
+      --tire-scale X the plant's tyre grip scale (its own is 0.6): lower, to see traction control
+                     work. A test knob
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
     Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
@@ -89,6 +95,8 @@ writeShellApplication {
     sensor_noise=0
     dv_args=()
     raw_pose=()
+    controller=(--controller slip)
+    tire_scale=()
     args=("$@")
     while (( $# )); do
       case "$1" in
@@ -105,6 +113,8 @@ writeShellApplication {
         --fault) [[ $# -ge 2 ]] || usage; check=1; dv_args+=("$1" "$2"); fault=$2; shift 2 ;;
         --sensor-noise) sensor_noise=1; shift ;;
         --raw-pose) raw_pose=(--raw-pose); shift ;;
+        --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
+        --tire-scale) [[ $# -ge 2 ]] || usage; tire_scale=(--tire-scale "$2"); shift 2 ;;
         *) usage ;;
       esac
     done
@@ -176,7 +186,7 @@ writeShellApplication {
     dir=''${KSU_BIG_SIM_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/ksu-big-sim}
     mkdir -p "$dir/recordings"
 
-    plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim)
+    plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim "''${tire_scale[@]}")
     if [[ -n $pad ]]; then
       plant_args+=(--gamepad "$pad")
     fi
@@ -206,7 +216,7 @@ writeShellApplication {
     run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
-    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0
+    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 "''${controller[@]}"
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
     if [[ -n $mission ]]; then
       # Its own pid, for --fault stack-silent to kill (the plant starts after)

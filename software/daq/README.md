@@ -35,9 +35,19 @@ frames stop or go wrong, so the Pi can only ever take torque away.
 
 - A process of its own, so a stuck logger can't starve it; `--rt-priority` makes its control
   loop (only) SCHED_FIFO. `services.ksu_daq_control` in cpp-module.nix runs it, off by default.
-- The controller is a fixed ceiling for now; the default, 240 Nm, is the VCU's own maximum,
-  so it takes nothing away. The real one plugs into the control loop in
-  `ksu_daq_control_app/main.cpp`.
+- `--controller` picks the ceiling. `fixed` (the default) sends `--ceiling` throughout; the default,
+  240 Nm, is the VCU's own maximum, so it takes nothing away. `slip` is traction control: kmslap's
+  controller, `firmware/vcu/lib/vcu_control` (the VCU's source, built here from a flake input,
+  `-DKSU_VCU_CONTROL_DIR`), holding the rear slip at 10% by scaling the driver's torque
+  (`ksu_daq_control/slip_controller.hpp`). It works from what the DAQ bus carries: the VectorNav
+  velocity and acceleration, the AN1 wheel speeds, the motor's speed and torque (M165, M172: the
+  inverter's frames, which the VCU forwards to the DAQ bus; a car without them never controls)
+  and the driver's request (`vcu_pi_status`). The ceiling is its torque while it takes some away, and
+  240 Nm otherwise, also while an input is older than 200 ms (100 ms for the status). The car's
+  model is `--params` (default the build's `vehicle_params/<vehicle>.toml`); the tuning is the
+  VCU's (`firmware/vcu/src/traction_control.cpp`), kept in step by hand. Its CAN thread and the
+  control loop share it under a lock held for microseconds. `services.ksu_daq_control.controller`
+  chooses it on the car; `fixed` until it has run there.
 - Stopping it says so for 100 ms before going quiet, so the VCU's status shows why it took
   over.
 

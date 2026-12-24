@@ -3,13 +3,17 @@
 // (vcu_pi_status). A process of its own, apart from the logger, so a stuck logger can't
 // starve it (kms-vcu docs/pi-supervisor.md).
 //
-// For now the controller is the simplest one that exercises the whole path: a fixed ceiling,
-// asking for control throughout. The default, 240 Nm, is the VCU's own MAX_TORQUE_LIMIT_NM,
-// so it takes no torque away. A real controller (kms-vcu lib/vcu_control, or kmslap's) would
-// work from the status the reader keeps and go in the control loop.
+// Two controllers, --controller:
+//   slip   slip-based traction control: kmslap's controller, the VCU's own lib/vcu_control,
+//          from what the DAQ bus carries (ksu_daq/control/slip_controller.hpp). The ceiling is its
+//          torque while it takes some away, else the maximum
+//   fixed  (default) one ceiling for the whole run (--ceiling, default 240 Nm, the VCU's own
+//          MAX_TORQUE_LIMIT_NM, so it takes no torque away): the simplest that exercises the path
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/control/pi_command.hpp"
+#include "ksu_daq/control/slip_controller.hpp"
 #include "ksu_daq/core/signals.hpp"
+#include "ksu_daq/models/vehicle_params.hpp"
 
 #include <spdlog/spdlog.h>
 
@@ -21,9 +25,12 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,6 +45,8 @@ using namespace ksu_daq::control;
 
 struct Options {
   std::string interface = "can0";
+  bool slip = false;  // --controller slip; else fixed
+  std::string params = std::string(KSU_DAQ_SHARE_DIR) + "/vehicle_params/" KSU_VEHICLE ".toml";
   double ceiling_nm = 240;
   bool engage = true;
   unsigned rate_hz = 100;
@@ -49,7 +58,10 @@ void usage(const char* program, std::ostream& out) {
   out << "Usage: " << program << " [options]\n"
       << "\n"
       << "  -c, --can-interface NAME   the DAQ bus (default can0)\n"
-      << "      --ceiling NM           torque ceiling to send (default 240, the VCU's maximum)\n"
+      << "      --controller NAME      fixed (default): the same ceiling throughout, --ceiling; or\n"
+      << "                             slip: traction control on the slip it sees on the bus\n"
+      << "      --params FILE          slip: the vehicle's parameters (default vehicle_params/" KSU_VEHICLE ".toml)\n"
+      << "      --ceiling NM           fixed: the ceiling to send (default 240, the VCU's maximum)\n"
       << "      --no-engage            send frames without asking for control\n"
       << "      --rate HZ              frames per second (default 100; the VCU falls back after 30 ms)\n"
       << "      --rt-priority N        run the control loop SCHED_FIFO at this priority (1-99)\n"
@@ -64,12 +76,14 @@ bool parse(const char* text, T& out) {
   return err == std::errc() && end == view.data() + view.size();
 }
 
-enum Long { Ceiling = 1000, NoEngage, Rate, RtPriority };
+enum Long { Ceiling = 1000, ControllerOpt, ParamsOpt, NoEngage, Rate, RtPriority };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
     {"can-interface", required_argument, nullptr, 'c'},
     {"ceiling", required_argument, nullptr, Ceiling},
+    {"controller", required_argument, nullptr, ControllerOpt},
+    {"params", required_argument, nullptr, ParamsOpt},
     {"no-engage", no_argument, nullptr, NoEngage},
     {"rate", required_argument, nullptr, Rate},
     {"rt-priority", required_argument, nullptr, RtPriority},
@@ -94,6 +108,18 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         if (!parse(optarg, o.ceiling_nm) || o.ceiling_nm < 0 || o.ceiling_nm > 6553.5) {
           return fail("--ceiling takes newton-meters, 0 to 6553.5");
         }
+        break;
+      case ControllerOpt:
+        if (std::string_view(optarg) == "slip") {
+          o.slip = true;
+        } else if (std::string_view(optarg) == "fixed") {
+          o.slip = false;
+        } else {
+          return fail("--controller takes slip or fixed");
+        }
+        break;
+      case ParamsOpt:
+        o.params = optarg;
         break;
       case NoEngage:
         o.engage = false;
@@ -138,6 +164,9 @@ int64_t monotonic_ns() {
   return int64_t{ts.tv_sec} * 1'000'000'000 + ts.tv_nsec;
 }
 
+// For the controller's freshness checks: wraps every 49 days, which the unsigned differences take in stride
+uint32_t now_ms() { return static_cast<uint32_t>(monotonic_ns() / 1'000'000); }
+
 timespec to_timespec(int64_t ns) {
   return {static_cast<time_t>(ns / 1'000'000'000), static_cast<long>(ns % 1'000'000'000)};
 }
@@ -153,8 +182,26 @@ int main(int argc, char** argv) {
     return exit_code;
   }
   const Options o = *options;
-  spdlog::info("ksu_daq_control on {}: ceiling {} Nm, {}, {} Hz", o.interface, o.ceiling_nm,
-               o.engage ? "asking for control" : "not asking for control", o.rate_hz);
+  // The slip controller's car model, from the vehicle's parameters. It is fed from the reader's thread and
+  // stepped by the control loop, under a lock held for a few microseconds
+  std::unique_ptr<SlipController> slip;
+  std::mutex slip_lock;
+  if (o.slip) {
+    std::string error;
+    const auto params = ksu_daq::models::VehicleParams::load(o.params, error);
+    if (params) {
+      slip = SlipController::create(*params, 1'000'000 / o.rate_hz, error);
+    }
+    if (!slip) {
+      spdlog::critical("--controller slip: {}", error);
+      return 1;
+    }
+    spdlog::info("ksu_daq_control on {}: slip control ({}), {}, {} Hz", o.interface, o.params,
+                 o.engage ? "asking for control" : "not asking for control", o.rate_hz);
+  } else {
+    spdlog::info("ksu_daq_control on {}: fixed ceiling {} Nm, {}, {} Hz", o.interface, o.ceiling_nm,
+                 o.engage ? "asking for control" : "not asking for control", o.rate_hz);
+  }
 
   if (o.rt_priority > 0 && mlockall(MCL_CURRENT | MCL_FUTURE) != 0) {
     spdlog::warn("can't lock memory ({}): page faults may delay the control loop", std::strerror(errno));
@@ -165,6 +212,10 @@ int main(int argc, char** argv) {
   std::atomic<uint64_t> status_raw{0};
   std::atomic<uint64_t> status_frames{0};
   SocketCanReader reader(o.interface, [&](const CanFrame& frame) {
+    if (slip && !frame.extended) {
+      const std::lock_guard lock(slip_lock);
+      slip->on_frame(frame.id, frame.data.data(), frame.len, now_ms());
+    }
     if (!frame.extended && frame.id == vcu_pi_status_id() && frame.len == 8) {
       uint64_t raw = 0;
       std::memcpy(&raw, frame.data.data(), sizeof(raw));
@@ -177,6 +228,14 @@ int main(int argc, char** argv) {
   std::atomic<int> sched_error{-1};  // -1 until the loop has set itself up
   std::atomic<int64_t> max_late_ns{0};
   std::atomic<uint64_t> overruns{0};
+  // What the controller did, for the summary: the control loop's own until it's joined
+  struct Summary {
+    uint64_t sent = 0;
+    double peak_slip = 0, min_ceiling_nm = SlipController::kMaxCeilingNm;
+  } summary;
+  // ...and for the log while it is taking torque away
+  std::atomic<uint64_t> reducing{0};
+  std::atomic<float> last_ceiling_nm{0}, last_slip{0};
 
   std::jthread control([&](std::stop_token stop) {
     if (o.rt_priority > 0) {
@@ -189,8 +248,9 @@ int main(int argc, char** argv) {
 
     const int64_t period = 1'000'000'000 / o.rate_hz;
     uint8_t counter = 0;
+    double ceiling_nm = o.ceiling_nm;
     const auto send = [&](bool engage) {
-      const auto data = pi_torque_command(o.ceiling_nm, engage, counter);
+      const auto data = pi_torque_command(ceiling_nm, engage, counter);
       // Only a frame that went out moves the counter on, so the VCU sees it step by 1
       if (sender.send(pi_torque_command_id(), false, data.data(), data.size())) {
         ++counter;
@@ -216,6 +276,22 @@ int main(int argc, char** argv) {
 
     while (!stop.stop_requested()) {
       wait_for_period();
+      if (slip) {
+        SlipController::Result r;
+        {
+          const std::lock_guard lock(slip_lock);
+          r = slip->step(now_ms());
+        }
+        ceiling_nm = r.ceiling_nm;
+        ++summary.sent;
+        if (r.reducing) {
+          reducing.fetch_add(1, std::memory_order_relaxed);
+          last_ceiling_nm.store(float(r.ceiling_nm), std::memory_order_relaxed);
+          last_slip.store(r.slip, std::memory_order_relaxed);
+        }
+        summary.peak_slip = std::max(summary.peak_slip, double(r.slip));
+        summary.min_ceiling_nm = std::min(summary.min_ceiling_nm, r.ceiling_nm);
+      }
       send(o.engage);
     }
     // Hand control back by saying so for a moment (the VCU's status then says why it took
@@ -245,6 +321,8 @@ int main(int argc, char** argv) {
   auto quiet_since = std::chrono::steady_clock::now();
   bool quiet_warned = false;
   auto next_stats = std::chrono::steady_clock::now() + o.stats_interval;
+  auto next_reducing_log = std::chrono::steady_clock::now();
+  uint64_t reducing_logged = 0;
   int sig = 0;
   while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(100))) == 0) {
     const auto now = std::chrono::steady_clock::now();
@@ -283,6 +361,18 @@ int main(int argc, char** argv) {
       failed_seen = sender.failed();
     }
 
+    // While traction control takes torque away: once a second, what it did in it
+    if (slip && now >= next_reducing_log) {
+      next_reducing_log = now + std::chrono::seconds(1);
+      const uint64_t n = reducing.load(std::memory_order_relaxed);
+      if (n != reducing_logged) {
+        spdlog::info("slip control: ceiling below the maximum for {} frames (now {:.1f} Nm, rear slip {:.3f})",
+                     n - reducing_logged, last_ceiling_nm.load(std::memory_order_relaxed),
+                     last_slip.load(std::memory_order_relaxed));
+        reducing_logged = n;
+      }
+    }
+
     if (o.stats_interval.count() > 0 && now >= next_stats) {
       next_stats = now + o.stats_interval;
       spdlog::info("{}: {} sent, {} not sent, {} vcu_pi_status; loop up to {:.2f} ms late, {} overruns", o.interface,
@@ -294,6 +384,10 @@ int main(int argc, char** argv) {
   spdlog::info("{}: stopping", strsignal(sig));
   control.request_stop();
   control.join();
+  if (slip) {
+    spdlog::info("slip control: ceiling below the maximum for {} of {} frames (lowest {:.1f} Nm), rear slip up to {:.3f}",
+                 reducing.load(), summary.sent, summary.min_ceiling_nm, summary.peak_slip);
+  }
   reader.stop();
   return 0;
 }

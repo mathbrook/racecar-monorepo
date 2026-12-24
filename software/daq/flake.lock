@@ -144,7 +144,8 @@
         "autonomy_src": "autonomy_src",
         "can_pkg_flake": "can_pkg_flake",
         "kms-vcu": "kms-vcu",
-        "nixpkgs": "nixpkgs_3"
+        "nixpkgs": "nixpkgs_3",
+        "vcu_control_src": "vcu_control_src"
       }
     },
     "systems": {
@@ -161,6 +162,18 @@
         "repo": "default",
         "type": "github"
       }
+    },
+    "vcu_control_src": {
+      "flake": false,
+      "locked": {
+        "path": "../../firmware/vcu/lib/vcu_control",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../firmware/vcu/lib/vcu_control",
+        "type": "path"
+      },
+      "parent": []
     }
   },
   "root": "root",

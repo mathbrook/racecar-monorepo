@@ -110,10 +110,20 @@ in
       description = "The DAQ bus, the one the VCU's supervisor listens on.";
     };
 
+    controller = lib.mkOption {
+      type = lib.types.enum [ "fixed" "slip" ];
+      default = "fixed";
+      description = ''
+        fixed: one ceiling (ceilingNm). slip: slip-based traction control, kmslap's controller as the VCU
+        runs it, from what the DAQ bus carries (software/daq README); the car's parameters come from its
+        build's vehicle_params. Not yet tried on the car, so not the default.
+      '';
+    };
+
     ceilingNm = lib.mkOption {
       type = lib.types.numbers.between 0 240;
       default = 240;
-      description = "The fixed ceiling to send. 240, the VCU's MAX_TORQUE_LIMIT_NM, takes no torque away.";
+      description = "The fixed ceiling to send (controller = fixed). 240, the VCU's MAX_TORQUE_LIMIT_NM, takes no torque away.";
     };
 
     engage = lib.mkOption {
@@ -144,6 +154,7 @@ in
           ExecStart = lib.escapeShellArgs ([
             "${cfgControl.package}/bin/ksu_daq_control"
             "--can-interface" cfgControl.canInterface
+            "--controller" cfgControl.controller
             "--ceiling" (toString cfgControl.ceilingNm)
             "--rt-priority" (toString cfgControl.rtPriority)
           ] ++ lib.optional (!cfgControl.engage) "--no-engage");

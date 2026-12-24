@@ -36,9 +36,16 @@ add_library(ksu_daq_logging STATIC ksu_daq_logging/src/logger.cpp ksu_daq_loggin
 target_include_directories(ksu_daq_logging PUBLIC ksu_daq_logging/include)
 target_link_libraries(ksu_daq_logging PUBLIC foxglove_cpp protobuf::libprotobuf spdlog::spdlog)
 
-add_library(ksu_daq_control STATIC ksu_daq_control/src/pi_command.cpp)
+# kmslap's launch/traction controller: the VCU's own source (firmware/vcu/lib/vcu_control), built
+# here as the VCU builds it, not a copy. The Pi's slip control runs it (slip_controller.hpp)
+set(KSU_VCU_CONTROL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../firmware/vcu/lib/vcu_control" CACHE PATH
+  "firmware/vcu/lib/vcu_control: the controller the VCU runs")
+add_library(vcu_control STATIC ${KSU_VCU_CONTROL_DIR}/vcu_control.cpp)
+target_include_directories(vcu_control PUBLIC ${KSU_VCU_CONTROL_DIR})
+
+add_library(ksu_daq_control STATIC ksu_daq_control/src/pi_command.cpp ksu_daq_control/src/slip_controller.cpp)
 target_include_directories(ksu_daq_control PUBLIC ksu_daq_control/include)
-target_link_libraries(ksu_daq_control PRIVATE ksu_can)
+target_link_libraries(ksu_daq_control PUBLIC vcu_control ksu_daq_models PRIVATE ksu_can)
 
 set(KSU_VEHICLE "unknown" CACHE STRING "Vehicle this build is for (protocols/can spec/cars.toml)")
 set(KSU_DAQ_REV "unknown" CACHE STRING "ksu_daq revision, recorded in each MCAP file")
@@ -52,7 +59,9 @@ install(TARGETS ksu_daq)
 
 add_executable(ksu_daq_control_app ksu_daq_control_app/main.cpp)
 set_target_properties(ksu_daq_control_app PROPERTIES OUTPUT_NAME ksu_daq_control)
-target_link_libraries(ksu_daq_control_app PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_control)
+target_link_libraries(ksu_daq_control_app PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_control ksu_can spdlog::spdlog)
+target_compile_definitions(ksu_daq_control_app PRIVATE KSU_VEHICLE="${KSU_VEHICLE}"
+  KSU_DAQ_SHARE_DIR="${CMAKE_INSTALL_PREFIX}/share")
 install(TARGETS ksu_daq_control_app)
 
 add_executable(ksu_daq_bms_sim ksu_daq_bms_sim_app/main.cpp)
@@ -129,6 +138,12 @@ if(BUILD_TESTING)
   target_link_libraries(pi_command_test PRIVATE ksu_daq_control GTest::gtest_main)
   target_include_directories(pi_command_test PRIVATE ${KSU_CAN_DIR}/include)
   gtest_discover_tests(pi_command_test)
+
+  add_executable(slip_controller_test tests/slip_controller_test.cpp)
+  target_link_libraries(slip_controller_test PRIVATE ksu_daq_control ksu_can GTest::gtest_main)
+  target_compile_definitions(slip_controller_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(slip_controller_test PRIVATE ${KSU_CAN_DIR}/include)
+  gtest_discover_tests(slip_controller_test)
 
   add_executable(plant_test tests/plant_test.cpp)
   target_link_libraries(plant_test PRIVATE ksu_daq_sim GTest::gtest_main)

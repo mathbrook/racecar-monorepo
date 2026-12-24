@@ -136,7 +136,7 @@ be watched the same way.
 | `vcu-sil --driver vcan_sim` | `firmware/vcu` (`.#sil`) | the VCU: its firmware as a Linux program |
 | `ksu_daq_plant --to-vcu vcan_sim` | `software/daq` | the car's physics (kmslap's double-track model), the inverter's feedback, the driver (autodrive or a gamepad), and the dash's RTD button; with `--mission`, the Driverless System's stub hardware instead of a driver |
 | `ksu_daq_bms_sim --acu` | `software/daq` | the pack and its Orion BMS, and the ACU (always healthy) |
-| `ksu_daq_control` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor |
+| `ksu_daq_control --controller slip` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor, from the wheels' slip |
 | `ksu_daq` | `software/daq` | the logger |
 
 The pedals go plant -> VCU on `vcan_sim` (`firmware/vcu/lib/vcu_sim/sim_inputs.hpp`'s
@@ -161,7 +161,20 @@ one (tried 2026-11-29), so it stays a novelty. Everything below is judged by aut
    (`firmware/vcu/lib/vcu_sim/sim_car.cpp`, `firmware/vcu/renode/fakecar.py`, the plant);
    this is where `protocols/DESIGN.md`'s "one emulation per device" starts.
 4. **A real controller**: slip-based traction control on the ceiling instead of a fixed
-   240 N m, and the VCU's supervisor enforcing it.
+   240 N m, and the VCU's supervisor enforcing it. Done: `ksu_daq_control --controller slip`,
+   the big sim's default (`--controller fixed` is the old behaviour).
+
+   ```mermaid
+   flowchart LR
+       plant["ksu_daq_plant"] -- "AN1 wheel speeds,<br/>VectorNav velocity and accel<br/>(DAQ bus)" --> pi["ksu_daq_control<br/>SlipController"]
+       plant -- "motor speed M165, torque M172<br/>(inverter bus)" --> vcu[VCU]
+       vcu -- "inverter frames, forwarded<br/>to the DAQ bus" --> pi
+       vcu -- "vcu_pi_status:<br/>the driver's request" --> pi
+       pi -- "pi_torque_command:<br/>the ceiling" --> vcu
+       vcu -- "M192: min(driver, ceiling)" --> plant
+       lib["firmware/vcu/lib/vcu_control<br/>(one source)"] -. "built into" .-> pi
+       lib -. "built into" .-> vcu
+   ```
 5. **Generate the plant's data instead of committing it**: `software/daq`'s `plant/`,
    `vehicle_params/` and `plans/` are kmslap exports committed by hand (`e2296c2`, plans
    `-dirty`). Build them from `analysis/` in Nix, as the DBC is built from `protocols/can`.
@@ -219,6 +232,37 @@ step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
   0.03 s (59.47, 59.48, 59.50).
 - First CI lap: 59.46 s, PASS, but the job died: the launcher's cleanup was `kill 0`, which
   took the runner's step shell (same process group) with it. It kills its own children now.
+
+### 2026-12-23: step 4 done
+
+- `ksu_daq_control --controller slip`: kmslap's launch/traction controller, `firmware/vcu/lib/vcu_control`
+  itself (the VCU's source, built into software/daq through a flake input, not copied), in its
+  slip mode: a PI holding the rear slip at 10% by scaling the driver's torque. It works from
+  frames on the DAQ bus: the VectorNav's velocity and acceleration, the AN1 wheel speeds, the
+  motor's speed and torque (M165, M172: the inverter's frames, which the VCU forwards to the
+  DAQ bus), and the driver's request (`vcu_pi_driver_torque` in `vcu_pi_status`, the VCU's
+  pedal map). The car's model comes from `vehicle_params/<vehicle>.toml`; the tuning is the
+  VCU's.
+- The ceiling is the controller's torque (its scale times the driver's request) while it is
+  taking torque away, else 240 N m. With no fresh VectorNav, motor speed or `vcu_pi_status`, or
+  its gear-ratio check failing, it is 240 N m too, so the worst it can do is the VCU's own
+  behaviour. Started while moving (inputs coming back) it first hears them 40 times in a few
+  microseconds, so its ground speed isn't 0 when it first looks at the slip.
+- The default grip (the plant's tyre scale 0.6) never gets the rear wheels past the 10% target,
+  so the ceiling stays at 240 and a run is the same as with `--controller fixed`: acceleration
+  4.45 s, rear slip peak 0.058 under power, ac18 lap 59.59 s (59.47 s before). To see it work
+  the plant takes `--tire-scale X` (big-sim `--tire-scale`), a test knob. Acceleration at 0.3:
+
+  | | time | rear slip under power (torque > 20 N m), peak / mean |
+  |---|---|---|
+  | `--controller fixed` | 6.00 s | 10.14 / 3.42 (the wheels spin up and stay there) |
+  | `--controller slip` | 5.61 s | 0.68 / 0.12 (peak at the start, then 0.10 at a 67-70 N m ceiling) |
+
+- The VCU's own traction control is untouched (off by default); the Pi's is the first one the
+  car has. `services.ksu_daq_control.controller` picks it on the car, `fixed` by default: it
+  hasn't run on the car.
+- Regression (default `--controller slip`): acceleration (`--smoke` and `--check`), skidpad,
+  autocross, ebs-test and inspection pass, and one ac18 lap in 58-61 s (59.59 s, 0 cones).
 
 ### Found along the way
 
