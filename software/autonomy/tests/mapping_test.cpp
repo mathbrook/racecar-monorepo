@@ -692,3 +692,89 @@ TEST(Planner, OneSidedPointsComeFromOneSideAtATimeNotZigzag) {
   EXPECT_LT(hi - lo, 0.25);
   EXPECT_GT(lo * hi, 0);  // on one side of the middle throughout
 }
+
+// The track changing width by more than the gate tolerance must not lock the walk on the old width
+TEST(Planner, ATrackNarrowingOrWideningStaysCentred) {
+  for (const auto& widths :
+       {std::pair{6.0, 3.0}, std::pair{3.0, 6.0}, std::pair{3.0, 5.0}, std::pair{5.5, 3.2}}) {
+    auto cones = corridor({{-4, 0}, {40, 0}}, widths.first);
+    const auto after = corridor({{44, 0}, {140, 0}}, widths.second);
+    cones.insert(cones.end(), after.begin(), after.end());
+    Planner planner;
+    for (double x = 0; x < 100; x += 2) {
+      const auto line = planner.plan(cones, {x, 0, 0, 5});
+      ASSERT_FALSE(line.empty()) << widths.first << "->" << widths.second << " x " << x;
+      for (size_t i = 0; i < line.x.size(); ++i) {
+        if (line.x[i] > x + 1 && line.x[i] < x + 25) {
+          EXPECT_NEAR(line.y[i], 0, 0.35)
+              << widths.first << "->" << widths.second << " x " << x << " at " << line.x[i];
+        }
+      }
+    }
+  }
+}
+
+// A tight hairpin, the walk's direction lagging the gates by more than the skew limit
+TEST(Planner, ATightHairpinIsFollowedThroughItsGates) {
+  std::vector<std::pair<double, double>> centre = {{-4, 0}, {12, 0}};
+  const auto turn = arc(12, 4.5, 4.5, -kPi / 2, kPi / 2, 24);
+  centre.insert(centre.end(), turn.begin() + 1, turn.end());
+  centre.push_back({-8, 9});
+  const auto cones = corridor(centre, 3.2);
+  Planner planner;
+  const auto line = planner.plan(cones, {2, 0, 0, 5});
+  ASSERT_FALSE(line.empty());
+  bool through = false;
+  for (size_t i = 0; i < line.x.size(); ++i) {
+    through |= line.y[i] > 8 && line.x[i] < 12;
+    if (line.y[i] < 8.5 && line.x[i] > 12) {
+      EXPECT_NEAR(std::hypot(line.x[i] - 12, line.y[i] - 4.5), 4.5, 0.45) << line.x[i] << ", " << line.y[i];
+    }
+  }
+  EXPECT_TRUE(through);
+}
+
+// A stray within centimetres of the line, its estimate jittering: the line stays on one side
+TEST(Planner, AStrayOnTheLineIsPassedOnTheSameSideWhateverItsNoise) {
+  int sign = 0;
+  Planner planner;
+  for (int i = 0; i < 20; ++i) {
+    auto cones = corridor({{-4, 0}, {80, 0}}, 5.0);
+    cones.push_back(cone(20, i % 2 ? 0.03 : -0.03, Colour::kOrange));
+    const auto line = planner.plan(cones, {10, 0, 0, 5});
+    ASSERT_FALSE(line.empty());
+    double at20 = 0;
+    for (size_t k = 0; k < line.x.size(); ++k) {
+      if (std::abs(line.x[k] - 20) < 0.3) {
+        at20 = line.y[k];
+      }
+      EXPECT_NEAR(line.y[k], 0, 1.4);
+      if (line.x[k] < 10.5) {
+        EXPECT_NEAR(line.y[k], 0, 0.15);  // nothing moves at the car
+      }
+    }
+    EXPECT_GT(std::abs(at20), 0.9);
+    if (sign == 0) {
+      sign = at20 > 0 ? 1 : -1;
+    }
+    EXPECT_EQ(at20 > 0 ? 1 : -1, sign) << "plan " << i;
+  }
+}
+
+// A creep that stands still times out
+TEST(Planner, AStandingCreepTimesOut) {
+  const auto cones = corridor({{-4, 0}, {20, 0}}, 3.5);
+  Planner planner;
+  for (double x = 0; x < 12; x += 1) {
+    planner.plan(cones, {x, 0, 0, 4, x * 0.1 + 0.1});
+  }
+  bool ended = false;
+  double t = 2;
+  for (; t < 40 && !ended; t += 0.1) {
+    const auto line = planner.plan(cones, {12, 0, 0, 0, t});
+    ended = line.empty() || line.x.back() < 18;  // no creep on from the last gate (x = 16)
+  }
+  EXPECT_TRUE(ended);
+  EXPECT_GT(t, 2 + 14);
+  EXPECT_LT(t, 2 + 18);
+}

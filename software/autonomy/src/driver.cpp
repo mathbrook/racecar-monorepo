@@ -86,7 +86,7 @@ DriveCommand MappedDriver::step(double t, bool driving, const ksu_daq::sim::Driv
   replanned_ = false;
   if (t - replanned_at_ >= kReplanS) {
     replanned_at_ = t;
-    PlannedLine line = planner_.plan(mapper_.cones(), {obs.X, obs.Y, obs.psi, obs.vx});
+    PlannedLine line = planner_.plan(mapper_.cones(), {obs.X, obs.Y, obs.psi, obs.vx, t});
     if (!line.empty()) {
       line_ = std::move(line);
       ksu_daq::sim::Plan plan = gains_;

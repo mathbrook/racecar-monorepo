@@ -1,6 +1,7 @@
 #include "ksu_autonomy/planner.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -28,7 +29,8 @@ constexpr double kStagedPastM = 3.0;      // a start line this far behind the ca
 constexpr double kVirtualCaptureM = 3.0;  // the virtual line is across the gates seen within this of staging
 constexpr double kProgressM = 1.0;        // the real line's end moves on this much: blind driving restarts
 constexpr double kCurvatureSpanM = 5.0;   // the creep's curvature is the line's over this much of its end
-constexpr double kMovingMps = 0.5;        // slower than this, the car is standing: its odometer holds
+constexpr double kPastEndM = 15.0;  // an orange line this far past the walk's ends is judged by its direction
+constexpr double kMovingMps = 0.5;  // slower than this, the car is standing: its odometer holds
 
 // The points of a polyline every `spacing` of its length, from its start to its end
 std::vector<Point> resample(const std::vector<Point>& line, double spacing) {
@@ -113,42 +115,69 @@ Point chain_tangent(const std::vector<MapCone>& cones, size_t i, Point forward) 
 }
 
 // Moves the line off each obstacle nearer than `clearance`, sideways, to the side it isn't on,
-// by what is missing (at most 1.2 m), tapering to nothing over `window` metres either way
+// by what is missing (at most 1.2 m), tapering to nothing over `window` metres either way. The
+// side chosen for an obstacle is kept (`memory`: x, y, the shift's side) while the obstacle is
+// still on the other side of the line, so noise on a stray at the line can't swing it from one
+// side to the other. Nothing moves at the car (`at`) or behind it: the shift grows over the first
+// metre ahead of it, and an obstacle behind it is passed
 void keep_clear(std::vector<Point>& line, const std::vector<Point>& obstacles, double clearance,
-                double window, double spacing) {
+                double window, double spacing, Point at, std::vector<std::array<double, 3>>& memory) {
   const size_t n = line.size();
+  if (n < 2) {
+    return;
+  }
+  size_t car_i = 0;
+  double car_d = INFINITY;
+  for (size_t i = 0; i < n; ++i) {
+    if (norm(line[i] - at) < car_d) {
+      car_d = norm(line[i] - at);
+      car_i = i;
+    }
+  }
+  std::vector<std::array<double, 3>> kept;
   for (const auto& o : obstacles) {
-    size_t at = 0;
+    size_t i_at = 0;
     double nearest = INFINITY;
     for (size_t i = 0; i < n; ++i) {
       const double d = norm(line[i] - o);
       if (d < nearest) {
         nearest = d;
-        at = i;
+        i_at = i;
       }
     }
-    if (nearest >= clearance || n < 2) {
+    if (nearest >= clearance || i_at <= car_i) {
       continue;
     }
-    Point tangent = line[std::min(at + 1, n - 1)] - line[at > 0 ? at - 1 : 0];
+    Point tangent = line[std::min(i_at + 1, n - 1)] - line[i_at > 0 ? i_at - 1 : 0];
     if (norm(tangent) < 1e-9) {
       continue;
     }
     tangent = (1 / norm(tangent)) * tangent;
-    const double side = cross(tangent, o - line[at]);  // > 0: the obstacle is on the left
+    const double side = cross(tangent, o - line[i_at]);  // > 0: the obstacle is on the left
     const double need = std::min(1.2, clearance + 0.1 - std::abs(side));
     if (need <= 0) {
       continue;
     }
-    const Point shift = (side >= 0 ? -need : need) * Point{-tangent.second, tangent.first};
-    for (size_t j = 0; j < n; ++j) {
-      const double t = std::abs(double(j) - double(at)) * spacing;
+    double dir = side >= 0 ? -1.0 : 1.0;  // the shift's side: -1 to the right
+    for (const auto& m : memory) {
+      if (std::hypot(m[0] - o.first, m[1] - o.second) < 0.4) {
+        // Kept, unless the obstacle is now plainly on the side the shift goes to
+        dir = (std::abs(side) > 0.3 && (side < 0) == (m[2] < 0)) ? dir : m[2];
+        break;
+      }
+    }
+    kept.push_back({o.first, o.second, dir});
+    const Point shift = (dir * need) * Point{-tangent.second, tangent.first};
+    for (size_t j = car_i + 1; j < n; ++j) {
+      const double t = std::abs(double(j) - double(i_at)) * spacing;
       if (t < window) {
-        const double w = std::pow(std::cos(0.5 * std::numbers::pi * t / window), 2);
+        const double w = std::pow(std::cos(0.5 * std::numbers::pi * t / window), 2) *
+                         std::min(1.0, double(j - car_i) * spacing);
         line[j] = line[j] + w * shift;
       }
     }
   }
+  memory = kept;
 }
 
 }  // namespace
@@ -184,27 +213,27 @@ std::vector<double> speed_profile(const std::vector<double>& s, const std::vecto
 }
 
 // Whether a line across at `middle`, `along` the way through it, is on the track the walk makes:
-// its middle on the walk and across it. A line past the walk's ends can't be told, and is
+// its middle on the walk and across it (at the walk's ends too: the line is tried again as the
+// walk grows). With no walk at all there is nothing to tell by, and it is
 bool Planner::on_walk(const std::vector<Point>& middles, Point middle, Point along) const {
   if (middles.size() < 2) {
     return true;
   }
   double best = INFINITY;
   size_t at = 0;
-  double at_t = 0;
   for (size_t i = 0; i + 1 < middles.size(); ++i) {
     const Point seg = middles[i + 1] - middles[i];
     const double len2 = dot(seg, seg);
-    const double t = len2 > 0 ? std::clamp(dot(middle - middles[i], seg) / len2, 0.0, 1.0) : 0;
+    // The walk's ends go on straight for a while: a line just past one is still on the track
+    const double len = std::sqrt(len2);
+    const double t_lo = i == 0 && len > 0 ? -kPastEndM / len : 0;
+    const double t_hi = i + 2 == middles.size() && len > 0 ? 1 + kPastEndM / len : 1;
+    const double t = len2 > 0 ? std::clamp(dot(middle - middles[i], seg) / len2, t_lo, t_hi) : 0;
     const double d = norm(middle - (middles[i] + t * seg));
     if (d < best) {
       best = d;
       at = i;
-      at_t = t;
     }
-  }
-  if ((at == 0 && at_t == 0) || (at + 2 == middles.size() && at_t == 1)) {
-    return true;
   }
   const Point seg = middles[at + 1] - middles[at];
   const double len = norm(seg);
@@ -376,44 +405,69 @@ std::vector<Point> Planner::walk(const std::vector<MapCone>& cones, const CarSta
   used_.assign(cones.size(), 0);
   const double cos_turn = std::cos(config_.max_turn_deg * kDeg);
   const double cos_skew = std::cos(config_.gate_skew_deg * kDeg);
+  const double cos_straight = std::cos(20 * kDeg);
   Point dir{std::cos(car.yaw), std::sin(car.yaw)};
   Point p = at - config_.behind_m * dir;
   std::vector<Point> out;
   double walked = 0;
   double ref_width = near_width_;  // the width the next gate is held to: the last one's
   int side = -1;                   // the colour the walk is going on by, in a gap: 0 blue, 1 yellow
-  bool first = true;
+  bool have_near = false;
   while (walked < config_.horizon_m + config_.behind_m) {
+    // The best well-formed gate ahead (its cost lower the nearer and the straighter on), among
+    // those about as wide as the last. If none is, the track may have changed width: then a gate
+    // that two others of about its own width stand by (a stray's pair has no such company)
     const Candidate* best = nullptr;
     double best_cost = INFINITY;
+    std::vector<std::pair<const Candidate*, double>> formed;
     for (const auto& cand : gates) {
       const Gate& g = cand.gate;
       const Point v = g.middle - p;
       const double dist = norm(v), ahead = dot(v, dir);
-      if (ahead < config_.min_step_m || dist > config_.max_step_m || ahead < cos_turn * dist ||
-          dot(g.forward, dir) < cos_skew) {
+      if (ahead < config_.min_step_m || dist > config_.max_step_m || ahead < cos_turn * dist) {
         continue;
       }
-      // A stray read as blue or yellow pairs with a cone across at the wrong width
-      if (ref_width > 0 &&
-          std::abs(std::abs(cross(dir, g.across)) - ref_width) > config_.gate_width_tol * ref_width) {
+      if (dot(g.forward, dir) < cos_skew) {
         continue;
       }
       const double cost = dist + config_.lateral_weight * std::abs(cross(dir, v));
+      formed.push_back({&cand, cost});
+      const double width = norm(g.across);  // the gate's own, not foreshortened by the car's yaw
+      if (ref_width > 0 && std::abs(width - ref_width) > config_.gate_width_tol * ref_width) {
+        continue;
+      }
       if (cost < best_cost) {
         best_cost = cost;
         best = &cand;
       }
     }
+    if (best == nullptr) {
+      for (const auto& [cand, cost] : formed) {
+        const double width = norm(cand->gate.across);
+        int company = 0;
+        for (const auto& other : gates) {
+          if (other.blue != cand->blue && other.yellow != cand->yellow &&
+              std::abs(norm(other.gate.across) - width) <= config_.gate_width_tol * width &&
+              norm(other.gate.middle - cand->gate.middle) < 10.0) {
+            ++company;
+          }
+        }
+        // and it is straight across the track, not a diagonal between two cones of a gap
+        if (company >= 2 && dot(cand->gate.forward, dir) >= cos_straight && cost < best_cost) {
+          best_cost = cost;
+          best = cand;
+        }
+      }
+    }
     Point middle;
     if (best != nullptr) {
       middle = best->gate.middle;
-      ref_width = last_width_ =
-          std::abs(cross(dir, best->gate.across));  // the track's width, across the way it goes
+      ref_width = last_width_ = norm(best->gate.across);
       used_[best->blue] = used_[best->yellow] = 1;
       side = -1;
-      if (first) {
+      if (!have_near) {
         near_width_ = last_width_;
+        have_near = true;
       }
     } else {
       // No gate: one side's cones are missing for a stretch. Go on by the cones of the other, at
@@ -454,7 +508,6 @@ std::vector<Point> Planner::walk(const std::vector<MapCone>& cones, const CarSta
       side = pick;
       middle = half_middle[pick];
     }
-    first = false;
     const Point v = middle - p;
     out.push_back(middle);
     walked += norm(v);
@@ -591,7 +644,8 @@ PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car
         obstacles.push_back({cones[i].x, cones[i].y});
       }
     }
-    keep_clear(line, obstacles, config_.clearance_m, config_.clearance_window_m, config_.spacing_m);
+    keep_clear(line, obstacles, config_.clearance_m, config_.clearance_window_m, config_.spacing_m, at,
+               shifts_);
   }
   const size_t n = line.size();
   if (n < 4) {
@@ -686,7 +740,17 @@ PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car
       blind_m_ = 0;
     } else if (can_creep) {
       blind_m_ += moved;
+      // A creep that stands still (blocked, or the car won't go) times out, so it can't hang
+      if (std::abs(car.vx) > kMovingMps || car.t <= 0) {
+        stalled_since_ = -1;
+      } else if (stalled_since_ < 0) {
+        stalled_since_ = car.t;
+      } else if (car.t - stalled_since_ > config_.creep_stall_s) {
+        blind_m_ = config_.creep_max_m;
+      }
       creep_from = out.s.size();
+      const Point start{out.x.back(), out.y.back()};
+      const Point start_dir{std::cos(out.heading.back()), std::sin(out.heading.back())};
       // On at the curvature the line had, not straight (a hairpin's end is not a straight), and
       // short of a mapped cone in the way
       const double k = last_curv_;
@@ -698,7 +762,9 @@ PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car
                          out.y.back() + config_.spacing_m * std::sin(h)};
         bool blocked = false;
         for (const auto& c : cones) {
-          blocked |= norm(Point{c.x, c.y} - next) < config_.creep_clear_m;
+          // A cone ahead of where the creep starts, within the car's half-width and a margin
+          const Point v = Point{c.x, c.y} - start;
+          blocked |= dot(v, start_dir) > 0 && norm(Point{c.x, c.y} - next) < config_.creep_clear_m;
         }
         if (blocked) {
           break;

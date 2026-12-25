@@ -38,6 +38,7 @@
 // progress of the line resets that), and stops short of a cone in its way, so the car never
 // stops dead for a gap in what it sees.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -84,11 +85,13 @@ struct PlannerConfig {
   double creep_trigger_m = 10, creep_extend_m = 6, creep_speed = 2.0, creep_max_m = 20;
   // The creep follows the last line's curvature (at most this, 1/m) and stops this short of a
   // mapped cone, m
-  double creep_max_curvature = 0.3, creep_clear_m = 1.0;
+  // (the car's half-width and a margin, for cones ahead), and how long a creep may stand still, s
+  double creep_max_curvature = 0.3, creep_clear_m = 0.9, creep_stall_s = 15;
 };
 
 struct CarState {
   double x = 0, y = 0, yaw = 0, vx = 0;
+  double t = 0;  // the clock, s (0 if there isn't one: nothing times out)
 };
 
 struct PlannedLine {
@@ -125,6 +128,8 @@ class Planner {
   void set_virtual_line(const CarState& staged, const std::vector<Point>& middles);
   void follow_car(const CarState& car);
   std::vector<Point> walk(const std::vector<MapCone>& cones, const CarState& car);
+  std::vector<std::array<double, 3>> shifts_;  // obstacles passed: x, y, the side (-1 right, 1 left)
+  double stalled_since_ = -1;                  // when the creep stopped moving, s (-1: moving)
   std::vector<char> used_;  // per cone of the last walk: a member of a gate it went through
 
   PlannerConfig config_;

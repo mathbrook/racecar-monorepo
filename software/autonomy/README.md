@@ -97,10 +97,13 @@ flowchart LR
   return).
 - Stray markings and spare cones (DD.1.2.1) are not a cone type of their own (decided 2026-12-23):
   they are obstacles, ordinary map cones. A gate must be at least the rules' track width (DD.4.4.1,
-  3 m, less 0.3 m for the map's error), within 30% of the last gate's width, and its way through
-  within 45 degrees of the walk's, so a stray read as blue or yellow makes no gate. Every cone the
-  walk doesn't go through (the start line's large orange aside) is an obstacle: the line keeps 1 m
-  from it, moving off sideways over a few metres.
+  3 m, less 0.3 m for the map's error), its way through within 45 degrees of the walk's, and
+  within 30% of the last gate's width, so a stray read as blue or yellow makes no gate. (A track
+  that changes width by more is followed: a gate square across the track that two others of its
+  width stand by is taken when none of the old width is there.) Every cone the walk doesn't go
+  through (the start line's large orange aside) is an obstacle: the line keeps 1 m from it, moving
+  off sideways over a few metres, on the side first chosen, and not at the car. The creep only
+  counts cones ahead of it, within 0.9 m, and a creep standing still for 15 s ends.
 - `tests/mapping_test.cpp` has the mapper and planner on synthetic scenes with known truth;
   `tests/mapped_driver_test.cpp` drives dv_autocross_1 with a kinematic car and a perfect sensor
   with a field of view and range, given no track.
