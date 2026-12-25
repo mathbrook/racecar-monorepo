@@ -338,6 +338,21 @@ CarState along(const std::vector<std::pair<double, double>>& line, double s, dou
 
 }  // namespace
 
+// The estimate wanders a few cm at a standstill: minutes of waiting on the staging pose don't
+// add up to the virtual line's distance, and no finish appears under a car that never left
+TEST(Planner, AStandingCarsNoiseDoesNotDriveItsOdometer) {
+  double length = 0;
+  const auto centre = stadium(&length);
+  const auto cones = corridor(centre, 3.5);
+  Planner planner;
+  for (int i = 0; i < 6000; ++i) {  // 10 minutes of replans at 10 Hz, 3 cm of jitter each
+    const double j = (i % 2 ? 0.03 : -0.03);
+    planner.plan(cones, {j, j, 0, 0.02});
+  }
+  EXPECT_FALSE(planner.has_start_line());
+  EXPECT_FALSE(planner.finished_line());
+}
+
 TEST(Planner, WithNoOrangeLineTheStagingPoseIsTheLineAndTheLapEndsWhenTheCarIsBack) {
   double length = 0;
   const auto centre = stadium(&length);

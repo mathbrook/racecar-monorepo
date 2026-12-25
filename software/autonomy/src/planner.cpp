@@ -25,6 +25,7 @@ double norm(Point a) { return std::hypot(a.first, a.second); }
 
 constexpr double kDeg = std::numbers::pi / 180;
 constexpr double kStagedPastM = 3.0;  // a start line this far behind the car is the one it is staged on
+constexpr double kMovingMps = 0.5;    // slower than this, the car is standing: its odometer holds
 
 // The points of a polyline every `spacing` of its length, from its start to its end
 std::vector<Point> resample(const std::vector<Point>& line, double spacing) {
@@ -285,7 +286,9 @@ std::vector<Point> Planner::walk(const std::vector<MapCone>& cones, const CarSta
 
 PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car) {
   PlannedLine out;
-  // How far the car has driven since it was staged (the first pose with cones in the map)
+  // How far the car has driven since it was staged (the first pose with cones in the map). Only
+  // while it moves: the estimate's noise at a standstill would add up to the virtual line's 30 m
+  // in a few minutes of waiting, and put a finish under a car that never left
   double moved = 0;
   if (!cones.empty()) {
     if (!have_start_) {
@@ -293,7 +296,7 @@ PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car
       start_x_ = car.x;
       start_y_ = car.y;
       start_yaw_ = car.yaw;
-    } else {
+    } else if (std::abs(car.vx) > kMovingMps) {
       moved = std::hypot(car.x - last_x_, car.y - last_y_);
       odometer_ += moved;
     }
