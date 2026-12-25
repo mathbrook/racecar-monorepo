@@ -414,10 +414,10 @@ def _states(db, d, car: Car = None):
                                      VCU_INV_Inverter_Enable=pick(m192, "VCU_INV_Inverter_Enable", "turn the inverter on", "off"),
                                      VCU_INV_Inverter_Discharge=np.full(n, _choice(m192, "VCU_INV_Inverter_Discharge", "disable"), dtype=object),
                                      VCU_INV_Torque_Command=np.where(running, cmd, 0.0),
-                                     VCU_INV_Torque_Limit_Command=np.full(n, 230.0), VCU_INV_Rolling_Counter=np.arange(n) % 16),
+                                     VCU_INV_Torque_Limit_Command=np.full(n, 240.0), VCU_INV_Rolling_Counter=np.arange(n) % 16),
         "vcu_status": dict(vcu_statemachine_state=pick(vcu, "vcu_statemachine_state", "ready_to_drive", "tractive_system_energized"),
                            vcu_brake_active=d.brake.to_numpy() > 0.05, vcu_imd_ok_high=np.ones(n, bool),
-                           vcu_bms_ok_high=np.ones(n, bool), vcu_bspd_ok_high=np.ones(n, bool), vcu_max_torque=np.full(n, 230)),
+                           vcu_bms_ok_high=np.ones(n, bool), vcu_bspd_ok_high=np.ones(n, bool), vcu_max_torque=np.full(n, 240)),
     }
 
 

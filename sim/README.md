@@ -323,7 +323,9 @@ few seconds" (the 230 was an older figure). The plant now takes 240 end to end:
   `Drivetrain::wheel_cap` (the per-motor cap from the torque curve, was 230 below 4150 rpm, now
   240 below 3980 rpm), and nothing else on the EMRAX: the torque limit sent to the Cascadia and
   the pedal scale were already `MAX_TORQUE_LIMIT_NM` 240, the DTI frames use the hub motor's own
-  spec. So it removes a 230 clip the Drivetrain put on what the car already commanded.
+  spec. So it removes a 230 clip the Drivetrain put on what the car already commanded. On the
+  car that is a margin given up: the time cap below is the sim's, the VCU has none, so a held
+  pedal holds 240 for as long as it's held, as the KS6e did (user, 2026-12-25).
 - **ESTIMATE, not data.** "A few seconds" above the datasheet peak is a time cap in the CM model
   (`peak_budget_s` 5 s over `peak_hold_nm` 230, then held to 230 until the budget has refilled to
   half, at 0.2 s per s). There is no motor thermal data. Calibrated only against the KS6e dyno log
@@ -332,6 +334,11 @@ few seconds" (the 230 was an older figure). The plant now takes 240 end to end:
   estimate; the dyno's shaft torque stays near 210), Iq to 454 A (the 228MV's cap, 453). The cap
   must let those through, and a test (`test_overpeak.py`) holds it to that. `kmslap overpeak`
   prints the model against the log.
+- The log's commands are sparse (0.65-0.84 s apart inside the stretches), so the stretches are
+  lower bounds: the longest could be up to about 4.8 s, inside the 5 s budget but not by much.
+  Replayed through the cap (sample and hold), the log derates nowhere.
+- The budget only drains and refills while the inverter is running: a derate outlasts a disable,
+  clear faults or HV loss (no cooling while off). Conservative, and only matters within one sim.
 
 ### Found along the way
 
