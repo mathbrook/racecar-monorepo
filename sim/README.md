@@ -74,6 +74,18 @@ the EBS brakes within 200 ms of the shutdown circuit opening (DT.3.2): exit 0 if
 `ebs-triggered`. Each run takes about 10 s of sim time; CI runs `remote-stop` and `stack-silent`
 with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.yml`).
 
+Two more faults are not Emergencies, for the stack that maps (`--mission autocross --map`): the
+perception goes away and the driver's supervisor (sim/AUTONOMY.md "Supervision") must slow the car,
+not trip it. `perception-lost[@SEC]` silences the cone sensors for 2.5 s (their liveliness tokens
+stay, as a node that hangs): the car must slow to a creep, report it on `supervisor/status`, and
+resume when the cones are back. `perception-lost-long[@SEC]` kills the sensor nodes for 10 s
+(their tokens go too): the car must slow, then stop, with a reason, and resume. Neither may end in
+Emergency (the stack is alive on CAN); exit 0 if the car did as described
+(`PerceptionLossCheck` in `ksu_daq/sim/dv_fault.hpp`). SEC is into Driving, default 8.
+
+    nix run .#big-sim -- --private --fast --mission autocross --map --fault perception-lost
+    nix run .#big-sim -- --private --fast --mission autocross --map --fault perception-lost-long
+
 How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
 
 ## The course sweep

@@ -1,0 +1,229 @@
+#include "ksu_autonomy/supervisor.hpp"
+
+#include <gtest/gtest.h>
+
+using namespace ksu_autonomy;
+
+namespace {
+
+// Steps the supervisor every 10 ms from `from` to `to` s with perception messages every 0.1 s
+// until `silent_from` (none after, up to `silent_to`), `nodes` tokens, at `speed`
+struct Scene {
+  Supervisor sup;
+  double t = 0;
+  int nodes = 2;
+  double speed = 2;  // m/s: a creep, so the time budget decides unless a test sets a speed
+  double last_message = -1;
+
+  explicit Scene(SupervisorConfig config = {}) : sup(config) {}
+
+  void advance(double seconds, bool messages) {
+    const double end = t + seconds;
+    while (t < end - 1e-9) {
+      t += 0.01;
+      if (messages && (last_message < 0 || t - last_message >= 0.1 - 1e-9)) {
+        sup.on_message(t);
+        last_message = t;
+      }
+      sup.update(t, nodes, speed);
+    }
+  }
+};
+
+}  // namespace
+
+TEST(Supervisor, NominalWhileConesComeAndLeavesTheCommandAlone) {
+  Scene r;
+  r.advance(5, true);
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kNominal);
+  EXPECT_TRUE(r.sup.status().reason.empty());
+  DriveCommand cmd;
+  cmd.torque_nm = 50;
+  cmd.steer_deg = 7;
+  cmd.brake_bar = 3;
+  const auto out = r.sup.limit(cmd, 10);
+  EXPECT_EQ(out.torque_nm, 50);
+  EXPECT_EQ(out.brake_bar, 3);
+}
+
+TEST(Supervisor, NothingToSuperviseBeforePerceptionIsFirstSeen) {
+  Scene r;
+  r.nodes = 0;
+  r.advance(10, false);
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kNominal);
+}
+
+TEST(Supervisor, SilentNodeCreepsAfterTheLostTimeNotBefore) {
+  Scene r;
+  r.advance(1, true);
+  r.advance(0.4, false);  // under lost_after_s (0.5) since the last message
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kNominal);
+  r.advance(0.3, false);
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kCreep);
+  EXPECT_NE(r.sup.status().reason.find("no cones for"), std::string::npos) << r.sup.status().reason;
+  EXPECT_DOUBLE_EQ(r.sup.status().speed_limit_mps, r.sup.config().creep_mps);
+}
+
+TEST(Supervisor, ATokenGoingIsSeenAtOnceWhileMessagesAreStillFresh) {
+  Scene r;
+  r.advance(1, true);
+  r.nodes = 0;  // the node died; its last message is a few ms old
+  r.advance(0.02, false);
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kCreep);
+  EXPECT_NE(r.sup.status().reason.find("liveliness token is gone"), std::string::npos)
+      << r.sup.status().reason;
+}
+
+TEST(Supervisor, OneNodeOfTwoGoingIsNotLoss) {
+  Scene r;
+  r.advance(1, true);
+  r.nodes = 1;
+  r.advance(2, true);
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kNominal);
+}
+
+TEST(Supervisor, ShortLossResumes) {
+  Scene r;
+  r.advance(1, true);
+  r.advance(2, false);  // 2 s with none: creeping, inside the 4 s budget
+  ASSERT_EQ(r.sup.mode(), SupervisorMode::kCreep);
+  r.speed = 2;
+  r.advance(0.1, true);  // back: but not for long enough yet
+  r.advance(0.5, true);
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kNominal);
+  EXPECT_TRUE(r.sup.status().reason.empty());
+  EXPECT_EQ(r.sup.status().degraded_s, 0);
+}
+
+TEST(Supervisor, LongLossStopsAndThenResumes) {
+  Scene r;
+  r.advance(1, true);
+  r.advance(1, false);
+  r.speed = 2;
+  r.advance(5, false);  // past the 4 s budget (time)
+  ASSERT_EQ(r.sup.mode(), SupervisorMode::kStopped);
+  EXPECT_NE(r.sup.status().reason.find("budget"), std::string::npos) << r.sup.status().reason;
+  EXPECT_DOUBLE_EQ(r.sup.status().speed_limit_mps, 0);
+  r.speed = 0;
+  r.advance(3, false);
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kStopped);  // it stays stopped without perception
+  r.advance(1, true);
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kNominal);
+}
+
+TEST(Supervisor, TheCreepBudgetIsDistanceToo) {
+  SupervisorConfig config;
+  config.creep_budget_s = 100;
+  config.creep_budget_m = 10;
+  Scene r(config);
+  r.advance(1, true);
+  r.speed = 5;
+  r.advance(1.5, false);  // 0.5 s lost already + 1 s: ~5 m
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kCreep);
+  r.advance(2, false);  // ~10 m by now
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kStopped);
+}
+
+TEST(Supervisor, AFlickerDoesNotRefillTheBudget) {
+  Scene r;
+  r.advance(1, true);
+  r.advance(3.0, false);
+  ASSERT_EQ(r.sup.mode(), SupervisorMode::kCreep);
+  r.advance(0.1, true);  // under recover_s (0.2): still creeping
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kCreep);
+  r.advance(1.5, false);  // gone again: the 4 s count never restarted
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kStopped);
+}
+
+TEST(Supervisor, CreepCutsTorqueAndBrakesAboveTheCreepSpeedOnly) {
+  Scene r;
+  r.advance(1, true);
+  r.advance(1, false);
+  ASSERT_EQ(r.sup.mode(), SupervisorMode::kCreep);
+  DriveCommand cmd;
+  cmd.torque_nm = 80;
+  cmd.steer_deg = -12;
+  cmd.brake_bar = 0;
+  // Fast: no torque, brakes in proportion to the excess, steering untouched
+  auto out = r.sup.limit(cmd, 10);
+  EXPECT_EQ(out.torque_nm, 0);
+  EXPECT_GT(out.brake_bar, 0);
+  EXPECT_LE(out.brake_bar, r.sup.config().brake_bar_max);
+  EXPECT_EQ(out.steer_deg, -12);
+  // Well under the creep speed: the line's torque stands and there is no brake
+  out = r.sup.limit(cmd, 0.5);
+  EXPECT_EQ(out.torque_nm, 80);
+  EXPECT_EQ(out.brake_bar, 0);
+  // Near it: the torque fades
+  out = r.sup.limit(cmd, 2.25 - 0.5);
+  EXPECT_GT(out.torque_nm, 0);
+  EXPECT_LT(out.torque_nm, 80);
+  // A brake the line asked for is never lowered
+  cmd.brake_bar = 60;
+  EXPECT_EQ(r.sup.limit(cmd, 10).brake_bar, 60);
+  EXPECT_EQ(r.sup.limit(cmd, 0.5).brake_bar, 60);
+}
+
+TEST(Supervisor, StoppedHoldsTheBrakesAndNeverRaisesWhatWasAsked) {
+  Scene r;
+  r.advance(1, true);
+  r.speed = 2;
+  r.advance(6, false);
+  ASSERT_EQ(r.sup.mode(), SupervisorMode::kStopped);
+  DriveCommand cmd;
+  cmd.torque_nm = 80;
+  cmd.mission_finished = true;
+  auto out = r.sup.limit(cmd, 0);
+  EXPECT_EQ(out.torque_nm, 0);
+  EXPECT_EQ(out.brake_bar, r.sup.config().stop_brake_bar);
+  EXPECT_TRUE(out.mission_finished);  // the driver's, unchanged
+  cmd.brake_bar = 90;
+  EXPECT_EQ(r.sup.limit(cmd, 0).brake_bar, 90);
+}
+
+TEST(Supervisor, UpdateReportsChangesOfMode) {
+  Supervisor sup;
+  sup.on_message(0);
+  EXPECT_FALSE(sup.update(0.1, 1, 5));
+  EXPECT_TRUE(sup.update(1.0, 1, 5));   // creep
+  EXPECT_FALSE(sup.update(1.1, 1, 5));  // still
+  sup.on_message(1.2);
+  EXPECT_FALSE(sup.update(1.2, 1, 5));  // just back: not yet recovered
+  sup.on_message(1.3);
+  sup.on_message(1.4);
+  EXPECT_TRUE(sup.update(1.4, 1, 5));  // three messages in a row: recovered
+  EXPECT_EQ(sup.mode(), SupervisorMode::kNominal);
+}
+
+// Perception that comes in bursts with gaps just over the lost time must not cycle between creep
+// and nominal for ever: the spent budget stays spent, and repeated losses stop the car
+TEST(Supervisor, BurstAndGapPerceptionEndsStopped) {
+  Scene r;
+  r.advance(1, true);
+  bool stopped = false;
+  for (int i = 0; i < 20 && !stopped; ++i) {
+    r.advance(0.3, true);   // a burst: three or more messages
+    r.advance(0.7, false);  // then a gap past the lost time
+    stopped = r.sup.mode() == SupervisorMode::kStopped;
+  }
+  EXPECT_TRUE(stopped);
+}
+
+TEST(Supervisor, TheBudgetRefillsOnlyAfterPerceptionStaysHealthy) {
+  Scene r;
+  r.advance(1, true);
+  r.advance(3, false);  // 2.5 s creeping
+  r.advance(0.5, true);
+  ASSERT_EQ(r.sup.mode(), SupervisorMode::kNominal);
+  r.advance(1, true);   // healthy 1 s: not refilled
+  r.advance(2, false);  // lost again: only ~1.5 s of budget left, so it stops
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kStopped);
+
+  Scene q;
+  q.advance(1, true);
+  q.advance(3, false);
+  q.advance(0.5, true);
+  q.advance(3, true);   // healthy long enough: refilled
+  q.advance(2, false);  // 1.5 s of creep, inside a fresh budget
+  EXPECT_EQ(q.sup.mode(), SupervisorMode::kCreep);
+}

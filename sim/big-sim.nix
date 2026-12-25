@@ -72,7 +72,9 @@ writeShellApplication {
                      the VCU ends in Emergency with its reason, the EBS braking within
                      200 ms (DT.3.2): exit 0 if so. NAME: remote-stop, stack-silent,
                      dsb-fault, steering-fault, dsms-off, mission-changed, brake-released,
-                     ebs-triggered. Each run takes about 10 s
+                     ebs-triggered. Each run takes about 10 s. With --map: perception-lost (the
+                     sensors silent 2.5 s: the car must slow, then resume) or perception-lost-long
+                     (their nodes dead 10 s: it must stop, then resume), with no Emergency
       --sensor-noise the VectorNav and the wheel speeds with noise and bias, as the car's
                      would have (software/daq/sensors/state_sensors.toml); else exact
       --raw-pose     the stack drives on the VectorNav's pose as it is, not on its own
@@ -153,6 +155,11 @@ writeShellApplication {
     fi
     if (( map )) && [[ $mission != autocross || ''${#raw_pose[@]} -gt 0 ]]; then
       echo "--map is for --mission autocross, and not with --raw-pose" >&2
+      exit 1
+    fi
+
+    if [[ $fault == perception-lost* ]] && (( ! map )); then
+      echo "--fault $fault is for a stack that maps: --mission autocross --map" >&2
       exit 1
     fi
 

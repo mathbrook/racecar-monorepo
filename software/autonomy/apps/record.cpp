@@ -10,6 +10,7 @@
 
 #include "ksu_autonomy/app.hpp"
 #include "ksu_autonomy/clock.hpp"
+#include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/lockstep.hpp"
 #include "ksu_autonomy/mcap_log.hpp"
 #include "ksu_autonomy/transport.hpp"
@@ -65,6 +66,7 @@ int main(int argc, char** argv) {
 
   install_stop_handlers();
   Session session(options);
+  Alive alive(session, "recorder");                   // ksu/<run>/@alive/recorder
   Subscriber subscriber(session, topics, {"clock"});  // the sim's clock isn't recorded
   McapRecorder recorder(out, {{"prefix", session.prefix()}});
   std::optional<lockstep::Follower> clock;

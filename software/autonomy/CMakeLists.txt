@@ -37,7 +37,7 @@ protobuf_generate(TARGET ksu_autonomy_msgs LANGUAGE cpp IMPORT_DIRS ${KSU_AUTONO
 # Generated code isn't ours to warn about
 target_compile_options(ksu_autonomy_msgs PRIVATE -w)
 
-add_library(ksu_autonomy_core STATIC src/transport.cpp src/mcap_log.cpp src/args.cpp src/clock.cpp src/lockstep.cpp)
+add_library(ksu_autonomy_core STATIC src/transport.cpp src/mcap_log.cpp src/args.cpp src/clock.cpp src/liveliness.cpp src/lockstep.cpp)
 target_include_directories(ksu_autonomy_core PUBLIC include)
 target_include_directories(ksu_autonomy_core SYSTEM PRIVATE ${MCAP_INCLUDE_DIR})
 target_link_libraries(ksu_autonomy_core PUBLIC ksu_autonomy_msgs zenohcxx::zenohc protobuf::libprotobuf spdlog::spdlog
@@ -102,7 +102,7 @@ target_link_libraries(ksu_autonomy_estimator PRIVATE Eigen3::Eigen)
 add_library(ksu_autonomy_mapping STATIC src/cone_mapper.cpp src/planner.cpp)
 target_include_directories(ksu_autonomy_mapping PUBLIC include)
 
-add_library(ksu_autonomy_driver_lib STATIC src/driver.cpp)
+add_library(ksu_autonomy_driver_lib STATIC src/driver.cpp src/supervisor.cpp)
 target_include_directories(ksu_autonomy_driver_lib PUBLIC include)
 target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq ksu_autonomy_estimator ksu_autonomy_mapping)
 
@@ -112,7 +112,16 @@ target_link_libraries(ksu_autonomy_driver PRIVATE ksu_autonomy_core ksu_autonomy
 target_compile_definitions(ksu_autonomy_driver PRIVATE KSU_AUTONOMY_DATA_DIR="${KSU_DAQ_DIR}"
   KSU_VEHICLE="${KSU_VEHICLE}")
 
-install(TARGETS ksu_autonomy ksu_autonomy_record ksu_autonomy_replay ksu_autonomy_driver ksu_autonomy_clock_pipe)
+# The live node graph, from Zenoh's admin space and liveliness tokens
+add_library(ksu_autonomy_graph_lib STATIC src/graph.cpp)
+target_include_directories(ksu_autonomy_graph_lib PUBLIC include)
+target_link_libraries(ksu_autonomy_graph_lib PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog)
+
+add_executable(ksu_autonomy_graph apps/graph.cpp)
+target_link_libraries(ksu_autonomy_graph PRIVATE ksu_autonomy_core ksu_autonomy_msgs ksu_autonomy_graph_lib)
+
+install(TARGETS ksu_autonomy ksu_autonomy_record ksu_autonomy_replay ksu_autonomy_driver ksu_autonomy_clock_pipe
+        ksu_autonomy_graph)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -126,6 +135,18 @@ if(BUILD_TESTING)
   add_executable(lockstep_test tests/lockstep_test.cpp)
   target_link_libraries(lockstep_test PRIVATE ksu_autonomy_core ksu_autonomy_msgs GTest::gtest_main)
   gtest_discover_tests(lockstep_test)
+
+  add_executable(supervisor_test tests/supervisor_test.cpp)
+  target_link_libraries(supervisor_test PRIVATE ksu_autonomy_driver_lib GTest::gtest_main)
+  gtest_discover_tests(supervisor_test)
+
+  add_executable(liveliness_test tests/liveliness_test.cpp)
+  target_link_libraries(liveliness_test PRIVATE ksu_autonomy_core ksu_autonomy_msgs GTest::gtest_main)
+  gtest_discover_tests(liveliness_test)
+
+  add_executable(graph_test tests/graph_test.cpp)
+  target_link_libraries(graph_test PRIVATE ksu_autonomy_core ksu_autonomy_msgs ksu_autonomy_graph_lib GTest::gtest_main)
+  gtest_discover_tests(graph_test)
 
   add_executable(mcap_log_test tests/mcap_log_test.cpp)
   target_link_libraries(mcap_log_test PRIVATE ksu_autonomy_core ksu_autonomy_msgs GTest::gtest_main)

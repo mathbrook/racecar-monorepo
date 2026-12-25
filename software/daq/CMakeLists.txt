@@ -119,7 +119,8 @@ protobuf_generate(TARGET ksu_autonomy_msgs LANGUAGE cpp IMPORT_DIRS ${KSU_AUTONO
   PROTOC_OUT_DIR ${KSU_AUTONOMY_GEN_DIR})
 target_compile_options(ksu_autonomy_msgs PRIVATE -w)
 # ...and its lockstep clock (lockstep.hpp), which the big sim's programs step on with --clock
-add_library(ksu_autonomy_transport STATIC ${KSU_AUTONOMY_DIR}/src/transport.cpp ${KSU_AUTONOMY_DIR}/src/lockstep.cpp)
+add_library(ksu_autonomy_transport STATIC ${KSU_AUTONOMY_DIR}/src/transport.cpp ${KSU_AUTONOMY_DIR}/src/liveliness.cpp
+  ${KSU_AUTONOMY_DIR}/src/lockstep.cpp)
 target_include_directories(ksu_autonomy_transport PUBLIC ${KSU_AUTONOMY_DIR}/include)
 target_link_libraries(ksu_autonomy_transport PUBLIC ksu_autonomy_msgs zenohcxx::zenohc protobuf::libprotobuf spdlog::spdlog)
 
@@ -176,6 +177,10 @@ if(BUILD_TESTING)
   add_executable(dv_fault_test tests/dv_fault_test.cpp)
   target_link_libraries(dv_fault_test PRIVATE ksu_daq_sim GTest::gtest_main)
   gtest_discover_tests(dv_fault_test)
+
+  add_executable(perception_fault_test tests/perception_fault_test.cpp)
+  target_link_libraries(perception_fault_test PRIVATE ksu_daq_sim GTest::gtest_main)
+  gtest_discover_tests(perception_fault_test)
 
   add_executable(dv_score_test tests/dv_score_test.cpp)
   target_link_libraries(dv_score_test PRIVATE ksu_daq_sim GTest::gtest_main)
