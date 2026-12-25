@@ -544,8 +544,10 @@ class CanOut {
   }
     KSU_DTI_FEEDBACK(0, fl)
     KSU_DTI_FEEDBACK(1, fr)
+#ifdef KSU_CAN_HAS_inv_rl_erpm_duty_voltage  // awd_emrax_dti: DTIs on the front axle only
     KSU_DTI_FEEDBACK(2, rl)
     KSU_DTI_FEEDBACK(3, rr)
+#endif
 #undef KSU_DTI_FEEDBACK
 #endif
 
@@ -941,8 +943,10 @@ int main(int argc, char** argv) {
   }
       KSU_DTI_COMMAND(0, fl)
       KSU_DTI_COMMAND(1, fr)
+#ifdef KSU_CAN_HAS_inv_rl_setaccurrent  // awd_emrax_dti: DTIs on the front axle only
       KSU_DTI_COMMAND(2, rl)
       KSU_DTI_COMMAND(3, rr)
+#endif
 #undef KSU_DTI_COMMAND
     }
 #endif
