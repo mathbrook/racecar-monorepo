@@ -440,3 +440,24 @@ Worked as a wave of agents on tq tasks, merged one at a time and run again toget
   driven by the same path follower on the stack's own estimate. `big-sim --mission autocross --map`.
   Stray markings are not a cone type of their own; they are obstacles (decided 2026-12-23).
   Diagram: `software/autonomy/README.md`. Scoring autocross on this is #53.
+
+### 2026-12-25: step 3, autocross on the stack's own estimate (#53, after #425)
+
+- `big-sim --private --mission autocross --map --check --track dv_autocross_N`, N = 1-3, each
+  with and without `--sensor-noise`: all six pass (time, 0 cones, stopped 17-18 m past the finish,
+  Finished 0.2 s after the stop):
+
+  | track | exact sensors | `--sensor-noise` |
+  |---|---|---|
+  | dv_autocross_1 | 43.45 s | 43.57 s |
+  | dv_autocross_2 | 39.67 s | 39.85 s |
+  | dv_autocross_3 | 35.90 s | 35.81 s |
+
+- Nothing failed, so the scoring needed no fix. #425's gaps in the `MappedDriver` (found in #52's
+  review) are closed first, each with a unit test (`mapping_test.cpp`, `mapped_driver_test.cpp`):
+  no large orange line mapped (the staging pose is the line after 30 m, so the lap still ends and
+  the mission is reported finished, DD.2.1.3); a car staged on or past the line (it counts as
+  crossed); the start line refined until crossed; one side's cones missing (the line goes on by
+  the other side's at the track's width) and both (a 2 m/s creep for up to 20 m, then a stop);
+  scans drained before the estimate is ready. The plan follower's nearest-point window (200) is
+  in software/daq and was left. Flow diagram unchanged (`software/autonomy/README.md`).
