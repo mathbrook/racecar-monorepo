@@ -289,7 +289,8 @@ writeShellApplication {
       if [[ $mission == inspection ]]; then
         stack_args=(--inspection)
       else
-        stack_args=(--track "$share/tracks/$track.json" --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps")
+        stack_args=(--track "$share/tracks/$track.json" --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps"
+          --params "$share/vehicle_params/${vehicle}.toml")
         (( ! map )) || stack_args+=(--map)
       fi
       ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${transport_stack[@]}" "''${stack_args[@]}" "''${raw_pose[@]}" \

@@ -218,7 +218,7 @@ int main(int argc, char** argv) {
   if (!options) {
     return exit_code;
   }
-  const Options o = *options;
+  Options o = *options;
   // The slip controller's car model, from the vehicle's parameters. The reader's thread feeds it and the
   // control loop steps it, with no lock between them: the SCHED_FIFO loop never waits for the reader
   std::unique_ptr<SlipController> slip;
@@ -237,13 +237,24 @@ int main(int argc, char** argv) {
                    o.ceiling_nm);
     }
     if (!SlipController::sees_motor()) {
-      spdlog::warn("this build's CAN has no inverter motor speed (M165): --controller slip will never control, the "
-                   "ceiling stays {} Nm",
+      // A hub car: the VCU takes the ceiling as all the wheels' torque, so the EMRAX's 240 N m
+      // would cap the four hubs together at a quarter of what they make
+      spdlog::warn("this build's CAN has no inverter motor speed (M165), a hub car: --controller slip can't "
+                   "control, and its {} Nm ceiling would cap all the wheels' torque, so it doesn't ask for "
+                   "control (the VCU drives alone)",
                    SlipController::kMaxCeilingNm);
+      o.engage = false;
     }
     spdlog::info("ksu_daq_control on {}: slip control ({}), {}, {} Hz", o.interface, o.params,
                  o.engage ? "asking for control" : "not asking for control", o.rate_hz);
   } else {
+    if (!SlipController::sees_motor() && !o.ceiling_given) {
+      // The default 240 N m is the EMRAX's; on a hub car it would cap all the wheels together
+      spdlog::warn("a hub car (no M165): the default {} Nm ceiling is the EMRAX's, so it doesn't ask for control; "
+                   "--ceiling sets one in wheel N m",
+                   o.ceiling_nm);
+      o.engage = false;
+    }
     spdlog::info("ksu_daq_control on {}: fixed ceiling {} Nm, {}, {} Hz", o.interface, o.ceiling_nm,
                  o.engage ? "asking for control" : "not asking for control", o.rate_hz);
   }

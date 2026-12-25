@@ -87,6 +87,10 @@ using ksu_daq::sim::Track;
 namespace dv = ksu_daq::sim::dv;
 
 constexpr double kPi = std::numbers::pi;
+// The DTI F-MOT (analysis/datasheets/dti_fmot.toml): torque per A rms, pole pairs. The HV500's
+// AC current command is in A peak (the VCU's dti_hv500.hpp), so T = kt x I / sqrt(2)
+constexpr double kDtiKt = 0.492;
+constexpr double kDtiPolePairs = 4;
 // The brake pressure that makes the car's max_brake_torque: a stand-in until the DSB is
 // designed
 constexpr double kFullBrakeBar = 100;
@@ -416,6 +420,8 @@ struct Signals {
   int X, Y, psi, vx, vy, r, bus_v, soc, pack_temp, omega[4], kappa[4];
   int ax, ay, motor_torque, motor_rpm, bus_i, fz[4];
   int torque_cmd, steer, brake_torque, drs;
+  // The hub motors' (the plant has them for every vehicle; a variant without ignores them)
+  int hub_cmd[4], hub_torque[4], hub_ratio;
 
   explicit Signals(const PlantModel& m) {
     const auto need = [](int i, const char* name) {
@@ -438,7 +444,10 @@ struct Signals {
       omega[w] = need(m.state_index(std::string("omega_") + wheels[w]), "omega");
       kappa[w] = need(m.state_index(std::string("kappa_") + wheels[w]), "kappa");
       fz[w] = need(m.output_index(std::string("fz_") + wheels[w]), "fz");
+      hub_cmd[w] = need(m.input_index(std::string("hub_cmd_") + wheels[w]), "hub_cmd");
+      hub_torque[w] = need(m.output_index(std::string("hub_torque_") + wheels[w]), "hub_torque");
     }
+    hub_ratio = need(m.param_index("hub_ratio"), "hub_ratio");
     ax = need(m.output_index("ax"), "ax");
     ay = need(m.output_index("ay"), "ay");
     motor_torque = need(m.output_index("motor_torque"), "motor_torque");
@@ -489,6 +498,37 @@ class CanOut {
     m171.INV_Post_Fault_Lo = cm.post_fault_lo;
     m171.INV_Post_Fault_Hi = cm.post_fault_hi;
     ::send(inv_, m171);
+#endif
+#ifdef KSU_CAN_HAS_inv_fl_erpm_duty_voltage
+    // The four DTI HV500s (the hub cars): what the VCU reads of each, as its own sim sends it
+    // (kms-vcu lib/vcu_sim sim_car.cpp hub_feedback): electrical rpm and the DC input voltage,
+    // and the DC current, the pack's shared out by each hub's mechanical power
+    double power[4], total = 0;
+    for (int w = 0; w < 4; ++w) {
+      power[w] = std::abs(y[s.hub_torque[w]] * x[s.omega[w]] * m.params()[size_t(s.hub_ratio)]);
+      total += power[w];
+    }
+    const auto erpm = [&](int w) {
+      const double rpm = x[s.omega[w]] * m.params()[size_t(s.hub_ratio)] * 60 / (2 * kPi);
+      return static_cast<int32_t>(std::lround(std::clamp(rpm * kDtiPolePairs, -2.0e9, 2.0e9)));
+    };
+    const auto dc = [&](int w) { return y[s.bus_i] * (total > 1 ? power[w] / total : 0.25); };
+    const auto volts = static_cast<int16_t>(std::lround(x[s.bus_v]));
+#define KSU_DTI_FEEDBACK(w, pos)                \
+  {                                             \
+    ksu::can::inv_##pos##_erpm_duty_voltage e;  \
+    e.Actual_ERPM = erpm(w);                    \
+    e.Actual_InputVoltage = volts;              \
+    ::send(inv_, e);                            \
+    ksu::can::inv_##pos##_ac_dc_current c;      \
+    c.Actual_DCCurrent = dc(w);                 \
+    ::send(inv_, c);                            \
+  }
+    KSU_DTI_FEEDBACK(0, fl)
+    KSU_DTI_FEEDBACK(1, fr)
+    KSU_DTI_FEEDBACK(2, rl)
+    KSU_DTI_FEEDBACK(3, rr)
+#undef KSU_DTI_FEEDBACK
 #endif
 
     // Wheel speeds, rpm: the four frames share a layout
@@ -859,7 +899,29 @@ int main(int argc, char** argv) {
   std::atomic<bool> act_steer_enable{false};
   std::atomic<double> act_steer_deg{0}, act_brake_bar{0};
   std::atomic<int64_t> act_heard_ns{0};
+  // The hub cars' four DTI HV500s: the VCU's AC current command (A peak) and drive enable for
+  // each, which the plant's hub motors take as torque (kDtiKt). No command timeout modelled:
+  // the VCU sends 0 A and disables them when it isn't driving
+  std::array<std::atomic<double>, 4> dti_amps{};
+  std::array<std::atomic<bool>, 4> dti_enable{};
   SocketCanReader reader(o.inv, [&](const CanFrame& f) {
+#ifdef KSU_CAN_HAS_inv_fl_setaccurrent
+    if (f.extended) {
+#define KSU_DTI_COMMAND(w, pos)                                                         \
+  if (ksu::can::inv_##pos##_setaccurrent m; f.id == m.kId && m.decode(f.data.data(), f.len)) { \
+    dti_amps[w].store(m.CMD_TargetAcCurrent);                                           \
+    vcu_frames.fetch_add(1);                                                            \
+  }                                                                                     \
+  if (ksu::can::inv_##pos##_setdriveenable m; f.id == m.kId && m.decode(f.data.data(), f.len)) { \
+    dti_enable[w].store(m.CMD_DriveEnable != 0);                                        \
+  }
+      KSU_DTI_COMMAND(0, fl)
+      KSU_DTI_COMMAND(1, fr)
+      KSU_DTI_COMMAND(2, rl)
+      KSU_DTI_COMMAND(3, rr)
+#undef KSU_DTI_COMMAND
+    }
+#endif
     if (ksu::can::vcu_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
       vcu_state.store(m.vcu_statemachine_state);
     }
@@ -954,9 +1016,10 @@ int main(int argc, char** argv) {
       spdlog::error("cone sensors: {}", sensors_error);
     }
   }
-#ifndef KSU_CAN_HAS_M192_Command_Message
+#if !defined(KSU_CAN_HAS_M192_Command_Message) && !defined(KSU_CAN_HAS_inv_fl_setaccurrent)
   if (!o.torque_from_gamepad && !driver) {
-    spdlog::warn("ksu_daq_plant: {} has no Cascadia M192 command frame; hub-motor CAN feedback/commands aren't wired yet",
+    spdlog::warn("ksu_daq_plant: {} has neither the Cascadia's M192 nor the DTIs' commands; its inverters "
+                 "(AMK) aren't wired yet",
                  KSU_VEHICLE);
   }
 #endif
@@ -1313,6 +1376,12 @@ int main(int argc, char** argv) {
     }
 
     pack_feed.apply(plant->state(), s->bus_v, s->soc, s->pack_temp);
+#ifdef KSU_CAN_HAS_inv_fl_setaccurrent
+    // The hub motors: what the VCU commands each DTI (the plant lags it by torque_tau)
+    for (int w = 0; w < 4; ++w) {
+      in[size_t(s->hub_cmd[w])] = dti_enable[size_t(w)].load() ? dti_amps[size_t(w)].load() * kDtiKt / std::sqrt(2.0) : 0.0;
+    }
+#endif
 
     // Driving a VCU, the car holds where it starts until the VCU first lets it go
     if (!vcu_inputs || ever_ready) {

@@ -30,6 +30,7 @@
 #include <getopt.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cmath>
@@ -91,7 +92,7 @@ void usage(const char* program, std::ostream& out) {
       << "  -c, --can-interface NAME  send on this interface (repeatable: the accumulator and DAQ buses)\n"
       << "      --params FILE         vehicle parameters (default the " KSU_VEHICLE " build's)\n"
       << "      --current A           fixed pack current, + discharging (default 0)\n"
-      << "      --current-from IF     the inverter's DC bus current on IF instead (Cascadia M166)\n"
+      << "      --current-from IF     the inverters' DC bus current on IF instead (Cascadia M166, or the DTIs' summed)\n"
       << "      --soc F               starting charge, 0-1 (default 0.9)\n"
       << "      --temp C              starting temperature (default 25)\n"
       << "      --sensors N           temperature sensors, spread over the cells (default one per cell)\n"
@@ -500,6 +501,7 @@ int main(int argc, char** argv) {
   // The pack current: fixed, or the inverter's DC bus current as it reports it
   std::atomic<double> inverter_current{0};
   std::atomic<bool> heard_inverter{false};
+  std::array<std::atomic<double>, 4> hub_current{};  // the hub cars' DTIs, each
   std::unique_ptr<SocketCanReader> reader;
   if (!o.current_from.empty()) {
 #ifdef KSU_CAN_HAS_M166_Current_Info
@@ -516,8 +518,33 @@ int main(int argc, char** argv) {
       reader->open();
     }
     spdlog::info("pack current: the inverter's DC bus current on {}", o.current_from);
+#elif defined(KSU_CAN_HAS_inv_fl_ac_dc_current)
+    // The hub cars: the four DTI HV500s' DC currents, summed (each the latest it sent)
+    reader = std::make_unique<SocketCanReader>(o.current_from, [&](const CanFrame& f) {
+      if (!f.extended) {
+        return;
+      }
+#define KSU_DTI_DC(w, pos)                                                                    \
+  if (ksu::can::inv_##pos##_ac_dc_current m; f.id == m.kId && m.decode(f.data.data(), f.len)) { \
+    hub_current[w].store(m.Actual_DCCurrent);                                                 \
+    inverter_current.store(hub_current[0].load() + hub_current[1].load() + hub_current[2].load() + \
+                           hub_current[3].load());                                            \
+    heard_inverter.store(true);                                                               \
+  }
+      KSU_DTI_DC(0, fl)
+      KSU_DTI_DC(1, fr)
+      KSU_DTI_DC(2, rl)
+      KSU_DTI_DC(3, rr)
+#undef KSU_DTI_DC
+    });
+    if (o.clock.empty()) {
+      reader->start();
+    } else {
+      reader->open();
+    }
+    spdlog::info("pack current: the four DTI HV500s' DC currents on {}, summed", o.current_from);
 #else
-    spdlog::critical("--current-from requires Cascadia M166 frames, which {} doesn't have yet", KSU_VEHICLE);
+    spdlog::critical("--current-from requires the Cascadia's M166 or the DTIs' DC currents, which {} doesn't have yet", KSU_VEHICLE);
     return 2;
 #endif
   } else {
