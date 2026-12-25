@@ -26,6 +26,8 @@ remote_app = typer.Typer(no_args_is_help=True, help="Run jobs on another machine
 cluster_app = typer.Typer(no_args_is_help=True, help="Spread jobs over machines (ops.cluster).")
 app.add_typer(remote_app, name="remote")
 app.add_typer(cluster_app, name="cluster")
+from kmslap.accumulator.cli import app as _accumulator_app  # noqa: E402  light: typer only
+app.add_typer(_accumulator_app, name="accumulator")
 
 Out = Annotated[Optional[str], typer.Option(help="where to write (default: out/<command>/ in the repo)")]
 

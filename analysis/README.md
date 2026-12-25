@@ -19,6 +19,7 @@ log analysis notebooks and scripts are in `legacy/`.
 | `kmslap/validation/`, `reporting/` | KS5e / OptimumLap comparisons; the CI report, PR diff, Rerun 3D view |
 | `kmslap/ops/` | remote runner, cluster across machines, benchmarks |
 | `kmslap/hil/` | battery in the loop: pack backends, the rig protocol and its emulator, live Foxglove |
+| `kmslap/accumulator/` | FSAE 2027 accumulator rules checker, pack layout generator, CAD export |
 | `kmslap/cli.py` | the `kmslap` command |
 
 - [Setup](#setup)
@@ -34,6 +35,7 @@ log analysis notebooks and scripts are in `legacy/`.
 - [Validation against car data](#validation-against-car-data)
 - [Car data to collect](#car-data-to-collect)
 - [Visualization](#visualization)
+- [Accumulator design](#accumulator-design)
 - [Repo layout](#repo-layout)
 
 ## Setup
@@ -426,6 +428,32 @@ meant to compile into the VCU.
 tire force and load) with speed / accel / slip / torque / TC / learned mu plots on the same timeline.
 `--save runs.rrd` writes the recording instead; open it later with `rerun runs.rrd`. From code,
 `kmslap.reporting.viz.show_runs({"name": result, ...}, car)`.
+
+## Accumulator design
+
+`kmslap/accumulator/` checks a tractive battery against the FSAE 2027 rules and lays out
+packs. Cells come from `datasheets/` (COSMX 13 Ah pouch; Molicel P45B and P50B and Samsung
+50S 21700s, with the fields that aren't from the manufacturer's sheet listed in each
+TOML's `unverified`).
+
+- `rules.py`: 42 checks (EV.3.3, EV.4.3, EV.5, EV.7.5-7.6, EV.8.3-8.5, F.10) over a
+  design, each pass / fail / review with its rule number and reason, plus 27 manual
+  (SES / inspection) items. `RULES.md` is the digest and the readings taken where the
+  rules leave room.
+- `layout.py`: cell + series x parallel (+ Module count, rows, layers) -> Modules within
+  120 V / 6 MJ / 12 kg, compartments, the container with the IR/fuse/MSD bay, an itemized
+  mass, CG and inertia, the pack's voltages, energy, resistance and power; then the rules.
+- `cad.py`: a STEP assembly with named parts, STL, glTF (.glb, colours) and PNG renders,
+  with build123d. Its OpenCascade wheels stay out of `uv.lock`: `cad.sh` runs it with
+  `uv run --with build123d` and the GL/X11 libraries from nixpkgs (~300 MB, once).
+
+```sh
+kmslap accumulator layout cosmx 140 1                 # 5 Modules of 28s, 599.2 V, 6.8 kWh
+kmslap accumulator check cosmx 144 1                  # fails EV.3.3.2 (616.3 V), exit 1
+kmslap accumulator check cosmx 140 1 --design kmslap/accumulator/example_design.toml
+kmslap accumulator enumerate p50b --pmax 6            # every legal s x p near 600 V
+kmslap accumulator cad p50b 142 3                     # out/accumulator/*.step .stl .glb .png
+```
 
 ## Drivetrains and torque control (WIP)
 
