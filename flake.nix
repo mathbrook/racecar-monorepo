@@ -24,7 +24,7 @@
     nixpkgs.follows = "daq/nixpkgs";
   };
 
-  outputs = { nixpkgs, can, vcu, daq, os, autonomy, devices, ... }:
+  outputs = { self, nixpkgs, can, vcu, daq, os, autonomy, devices, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -68,7 +68,20 @@
       packages.${system} = {
         big-sim = bigSim simVehicle;
       } // nixpkgs.lib.mapAttrs' (v: _: nixpkgs.lib.nameValuePair "big-sim-${v}" (bigSim v))
-        (nixpkgs.lib.filterAttrs (v: _: vcu.packages.${system} ? "sil-${v}" && daq.packages.${system} ? "ksu_daq-${v}") cars);
+        # not 4wd_dti: today's car with hubs swapped in, superseded by the next-gen ng_4wd_dti (no
+        # plans; its daq and VCU builds stay)
+        (nixpkgs.lib.filterAttrs (v: _: v != "4wd_dti" && vcu.packages.${system} ? "sil-${v}"
+          && daq.packages.${system} ? "ksu_daq-${v}") cars);
+
+      # The course sweep: generated autocross courses, each scored on the sim's clock (sim/sweep.py)
+      apps.${system}.sweep = {
+        type = "app";
+        program = "${pkgs.writeShellScript "sweep" ''
+          export BIG_SIM=${nixpkgs.lib.getExe self.packages.${system}.big-sim}
+          export PATH=${nixpkgs.lib.makeBinPath [ pkgs.python3 pkgs.git pkgs.nix ]}:$PATH
+          exec python3 ${./sim/sweep.py} "$@"
+        ''}";
+      };
 
       # Repo-wide tools. Each project's own devshell is in its directory.
       devShells.${system}.default = pkgs.mkShell {

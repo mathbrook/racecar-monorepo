@@ -78,11 +78,14 @@ class Car {
   void send(M message) {
     uint8_t data[8] = {};
     const uint8_t len = message.encode(data);
-    EXPECT_TRUE(controller->on_frame(M::kId, data, len, now_us));
+    EXPECT_TRUE(controller->on_frame(M::kId, data, len, now_us + stamp_ahead_us));
   }
 
   std::unique_ptr<SlipController> controller;
   uint32_t now_us = 1000000;
+  // The reader stamps frames this long after the step that follows reads its clock (a frame that came
+  // in between): with a step of 10 ms, over 10000 is after it
+  uint32_t stamp_ahead_us = 0;
   // Each tick lasts this long: 10 ms, or jittered between 9.6 and 10.4 ms
   bool jitter = false;
   uint32_t next_step_us() {
@@ -120,6 +123,23 @@ TEST(SlipController, ControlStepRunsEveryPeriodWhateverTheJitter) {
     last = scale;
   }
   EXPECT_GE(fell, 98);
+}
+
+TEST(SlipController, AFrameStampedAfterTheStepsClockIsFresh) {
+  // The reader thread can stamp a frame after the control loop read its clock: that frame is the
+  // newest there is, not one from 2^32 us ago. Also across the 32-bit wrap of the clock
+  for (const uint32_t start : {1000000u, 0xFFFFFFFFu - 300000u}) {
+    Car car;
+    car.now_us = start;
+    car.stamp_ahead_us = 15000;  // 5 ms after the step that follows
+    for (int i = 0; i < 100; ++i) {
+      ASSERT_EQ(car.tick(0.0).reasons, 0) << start << " " << i;
+    }
+    car.stamp_ahead_us = 0;
+    for (int i = 0; i < 100; ++i) {
+      ASSERT_EQ(car.tick(0.0).reasons, 0) << start << " " << i;
+    }
+  }
 }
 
 TEST(SlipController, TakesNothingAwayWhileTheWheelsRoll) {

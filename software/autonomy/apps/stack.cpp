@@ -9,6 +9,7 @@
 #include "ksu/autonomy/v1/heartbeat.pb.h"
 #include "ksu_autonomy/app.hpp"
 #include "ksu_autonomy/clock.hpp"
+#include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/transport.hpp"
 
 #ifndef KSU_AUTONOMY_REV
@@ -44,6 +45,7 @@ int main(int argc, char** argv) {
 
   install_stop_handlers();
   Session session(options);
+  Alive alive(session, "stack");  // ksu/<run>/@alive/stack
   Publisher publisher(session);
   spdlog::info("ksu_autonomy {} publishing under {}", KSU_AUTONOMY_REV, session.prefix());
 

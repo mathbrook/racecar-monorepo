@@ -31,8 +31,8 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--fast] [--for SEC] [--laps N [--lap-window MIN:MAX]]
-                   [--controller slip|fixed] [--tire-scale X]
-                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
+                   [--controller slip|fixed|qp|yaw] [--tire-scale X]
+                   [--mission NAME [--track NAME] [--courses DIR] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
                    [--sensor-noise] [--raw-pose | --map]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
@@ -57,6 +57,8 @@ writeShellApplication {
                      (and for inspection), dv_ebs_test, dv_skidpad, dv_autocross_1, ac18
                      (trackdrive, 10 laps)
       --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
+      --courses DIR  look for the track and its plan in DIR/tracks and DIR/plans (kmslap export-dv --out DIR)
+                     instead of the ones built in, for --track names not in the repo (sim/sweep.py)
       --go-after SEC press Go once the VCU's been Ready this long (default 6; 0: gamepad only)
       --stop-at SEC  press Stop SEC into the run (the EBS test on its own track decides for
                      itself: once it's at 40 km/h past 20 m, unless this is given)
@@ -70,7 +72,9 @@ writeShellApplication {
                      the VCU ends in Emergency with its reason, the EBS braking within
                      200 ms (DT.3.2): exit 0 if so. NAME: remote-stop, stack-silent,
                      dsb-fault, steering-fault, dsms-off, mission-changed, brake-released,
-                     ebs-triggered. Each run takes about 10 s
+                     ebs-triggered. Each run takes about 10 s. With --map: perception-lost (the
+                     sensors silent 2.5 s: the car must slow, then resume) or perception-lost-long
+                     (their nodes dead 10 s: it must stop, then resume), with no Emergency
       --sensor-noise the VectorNav and the wheel speeds with noise and bias, as the car's
                      would have (software/daq/sensors/state_sensors.toml); else exact
       --raw-pose     the stack drives on the VectorNav's pose as it is, not on its own
@@ -80,7 +84,8 @@ writeShellApplication {
                      goes, and stops past the start line it maps (sim/AUTONOMY.md, step 3)
       --controller NAME  the car computer's torque ceiling for the VCU: slip (default), slip-based
                      traction control on the plant's wheel and VectorNav speeds, or fixed, 240 N m,
-                     which takes no torque away
+                     which takes no torque away. Hub motor cars: qp or yaw, torque vectoring,
+                     each motor's torque instead (the steer is the stack's: driverless only)
       --tire-scale X the plant's tyre grip scale (its own is 0.6): lower, to see traction control
                      work. A test knob
 
@@ -101,6 +106,7 @@ writeShellApplication {
     check=0
     fault=""
     track=""
+    courses=""
     sensor_noise=0
     dv_args=()
     raw_pose=()
@@ -119,13 +125,14 @@ writeShellApplication {
         --lap-window) [[ $# -ge 2 ]] || usage; lap_window=$2; shift 2 ;;
         --mission) [[ $# -ge 2 ]] || usage; mission=$2; shift 2 ;;
         --track) [[ $# -ge 2 ]] || usage; track=$2; shift 2 ;;
+        --courses) [[ $# -ge 2 && -d $2 ]] || usage; courses=$(realpath "$2"); shift 2 ;;
         --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
         --check|--smoke) check=1; dv_args+=("$1"); shift ;;
         --fault) [[ $# -ge 2 ]] || usage; check=1; dv_args+=("$1" "$2"); fault=$2; shift 2 ;;
         --sensor-noise) sensor_noise=1; shift ;;
         --raw-pose) raw_pose=(--raw-pose); shift ;;
         --map) map=1; shift ;;
-        --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
+        --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed|qp|yaw)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
         --tire-scale) [[ $# -ge 2 ]] || usage; tire_scale=(--tire-scale "$2"); shift 2 ;;
         *) usage ;;
       esac
@@ -151,6 +158,11 @@ writeShellApplication {
       exit 1
     fi
 
+    if [[ $fault == perception-lost* ]] && (( ! map )); then
+      echo "--fault $fault is for a stack that maps: --mission autocross --map" >&2
+      exit 1
+    fi
+
     # Each mission's track, and its lap plan for the stack's driver (kmslap export-dv)
     stack_laps=1
     if [[ -n $mission && -z $track ]]; then
@@ -165,11 +177,14 @@ writeShellApplication {
       esac
     fi
     share=${ksu_daq}/share
+    tracks_dir=$share/tracks
+    plans_dir=$share/plans
+    if [[ -n $courses ]]; then tracks_dir=$courses/tracks; plans_dir=$courses/plans; fi
     if (( sensor_noise )); then
       dv_args+=(--state-noise "$share/sensors/state_sensors.toml")
     fi
-    if [[ -n $track && ! -e $share/tracks/$track.json ]]; then
-      echo "--track $track: no $share/tracks/$track.json" >&2
+    if [[ -n $track && ! -e $tracks_dir/$track.json ]]; then
+      echo "--track $track: no $tracks_dir/$track.json" >&2
       exit 1
     fi
 
@@ -257,7 +272,7 @@ writeShellApplication {
     fi
     if [[ -n $mission ]]; then
       (( fast )) || plant_args+=("''${transport_plant[@]}")
-      plant_args+=(--mission "$mission" --track "$share/tracks/$track.json" "''${dv_args[@]}")
+      plant_args+=(--mission "$mission" --track "$tracks_dir/$track.json" "''${dv_args[@]}")
     elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)
     fi
@@ -289,7 +304,7 @@ writeShellApplication {
       if [[ $mission == inspection ]]; then
         stack_args=(--inspection)
       else
-        stack_args=(--track "$share/tracks/$track.json" --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps"
+        stack_args=(--track "$tracks_dir/$track.json" --plan "$plans_dir/''${track}_${vehicle}.json" --laps "$stack_laps"
           --params "$share/vehicle_params/${vehicle}.toml")
         (( ! map )) || stack_args+=(--map)
       fi

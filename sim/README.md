@@ -80,7 +80,39 @@ the EBS brakes within 200 ms of the shutdown circuit opening (DT.3.2): exit 0 if
 `ebs-triggered`. Each run takes about 10 s of sim time; CI runs `remote-stop` and `stack-silent`
 with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.yml`).
 
+Two more faults are not Emergencies, for the stack that maps (`--mission autocross --map`): the
+perception goes away and the driver's supervisor (sim/AUTONOMY.md "Supervision") must slow the car,
+not trip it. `perception-lost[@SEC]` silences the cone sensors for 2.5 s (their liveliness tokens
+stay, as a node that hangs): the car must slow to a creep, report it on `supervisor/status`, and
+resume when the cones are back. `perception-lost-long[@SEC]` kills the sensor nodes for 10 s
+(their tokens go too): the car must slow, then stop, with a reason, and resume. Neither may end in
+Emergency (the stack is alive on CAN); exit 0 if the car did as described
+(`PerceptionLossCheck` in `ksu_daq/sim/dv_fault.hpp`). SEC is into Driving, default 8.
+
+    nix run .#big-sim -- --private --fast --mission autocross --map --fault perception-lost
+    nix run .#big-sim -- --private --fast --mission autocross --map --fault perception-lost-long
+
 How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
+
+## The course sweep
+
+`nix run .#sweep -- --count 50 --seed-from 100 [--sensor-noise] [--jobs N]` generates a course
+per seed (kmslap's `export-dv --seed`, a loop within DD.4.4.1: 200-500 m, no turn under a 9 m
+diameter), drives each with `big-sim --fast --private --mission autocross --map --check`, and
+prints a table (seed, length, time, cones, stop past the finish, pass or fail, why) and a
+summary (pass rate, time spread, each failure with its seeds). The same seeds give the same
+table (`determinism.sh`'s guarantee, run by run). `sim/sweep.py` does it; it calls kmslap
+through `nix develop ./analysis`.
+
+- Everything it makes goes in `--out` (default a new `/tmp/ksu-sweep-*`): `courses/` (the tracks
+  and plans, which big-sim reads with `--courses DIR`, never the repo's `tracks/` and `plans/`),
+  `logs/dv_autocross_SEED.log` (the whole run), `sweep.csv` and `sweep.json`. The runs' recordings
+  are deleted after each run. A failing seed is reproduced with
+  `big-sim --fast --private --mission autocross --map --check --track dv_autocross_SEED --courses OUT/courses`.
+- `--jobs N` runs N at once: each `--private` run has its own namespace and run name, so they
+  don't meet, but a run slows with the others and the build must be done first (default 1).
+- `--seed S` (repeatable) takes seeds by hand; a seed with no course within the rules is listed,
+  not run. The exit status is 0 if every course passed.
 
 Each mission runs on its event's track, built to the rules by kmslap (`kmslap export-dv`,
 `analysis/kmslap/events/dv_tracks.py`):
@@ -158,7 +190,7 @@ be watched the same way.
 | `vcu-sil --driver vcan_sim` | `firmware/vcu` (`.#sil`) | the VCU: its firmware as a Linux program |
 | `ksu_daq_plant --to-vcu vcan_sim` | `software/daq` | the car's physics (kmslap's double-track model), the inverter's feedback, the driver (autodrive or a gamepad), and the dash's RTD button; with `--mission`, the Driverless System's stub hardware instead of a driver |
 | `ksu_daq_bms_sim --acu` | `software/daq` | the pack and its Orion BMS, and the ACU (always healthy) |
-| `ksu_daq_control --controller slip` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor, from the wheels' slip |
+| `ksu_daq_control --controller slip` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor, from the wheels' slip; on the hub motor cars `--controller qp` or `yaw`, each motor's torque (torque vectoring) |
 | `ksu_daq` | `software/daq` | the logger |
 
 With `--fast` each takes `--clock NAME` (the VCU's SIL `--clock-fds 3 4`, under

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <thread>
 
 using namespace std::chrono_literals;
 using ksu_daq::sim::Cone;
@@ -58,4 +59,29 @@ TEST(ConePublisher, AScanArrivesAsAConeArray) {
   EXPECT_NEAR(array.cones(0).x(), 10, 1e-9);
   EXPECT_NEAR(array.cones(0).y(), 2, 1e-9);
   EXPECT_EQ(array.cones(0).color(), ksu::autonomy::v1::CONE_COLOR_YELLOW);
+}
+
+// Each sensor is a node of the stack: its token is there while the publisher is, can be withdrawn
+// (a sensor dying: the perception-lost fault) and comes back
+TEST(ConePublisher, EachSensorHoldsALivenessToken) {
+  ConeSensorConfig c;
+  c.name = "front";
+  ksu_autonomy::SessionOptions options;
+  options.run = "cone-alive-test-" + std::to_string(getpid());
+  options.scout = false;
+  ksu_autonomy::Session session(options);
+  ksu_autonomy::NodeWatch watch(session);
+  const auto eventually = [&](auto&& f) {
+    for (int i = 0; i < 500 && !f(); ++i) std::this_thread::sleep_for(10ms);
+    return f();
+  };
+  {
+    ksu_daq::plant::ConePublisher publisher(session, {c}, 1);
+    EXPECT_TRUE(eventually([&] { return watch.count_under("perception/front") == 1; }));
+    publisher.set_alive(false);
+    EXPECT_TRUE(eventually([&] { return watch.count_under("perception") == 0; }));
+    publisher.set_alive(true);
+    EXPECT_TRUE(eventually([&] { return watch.count_under("perception") == 1; }));
+  }
+  EXPECT_TRUE(eventually([&] { return watch.count_under("perception") == 0; }));
 }

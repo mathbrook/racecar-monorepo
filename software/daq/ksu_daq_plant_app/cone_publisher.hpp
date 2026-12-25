@@ -6,6 +6,7 @@
 // frame ("base_link"). All the stack gets is what a detector would say: the truth stays here.
 
 #include "ksu/autonomy/v1/cones.pb.h"
+#include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/transport.hpp"
 #include "ksu_daq/sim/cone_sensor.hpp"
 
@@ -22,16 +23,27 @@ class ConePublisher {
  public:
   // Publishes on `session`. A failure to open it (no locator it can reach) is the caller's to
   // report: the plant's mission doesn't depend on its sensors being heard.
-  ConePublisher(const ksu_autonomy::Session& session, const std::vector<sim::ConeSensorConfig>& configs, uint64_t seed)
+  ConePublisher(ksu_autonomy::Session& session, const std::vector<sim::ConeSensorConfig>& configs, uint64_t seed)
       : publisher_(session) {
     for (const auto& c : configs) {
       if (c.enabled) {
         sensors_.emplace_back(c, seed + sensors_.size());
+        // Each sensor is a node of the stack: ksu/<run>/@alive/perception/<name>, which the driver's
+        // supervisor watches (software/autonomy supervisor.hpp)
+        alive_.push_back(std::make_unique<ksu_autonomy::Alive>(session, "perception/" + c.name));
       }
     }
   }
 
   size_t sensors() const { return sensors_.size(); }
+
+  // The sensors' tokens withdrawn and declared again: a sensor node dying and coming back
+  // (the perception-lost fault). A scan is its own affair: the caller just stops stepping
+  void set_alive(bool alive) {
+    for (auto& a : alive_) {
+      alive ? a->restore() : a->withdraw();
+    }
+  }
 
   // Scans for every sensor that's due at `now_ns` (the stamp too) from the car at `pose`
   void step(uint64_t now_ns, const std::vector<sim::Cone>& cones, const sim::CarPose& pose) {
@@ -67,6 +79,7 @@ class ConePublisher {
   }
 
   ksu_autonomy::Publisher publisher_;
+  std::vector<std::unique_ptr<ksu_autonomy::Alive>> alive_;
   std::vector<sim::ConeSensor> sensors_;
   std::map<std::string, uint32_t> seq_;
 };

@@ -1,0 +1,828 @@
+# The vehicle computer board: high-level design
+
+One board for the next car's computing: a safety MCU, a Raspberry Pi Compute Module 5 and an
+NVIDIA Jetson Orin NX module, with the BSPD, the Ethernet switch, the camera deserializer, the
+CAN FD transceivers, an IMU and the storage they need. It replaces the rev5 VCU
+(`hardware/vcu/`, Teensy 4.1, with its BSPD), the Pi 5 car computer and the Orin NX devkit
+(`software/os/readme.md`). A separate front node by the pedal box digitises the pedals and
+front sensors and sends them here over CAN FD (tq #459 designs it; this document fixes its
+interface).
+
+Status: round 2 (tq #456). The MCU is chosen (STM32H723ZGT6) and drawn with its supply,
+clock, debug and boot parts; the BSPD is drawn in full as a hardware island. The other
+sheets of the KiCad project still hold only their interface pins.
+
+## Contents
+
+- [Decided](#decided)
+- [Decisions log](#decisions-log)
+- [Requirements](#requirements)
+- [Partitioning rules](#partitioning-rules)
+- [Block diagram](#block-diagram)
+- [The MCU](#the-mcu)
+- [The BSPD](#the-bspd)
+- [The front node interface](#the-front-node-interface)
+- [Interfaces](#interfaces)
+- [Power](#power)
+- [Connectors](#connectors)
+- [Bring-up and HIL tests](#bring-up-and-hil-tests)
+- [Open questions](#open-questions)
+
+## Decided
+
+The user (binding):
+
+- **One board, three computers, by tier** (2026-12-25).
+  - **MCU** (tier 1, the safety authority, replacing the Teensy 4.1): an **STM32H723ZGT6**
+    ([The MCU](#the-mcu)).
+  - **Raspberry Pi CM5** (tiers 3 and 6): vehicle control including torque vectoring
+    (`pi_motor_torque_command`, 0x011), the logger, the update manager.
+  - **Jetson Orin NX** (tiers 4 and 5): the autonomy stack and perception.
+- **Partitioned inside the board.** The MCU's domain has its own regulator from the LV input
+  and boots first. Only the MCU drives safety outputs (DV relay, EBS, inverter enables,
+  steering enable). The modules reach the MCU over CAN or SPI, as requests it checks. The MCU
+  has a watchdog over each module and controls its power and reset.
+- **The BSPD is on this board** (the motherboard approach), as a hardware island: discrete
+  comparators and a latch, its own regulator, its trip opens the shutdown circuit directly.
+  The MCU reads its state lines only (P-13, [The BSPD](#the-bspd)).
+- **A front node by the pedal box** digitises APPS, BSE, brake pressures, load cells and the
+  other front sensors (with its own IMU) and sends them here over CAN FD. It is the primary
+  path for the pedals; the board keeps an analog pedal group as a fallback, fitted only if
+  the front node is not used ([The front node interface](#the-front-node-interface)).
+- **On the board:** an Ethernet switch with PTP (CM5, Orin, an OS1 LiDAR port, a debug port);
+  a GMSL2 deserializer into the Orin's camera input (a ZED X class stereo camera); CAN FD
+  transceivers for every bus; an IMU; NVMe for the Orin and storage for the logger; the
+  VectorNav stays the primary INS, wired to the board over UART/SPI, its GNSS antenna
+  outside.
+- **Off the board, where physics puts them:** the BMS and ACU in the pack, the four DTI or AMK
+  hub inverters at the motors, the front node at the pedals, strain-gauge amplifiers at the
+  sensors, the steering actuator driver, the dash, the remote-stop receiver, the BSPD's
+  current sensor (with its test coil and CS+/CS- jacks) in the accumulator, and the cameras
+  and LiDAR where they see.
+- **LV input 9-32 V**; the board sits **behind the firewall near the main hoop**, with
+  **switchable termination on each bus**; **two pedal-sensor supplies**; a **hold-up on the
+  CM5 domain**; the project is in **KiCad 10** ([Decisions log](#decisions-log)).
+
+## Decisions log
+
+| Date | Decision | Was |
+|---|---|---|
+| 2026-12-25 | One board for the MCU, the CM5 and the Orin NX; partitioned; GMSL2, IMU, CAN FD on board | round 1 |
+| 2026-12-25 | MCU: STM32H7, single-core H72x/H73x class, LQFP; the part is chosen by pin budget: STM32H723ZGT6 (LQFP-144) | trade study |
+| 2026-12-25 | On-chip 16-bit ADC replaces rev5's ADS1018; measurement stays ratiometric to the sensor supplies | R-4 open |
+| 2026-12-25 | BSPD on this board, a hardware island (P-13), its own regulator, trips the SDC directly | Q3 (was: its own board) |
+| 2026-12-25 | Q1: design for 9-32 V input | Q1 |
+| 2026-12-25 | Q2: board behind the firewall near the main hoop; switchable termination on each bus | Q2 |
+| 2026-12-25 | Q8: two pedal-sensor supplies | Q8 |
+| 2026-12-25 | Q13: hold-up, a supercap on the CM5 domain, about 1 s to sync and unmount the logger | Q13 |
+| 2026-12-25 | Q14: the project moves to KiCad 10 (nixpkgs 10.0.7) | Q14 |
+| 2026-12-25 | Front node by the pedal box sends APPS/BSE over CAN FD with E2E protection; the board's analog pedal inputs become a fallback group | new |
+| 2026-12-25 | Rules: FSAE Rules 2027 V1.0 (repo root, `FSAE_Rules_2027_V1.pdf`); the BSPD is EV.8.7 | round 1 cited the rules via `requirements.md` |
+
+Round 2 also chose, within those decisions (each can be revisited): the front node on its
+own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
+brake-pressure sensor near the board (Q16); the VREFBUF as the ADC reference.
+
+## Requirements
+
+Each requirement cites where it comes from. "FSAE" is the Formula SAE Rules 2027 V1.0
+(`FSAE_Rules_2027_V1.pdf` in the repo root; `firmware/vcu/docs/requirements.md` paraphrases
+the parts the firmware owns). "DV" is the FSAE Driverless Supplement 2026 as
+`sim/AUTONOMY.md` ("The rules") digests it. The rulebooks are the authority.
+
+### Pedals and the brake (tier 1)
+
+| ID | Requirement | Source |
+|---|---|---|
+| R-1 | APPS and BSE reach the MCU from the front node over CAN FD (primary), or as analog inputs on the board (fallback, fitted only without the front node). Analog inputs have a pull-down so an open circuit reads out of range. | FSAE T.4.2.8, T.4.3.3 (analog or a digital bus such as CAN); T.4.2.3, T.4.2.10; rev5 R46/R50 100K |
+| R-2 | Analog: open, shorted to ground, to the sensor supply and to GLV all read out of range; an input survives a short to GLV (up to 32 V, R-35) indefinitely. Digital: sensor failure, out-of-range signals, message corruption, message loss and timeouts are each detected. | FSAE T.4.2.9-11, T.4.3.3-5; `renode/test_pedals_hil.py` faults |
+| R-3 | APPS, BSE and steering angle reach the MCU with no module (CM5, Orin) in the path: directly, or over the front node's private bus. The MCU runs all plausibility logic. | Decided (tier 1); FSAE T.4.2.4-5, EV.4.7 |
+| R-4 | Resolution at least rev5's: 12 bits over the APPS' 0-4.096 V (2 mV a count, the ADS1018's ±4.096 V range). The H723's 16-bit ADC gives this with margin. | `firmware/vcu/docs/hardware.md`, `parameters.hpp` |
+| R-5 | Every pedal reading is ratiometric to its sensor supply, which is measured (a supply droop is not a pedal movement). | Design rule, from R-2's short-to-supply case |
+| R-6 | Brake line pressure inputs: the DV start needs "brakes engaged" (the DSB holding pressure), EV.4.7.1 needs "the mechanical brakes engaged". | DV DT.3.1.3, `driverless.hpp` `Inputs::brakes_engaged`; FSAE EV.4.7.1 |
+| R-38 | A digital pedal link: each frame carries a counter and a CRC, and a deadline; a bad, stale or missing frame is an implausibility (torque to 0 at once, latched as today), well inside the 100 ms of T.4.2.5/T.4.3.3. A BSE failure stops motor power immediately. The BSE's failure modes, detection and tests are written up (the ETC Systems Form). | FSAE T.4.2.11b, T.4.3.5a-c, T.4.2.5, T.4.3.3 |
+
+### Shutdown circuit, BSPD, activation
+
+| ID | Requirement | Source |
+|---|---|---|
+| R-7 | The MCU reads the shutdown circuit at two points: either side of the BSPD's contacts (rev5 `SDC_NO`, `SDC_COMMON`). | `hardware.md` (Teensy A0/A1), `vcu_board_readings_one` |
+| R-8 | The BSPD is a standalone, non-programmable circuit on this board. It opens the shutdown circuit when hard braking and a TS current of 5 kW at nominal pack voltage exist together for more than 0.5 s, and on an open or short circuit in any sensor input. Its part of the SDC is normally open and independent of the BMS's and IMD's, with no path to feed power into the SDC. The MCU only reads its state. | FSAE EV.8.7.1-3, EV.8.1.4-5 |
+| R-39 | The BSPD can be tested at Electrical Technical Inspection without power to the motors: a wire or coil through the BSPD's current sensor, fed from two 4 mm shrouded banana jacks, not red and not black, labelled CS+ and CS-, reachable on the vehicle or on an adaptor harness. | FSAE EV.8.7.4-6 |
+| R-40 | Once the BSPD opens the SDC, the TS stays off until a person directly at the vehicle resets it; the driver cannot reactivate it; the shutdown buttons and TSMS cannot close it. | FSAE EV.8.2.3 |
+| R-9 | The Ready to Drive sound: a driven buzzer, 1-3 s, 80 dBA (the buzzer's). | FSAE EV.10.7.2; rev5 `RTD_Buzz_EN` high side, J1.26 |
+| R-10 | The Ready to Move light stays hard-wired: no output from this board drives it. | FSAE EV.6.2 (`requirements.md`) |
+| R-11 | Two low-side outputs (cooling pumps or fans), as rev5. | `hardware.md` `LOWSide1/2` (J1.13, J1.25) |
+
+### Driverless hardware (tier 1, the MCU's)
+
+| ID | Requirement | Source |
+|---|---|---|
+| R-12 | Drive the Driverless System relay in the shutdown circuit: normally open, closed only in Driverless Mode once the brakes hold pressure. Opening it is how the MCU stops the car. | DV DT.4, DO.2.3; `firmware/vcu/docs/driverless.md`; `driverless.hpp` `Outputs::close_relay` |
+| R-13 | Read the DSMS. With it off the Driverless System can't steer, brake or drive; sensors and computers may keep running. | DV DT.1.1.3; `Inputs::dsms_on` |
+| R-14 | Read the remote stop: Go, and Stop having opened the circuit. | DV DT.3.3, DD.3.2.2; `Inputs::go`, `Inputs::remote_stop` |
+| R-15 | Read the EBS (armed, activated) and support its startup check. The EBS brakes on a DSB fault or a loss of power, decelerating within 200 ms of the circuit opening. | DV DT.3.1.3, DT.3.2; `Inputs::ebs` |
+| R-16 | Steering may actuate only when ready to drive: the MCU gates the steering actuator's enable. | DV DT.2.1.2; `vcu_dv_actuators` (0x0D0) |
+| R-17 | ASSI lights (yellow, blue; steady and flashing) and the Emergency alert sound (1-5 Hz, 8-10 s). | DV DT.1.4, DT.1.4.2; `Outputs::light`, `Outputs::alert_sound` |
+| R-18 | The mission is chosen on the car, never from an external device, and shown on the car. | DV DO.1.2.2, DO.1.4; `sim/AUTONOMY.md` "Driving the car" (the dash sends it) |
+| R-19 | During a run only the remote stop may send to the car; telemetry off the car is one way. | DV DO.2.2 |
+
+### Torque and the inverters
+
+| ID | Requirement | Source |
+|---|---|---|
+| R-20 | Only the MCU commands the inverters; the modules' torque is a request the MCU bounds. Control may only lower the driver's torque. | FSAE EV.3.1.3; `firmware/vcu/docs/pi-supervisor.md` |
+| R-21 | A hard-wired enable per inverter, driven only by the MCU; disabled whenever the MCU isn't in Ready to Drive. | Decided (inverter enable is a safety output); FSAE EV.10.6.1 |
+| R-22 | The MCU needs ground speed for the regen floor (no regen at 0-5 km/h) and traction control, so it reads the INS itself, not through a module. | FSAE EV.3.3.3; `docs/traction-control.md` (VectorNav 0x1F7) |
+| R-23 | The MCU keeps the power limit on the inverters' DC V and I (80 kW). | FSAE EV.3.3.1; `requirements.md` |
+
+### Buses, network, sensors
+
+| ID | Requirement | Source |
+|---|---|---|
+| R-24 | Four CAN buses: ACC (500 kbit/s, the ACU, precharge, BMS, charger), INV (500 kbit/s, the inverters and the dash), DAQ (1 Mbit/s, the car computer, sensor nodes, OTA) as today, and FRONT (CAN FD, the MCU and the front node only). The MCU is on all four and forwards between them. | `protocols/can/spec/cars.toml`; front node (2026-12-25) |
+| R-25 | Every transceiver is CAN FD capable: the next car's buses are FD, except classic-only vendor devices' (the Cascadia, the inverter bus). | `protocols/DESIGN.md` "Buses: classic CAN now, CAN FD on the next car" |
+| R-26 | Module requests to the MCU keep today's frames: `pi_torque_command` 0x010, `pi_motor_torque_command` 0x011, `dv_drive_command` 0x012, each with a counter and CRC, checked by the MCU. | `pi-supervisor.md`, `driverless.md` |
+| R-27 | Firmware updates for the MCU stay over CAN, signed (the update manager on the CM5 sends them). | `firmware/vcu/README.md` (OTA over CAN), `lib/ota` |
+| R-28 | Ethernet with PTP between the CM5, the Orin, the LiDAR and a debug port; the car network's addressing as today (192.168.1.0/24). | Decided; `software/os/modules/car-computer.nix` |
+| R-29 | The VectorNav over UART (115200 from the factory) or SPI; its time feeds the logger's clock. | `software/os/modules/vectornav.nix`; `car-computer.nix` `clockFromVectornav` |
+| R-30 | A GMSL2 camera input for a ZED X class stereo camera, into the Orin's CSI. | Decided; `sim/AUTONOMY.md` "Sensors" |
+| R-31 | An Ouster OS1 (64 or 128 channel) on Ethernet: power and a gigabit port. | `sim/AUTONOMY.md` "Sensors" |
+| R-32 | A telemetry radio on USB serial (today an XBee, FTDI 0403:6015). | `car-computer.nix` udev rule |
+| R-33 | Storage: NVMe for the Orin (its root today), storage for the logger's MCAP recordings, offloaded over Ethernet. | `software/os/readme.md` (`orin-nx` on NVMe); `data_offload_app.nix` |
+| R-34 | An IMU on the board. | Decided |
+
+### Everything else
+
+| ID | Requirement | Source |
+|---|---|---|
+| R-35 | Runs from the car's LV (GLV) system, 9-32 V, and reports its own input voltage (`ERR_LOW_VOLTAGE`). | `firmware/vcu/include/vcu.hpp`; Q1 decided |
+| R-36 | Every computer can be flashed and debugged on the bench without taking the board out: MCU SWD, CM5 USB boot, Orin USB recovery, a console UART each. | Bring-up below |
+| R-37 | Hardware-in-the-loop: the board's real connectors run against the big sim. | tq #458 |
+| R-41 | On a sudden LV loss the logger syncs and unmounts its storage: about 1 s of hold-up on the CM5 domain. | Q13 decided |
+
+## Partitioning rules
+
+Each rule is a requirement with its test. "Safety outputs" are: the DV relay drive, the EBS
+outputs, the four inverter enables, the steering enable (IF-28 to IF-35 below). The BSPD's
+relay is not a safety output of the MCU's: it belongs to the BSPD alone (P-13).
+
+| ID | Rule | How it's tested |
+|---|---|---|
+| P-1 | The MCU domain's regulator takes the LV input upstream of every module domain's switch. Nothing in another domain can pull it down. | Bench: short each module domain's input to ground (current-limited supply); the MCU domain stays in regulation and the MCU keeps sending on all four buses. |
+| P-2 | The MCU domain comes up first and on its own: no enable pin, no sequencer input from any other domain. | Bench: scope LV_IN, the MCU's 3.3 V and reset, and each domain's enable at power-on, 20 times; the MCU is out of reset before any other domain is enabled. |
+| P-3 | Every module domain (network, CM5, Orin) is switched by the MCU, and off by default: its enable is pulled to off, and held off while the MCU is in reset. | Bench: hold the MCU in reset; no module domain powers up. Netlist check: each domain switch's enable has one driver, an MCU pin. |
+| P-4 | Only MCU pins drive safety outputs. No net from a module, the switch or the deserializer reaches a safety output's driver. | Netlist check (scripted on the exported netlist): every safety output's driver input traces to an MCU-domain net only. |
+| P-5 | Safety outputs are safe with the MCU unpowered, in reset or with its pins floating: DV relay open, EBS de-energised, inverters disabled, steering disabled. | Bench: for each state (MCU unpowered, in reset, mid-flash), measure every safety output. |
+| P-6 | An independent watchdog (its own oscillator, not the MCU's) removes the safety outputs if the MCU stops kicking it (`WDT_KICK`). The H723's own IWDG and WWDG reset the MCU besides. | Bench: halt the MCU in the debugger; every safety output goes safe within the watchdog's window. |
+| P-7 | The modules reach the MCU only by request: CAN (today's frames, R-26) or SPI with the same checks (counter, CRC, timeout). No module pin is an MCU reset, boot or debug pin. | Netlist check: NRST, BOOT0 and SWD reach only the debug connector (J4), the BOOT0 jumper (J5) and the MCU domain. HIL: garbage and stale frames (as `renode/test_pi_supervisor_hil.py`). |
+| P-8 | The MCU watches each module: a heartbeat, and the request stream's freshness. On loss it falls back to local control (as today), then resets the module, then power-cycles it. | HIL: kill the CM5's controller, hang the Orin (stop its heartbeat); the MCU falls back within 30 ms (`PI_COMMAND_TIMEOUT_MS`), resets, then power-cycles, and reports each step. |
+| P-9 | Tier-1 inputs (APPS, BSE, steering angle, brake and EBS pressure, SDC sense, BSPD state, DSMS, remote stop) reach the MCU only: on its own pins, or on the FRONT bus, which only the MCU and the front node are on. The modules get them from the MCU's frames. | Netlist check: these nets reach the MCU's ADC/GPIO/FDCAN3 and nothing in another domain. |
+| P-10 | A powered-off domain neither loads nor back-powers a powered one: signals between domains go through parts rated for it (Ioff, or isolation). | Bench: each domain off in turn, the others on; measure the off domain's rails (under 0.3 V) and check every crossing signal still works. |
+| P-11 | A module's CAN transceiver is in the module's domain; unpowered, it leaves the bus recessive and unloaded. The MCU's transceivers (and the DAQ bus's SPI controller) are in the MCU domain. | Bench: power off the CM5 and Orin domains with traffic on DAQ; no error frames, the MCU's DAQ traffic continues. |
+| P-12 | A module's brownout or crash never resets the MCU, and vice versa only by the MCU's choice. | Bench: brown out each module domain (sag its rail); the MCU's reset line doesn't move. |
+| P-13 | **The BSPD is a hardware island.** No MCU or module net reaches the BSPD's comparators, latch, relay driver or the SDC contacts, except the read-only state lines (through 5 V-tolerant Ioff buffers powered by the MCU domain) and the MCU's high-impedance SDC senses. The BSPD's regulator takes `LV_PROT` directly, with no enable from anything. | Bench: halt the MCU in the debugger (or hold it in reset), turn every module domain off; drive the current sensor input (the CS+/CS- test, R-39) and the BSPD brake input: the SDC opens within 0.5 s and stays open; repeat with each sensor input open and shorted. Netlist check: every net on the BSPD sheet except `LV_PROT`, `GND`, the sensor inputs, `BSPD_SENS_5V`, `BSPD_RESET` and `SDC_BSPD_*` connects only to BSPD parts and buffer inputs. |
+
+## Block diagram
+
+```mermaid
+flowchart LR
+    LV["LV input 9-32 V<br/>(GLV)"] --> PROT["input protection<br/>reverse, surge, eFuse<br/>LV_PROT"]
+
+    subgraph BSPDD["BSPD island (P-13, always on)"]
+        REGB["5 V LDO<br/>TPS7B8150"] --> CMP["comparators x8<br/>LM2901 x2<br/>current, brake, open/short"]
+        CMP --> TMR["0.5 s persistence<br/>RC timer"]
+        TMR --> LATCH["latch<br/>CD4013"]
+        LATCH --> RLY["SDC relay<br/>normally open"]
+    end
+
+    subgraph MCUD["MCU domain (always on, boots first)"]
+        REGM["MCU regulator"] --> MCU["STM32H723ZGT6<br/>tier 1: safety authority"]
+        WDT["independent watchdog"]
+        ANA["analog front ends<br/>SDC sense, EBS, spares;<br/>pedal fallback group"]
+        OUT["safety output drivers<br/>DV relay, EBS, INV_EN x4,<br/>STEER_EN"]
+        AUX["other outputs<br/>RTD buzzer, ASSI, alert,<br/>low sides x2"]
+        IMU["IMU"]
+        CANM["FDCAN x3: ACC, INV, FRONT<br/>+ SPI CAN FD controller: DAQ"]
+        FPWR["front node supply<br/>eFuse"]
+    end
+
+    subgraph NETD["network domain (MCU-switched)"]
+        SW["Ethernet switch<br/>PTP"]
+    end
+
+    subgraph CM5D["CM5 domain (MCU-switched)"]
+        CM5["Raspberry Pi CM5<br/>tiers 3 and 6: control,<br/>logger, updates"]
+        CANC["CAN FD controller (SPI)<br/>+ transceiver: DAQ"]
+        NV1["logger storage<br/>NVMe, PCIe x1"]
+        HOLD["hold-up<br/>supercap, ~1 s"]
+    end
+
+    subgraph ORIND["Orin domain (MCU-switched)"]
+        ORIN["Jetson Orin NX<br/>tiers 4 and 5: autonomy,<br/>perception"]
+        CANO["transceiver: DAQ<br/>(the Orin's CAN)"]
+        NV2["NVMe, PCIe x4"]
+        GMSL["GMSL2 deserializer<br/>+ PoC"]
+    end
+
+    PROT --> REGB
+    PROT --> REGM
+    PROT --> FPWR
+    PROT -->|"switch, EN from MCU"| SW
+    PROT -->|"switch, EN from MCU"| HOLD
+    HOLD --> CM5
+    PROT -->|"switch, EN from MCU"| ORIN
+
+    CMP -.->|"state lines, read only<br/>(Ioff buffers)"| MCU
+    RLY ===|"SDC_BSPD_IN / OUT"| SDCX["shutdown circuit"]
+    ANA --> MCU
+    MCU --> OUT
+    WDT -.->|"removes safety outputs"| OUT
+    MCU --> AUX
+    IMU -->|SPI| MCU
+    MCU --- CANM
+
+    MCU -.->|"power, reset, watchdog"| CM5
+    MCU -.->|"power, reset, watchdog"| ORIN
+    CM5 -->|"SPI requests (P-7)"| MCU
+    CM5 --- CANC
+    ORIN --- CANO
+    CANM ===|"DAQ bus: 0x010, 0x011, 0x012"| CANC
+    CANM === CANO
+
+    CM5 --- NV1
+    ORIN --- NV2
+    GMSL -->|"CSI-2"| ORIN
+    CM5 ---|RGMII/SGMII| SW
+    ORIN ---|RGMII/SGMII| SW
+
+    FN["front node (tq #459)<br/>APPS, BSE, pressures,<br/>load cells, IMU"] ===|"FRONT bus, CAN FD<br/>E2E: counter, CRC, deadline"| CANM
+    FPWR -->|"FRONT_PWR"| FN
+    VN["VectorNav<br/>(off board)"] -->|UART 1| MCU
+    VN -->|"UART 2, PPS"| CM5
+    CAM["ZED X class camera"] -->|"GMSL2 coax"| GMSL
+    LIDAR["Ouster OS1"] ---|1000BASE-T| SW
+    DBG["debug port"] --- SW
+    HALL["TS current sensor<br/>+ test coil, CS+/CS-<br/>(accumulator)"] --> CMP
+    BP["BSPD brake pressure<br/>sensor (Q16)"] --> CMP
+    OUT --> ACT["DV relay, EBS,<br/>inverters,<br/>steering actuator"]
+```
+
+## The MCU
+
+**STM32H723ZGT6**: Cortex-M7 at 550 MHz, 1 MB flash, 564 KB SRAM, ECC on flash and on all
+SRAM, three FDCANs (one TT-FDCAN), two 16-bit ADCs (ADC1, ADC2) and a 12-bit ADC3, an
+independent and a window watchdog, LQFP-144 (DS13313 Rev 5). The stock KiCad symbol
+`MCU_ST_STM32H7:STM32H723ZGTx` is placed on the MCU sheet with every supply pin, the
+decoupling, the 25 MHz HSE crystal, the SWD header, NRST and BOOT0 wired, and each
+peripheral's pin carrying its interface's label.
+
+### Why this part
+
+The pin budget, counted from the interfaces and the on-board links the MCU serves:
+
+| Function | Pins | Which |
+|---|---|---|
+| Analog | 19 | 10 on the 16-bit ADC1/ADC2: APPS1, APPS2, BSE, steering, both sensor supplies, two brake and two EBS pressures; 9 on ADC3: the two SDC senses, LV sense, six spares |
+| CAN | 6 | FDCAN1 ACC, FDCAN2 INV, FDCAN3 FRONT (TX, RX each) |
+| SPI links | 14 | the CM5's request link (SPI1, the MCU as slave, with NSS); the DAQ bus's CAN FD controller (SPI2, CS, INT); the IMU (SPI3, CS, INT) |
+| UART | 4 | the VectorNav (USART2), the MCU's console (USART3) |
+| Debug, clock | 5 | SWDIO, SWCLK, SWO; HSE in and out |
+| Digital inputs | 15 | the BSPD's four state lines; DSMS, Go, Stop, EBS state, TS active; four power-good lines (network, CM5, Orin, front node); two module heartbeats |
+| Digital outputs | 25 | 8 safety outputs; 6 other outputs; 9 domain and module controls (four domain enables, the front node's supply, the CM5's run and shutdown request, the Orin's reset and shutdown request); the external watchdog's kick; the CAN transceivers' standby |
+| **Total** | **88** | |
+
+| Package | Parts | GPIO | Spare | Verdict |
+|---|---|---|---|---|
+| LQFP-100 | H723VG, H733VG, H725VG, H735VG | 82 | -6 | too few |
+| LQFP-144 | H723ZG, H733ZG, H725ZG, H735ZG | 114 | 26 (30% of 88) | **the smallest with 20% spare** |
+| LQFP-176 | H725IG, H735IG | more | | not needed |
+
+Among the LQFP-144 parts: the H725/H735 add an SMPS this board doesn't need (it has its own
+3.3 V rail); the H733/H735 add the crypto and hash accelerators, which the MCU's signed OTA
+doesn't need (`lib/ota` checks the image signature in software today, on a Teensy with no
+crypto). So the **H723ZG**. The H733ZGT6 is pin-compatible if hardware crypto is wanted
+later. The temperature grade (the T6's -40 to 85 °C ambient) is to confirm against where
+the board sits (behind the firewall).
+
+The pin assignment on the MCU sheet is a first pass, made from the stock symbol's alternate
+functions; it should be checked in STM32CubeMX before layout. The 26 spare pins (PA6, PA7,
+PB0, PB1, PC0, PC1, PC4, PC5, PC13-PC15, PF10, PG1-PG10, PG12-PG15) include several ADC
+inputs; PC14/PC15 are left free for an optional 32.768 kHz crystal.
+
+### Ratiometric measurement on the on-chip ADC
+
+The on-chip ADC replaces rev5's ADS1018 for APPS, BSE and the pressures (in the fallback
+group; with the front node, the front node measures them the same way):
+
+- Each signal and its sensor supply are sampled at the same instant: ADC1 takes the signal
+  (APPS1, APPS2, BSE, steering, the pressures) while ADC2 takes its supply (`SENS_5V_A` or
+  `_B`) in dual regular simultaneous mode. Firmware works on the ratio signal / supply, so
+  the supply's droop and the reference's error both cancel (R-5).
+- The reference is the H723's internal VREFBUF at 2.5 V (VSCALE 000, which needs VDDA of
+  2.8 V or more: VDDA is 3.3 V) on the VREF+ pin, with 1.1 µF on it (the datasheet's 0.5-1.5
+  µF). Because the measurement is ratiometric, its absolute accuracy doesn't matter.
+- The front ends divide 0-5 V by 0.45 (5 V reads 2.25 V, inside 2.5 V), with the 100K
+  pull-down on the connector side (R-1) and a series resistor and clamp sized for a 32 V short.
+- Out of range (T.4.2.10, T.4.3.4): open reads ratio 0 (the pull-down); shorted to the supply
+  reads 1.0, above the sensors' 0.9 (4.5 V of 5 V); shorted to GLV clamps at full scale.
+- Resolution (R-4): 16 bits over 2.5 V is 38 µV a count at the pin, 85 µV at the sensor.
+  Even at 12 effective bits it is 1.4 mV at the sensor, better than rev5's 2 mV.
+- The T.4.2 plausibility checks (`Pedals`, `requirements.md` T.4.2.3-10, T.4.3.3-4, EV.4.7)
+  stay in firmware unchanged; only `adc` changes. `parameters.hpp`'s count thresholds become
+  ratio thresholds.
+
+### Power (ST's figures)
+
+DS13313 Rev 5, Table 20 (code in ITCM, all peripherals enabled, 550 MHz, VOS0): 215 mA
+typical at 25 °C; maximum 250 mA at TJ 25 °C, 360 mA at 85 °C, 430 mA at 105 °C. At 3.3 V:
+**0.7 W typical, 1.4 W worst case** (105 °C junction). Running from flash with the cache on
+is lower (Table 22 gives 170 mA typical with cache off).
+
+## The BSPD
+
+### What the rules ask (FSAE 2027)
+
+- EV.8.7.1: a standalone non-programmable circuit, in addition to the APPS/brake
+  plausibility check (EV.4.7).
+- EV.8.7.2: open the SDC when Demand for Hard Braking (EV.4.6, the BSE) and a TS current at
+  which 5 kW reaches the motors at nominal pack voltage both exist for more than 0.5 s.
+- EV.8.7.3: open the SDC on an open or short circuit in any sensor input.
+- EV.8.7.4-6: a test that proves the complete BSPD including the current sensor without
+  power to the motors: a wire or coil through the current sensor, and two 4 mm shrouded
+  banana jacks, not red and not black, labelled CS+ and CS-, on the vehicle or on an adaptor
+  harness.
+- EV.8.1.4-5: the BSPD's part of the SDC is normally open, its circuit independent of the
+  BMS's and IMD's, and a failure can't feed power into the SDC.
+- EV.8.2.3: after a trip the TS stays off until a person directly at the vehicle resets it;
+  the driver can't reactivate it.
+
+### What rev5 had
+
+From `firmware/vcu/docs/hardware.md` and the Altium project's net list
+(`VCU rev5 for KS9e.PrjPcb`; `BSPD.SchDoc` itself is binary and was not parsed): its own 5 V
+(`+5V_BSPD`, `BSPD +5`); the current sensor on J1.15 `HALL`, to the BSPD only; a reset
+button on J1.4 that resets the latch in hardware; three 5 V state outputs, `FAULT_HIGH`,
+`Hall_OK_HIGH`, `BSE_OK_HIGH`, read by the Teensy on A2, A6, A7 through 6K8/12K0 dividers
+(`update_bspd`: relay, current, brake).
+
+Not confirmed (it would take the schematic): that J1.2 `SDC_NO` and J1.3 `SDC_COMMON` are
+the BSPD relay's contacts (the names suggest it; this design assumes it and keeps the two
+senses); that rev5's brake input is the BSE signal (`BSE_OK_HIGH` suggests it); rev5's
+thresholds, delay, relay part and whether its reset button was reachable from the cockpit.
+
+### This board's BSPD (the BSPD sheet)
+
+| Block | Parts | What it does |
+|---|---|---|
+| Supply | U101 TPS7B8150-Q1 (40 V LDO, 150 mA), from `LV_PROT`, EN tied to its input | `5V_BSPD`; no enable from anything (P-13). Load about 65 mA (relay coil 30 mA, sensors, logic): 0.5 W at 12 V, 1.7 W at 32 V, so the WSON's pad needs copper, and a 24 V LV system would want a small buck instead |
+| Sensor supply | R101 10 Ω | `BSPD_SENS_5V` (IF-63) to the current sensor and the BSPD's brake sensor |
+| Inputs | R102-R105, C103-C104 | 10K series, 100K pull-down (an open input reads 0 V: out of range low), filter |
+| Thresholds | R106-R115 | dividers from `5V_BSPD`, ratiometric with the sensors: `VTH_I` (5 kW of current, TBD from the current sensor and the pack's nominal voltage), `VTH_P` (hard braking, TBD from the brake sensor), `VTH_LO` 0.24 V, `VTH_HI` 4.76 V, `VMID` 2.5 V |
+| Comparators | U102, U103 LM2901 (quad, open collector; inputs take 36 V whatever the supply) | U102A current high, U102B brake high, U103A-C and U102D the four open/short windows, U102C and U103D the two timers' outputs |
+| AND and persistence timer | D101, D102 (diode AND of current-high and brake-high), R122/C107 (1 MΩ, 470 nF) | both conditions must hold about 0.33 s (τ ln 2) before U102C trips: inside EV.8.7.2's 0.5 s with ±30% on R and C |
+| Sensor fault | U102D, U103A-C wired onto `SENSOR_OK`, R123/C108 (1 MΩ, 100 nF) | any input out of its window for about 70 ms trips U103D (EV.8.7.3) |
+| Latch | U104 CD4013 (D flip-flop, active-high set and reset); D103, D104 OR the two trips into set | Q high = tripped, held until reset |
+| Reset | C109/R125 (power-on pulse), R126 from `BSPD_RESET` (IF-16) | clears at power-on and on the external button (it connects `BSPD_SENS_5V` to `BSPD_RESET`). With set and reset both high, Q stays high, so a held reset can't close the relay over a live fault |
+| SDC switch | Q101 P-MOSFET high side, on while Q is low; K101 G5V-1 (5 V coil); D105 flyback | the relay's normally-open contact is the BSPD's part of the SDC: `SDC_BSPD_IN` (common) to `SDC_BSPD_OUT` (NO). No BSPD power: relay open |
+| State lines | U105 74LVC3G34, U106 74LVC1G34, powered from `3V3_MCU` (5 V-tolerant inputs, Ioff) | `BSPD_FAULT` (latched), `BSPD_CURRENT_HIGH`, `BSPD_BRAKE_HIGH`, `BSPD_SENSOR_OK` to the MCU, read only |
+
+Its brake input: the BSPD can't read the front node's CAN (EV.8.7.1, non-programmable), so
+it needs an analog brake signal of its own. This design gives it a dedicated pressure
+sensor on a brake line near the board (`BSPD_BRAKE_PRESS`, IF-62), powered by the BSPD
+([Q16](#open-questions)).
+
+Still to check: the relay's contact rating (G5V-1: 1 A) against the SDC's current, which
+carries the IR and precharge relay coils (EV.8.1.2); the BSPD's GND reference against the
+current sensor's; whether the power-on clear is acceptable, since the GLVMS cycles it
+([Q17](#open-questions)).
+
+## The front node interface
+
+The front node's internals are tq #459. What this board gives it:
+
+- **Bus: FRONT, its own CAN FD bus, on the MCU's native FDCAN3** (IF-45), with only the MCU
+  and the front node on it, terminated at both ends. Recommended over putting the front node
+  on DAQ: the pedals are tier 1 and DAQ carries the modules' requests, logging and OTA
+  bursts, so a babbling or busy module could delay pedal frames; on a private bus the load
+  and the latency are fixed by the two nodes alone, and a module fault can't reach the
+  pedals (P-9). The cost: the H723 has three FDCANs, so DAQ moves to an SPI CAN FD controller
+  (an MCP2518FD class part on SPI2, in the MCU domain). Which bus takes the SPI controller is
+  still [Q11](#open-questions).
+- **Power: `FRONT_PWR`** (IF-64), LV through an eFuse in the MCU domain, on by default (the
+  front node is tier 1 like the MCU), which the MCU can power-cycle (`EN_FRONT`) and watch
+  (`PG_FRONT`). A third wire is its ground.
+- **Frames:** APPS1, APPS2, BSE, each sensor's supply, the front brake pressures and
+  steering, raw (counts and supply), so the MCU runs every plausibility check (R-3). Each
+  frame has a counter, a CRC and a deadline. A bad CRC, a repeated or skipped counter or a
+  missed deadline is an implausibility: torque to 0 at once, latched as today, well inside
+  the 100 ms of T.4.2.5 and T.4.3.3 (R-38). Suggested: 1 kHz, a 10 ms deadline. The frame
+  layout goes in `protocols/can/spec` with #459.
+- The analog pedal inputs on this board (IF-3 to IF-9) stay as a **fallback group**, fitted
+  only if the front node is not used, with both sensor supplies and their ADC channels.
+
+## Interfaces
+
+Every signal that leaves the board. Direction is the board's. "Domain" is who owns it.
+"Group" is the connector group ([Connectors](#connectors)). "Source" is where the repo shows
+the signal; **new** means nothing in the repo has it yet (it comes from a requirement above).
+The KiCad sheet pins carry these names.
+
+### Power
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-1 | `LV_IN` | power, GLV 9-32 V | in | power | PWR | R-35; `renode/board.py` (12 V) |
+| IF-2 | `LV_GND` | power return | in | power | PWR | R-35 |
+
+### Tier 1: analog (the MCU's ADC)
+
+IF-3 to IF-9 are the **fallback pedal group: fitted only if the front node is not used**.
+With the front node they come over the FRONT bus (IF-45).
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-3 | `APPS1` | analog 0-5 V, 100K pull-down (fallback) | in | MCU | FRONT | `hardware.md` ADS1018 AIN1, J1.12 |
+| IF-4 | `APPS2` | analog 0-5 V, 100K pull-down (fallback) | in | MCU | FRONT | `hardware.md` AIN0, J1.11 |
+| IF-5 | `BSE` | analog 0-5 V, 100K pull-down (fallback) | in | MCU | FRONT | `hardware.md` AIN2, J1.21 |
+| IF-6 | `STEER_ANGLE` | analog 0-5 V (fallback) | in | MCU | FRONT | `hardware.md` AIN3, J1.20 |
+| IF-7 | `SENS_5V_A` | 5 V sensor supply, current-limited (fallback) | out | MCU | FRONT | R-5 (APPS1, BSE) |
+| IF-8 | `SENS_5V_B` | 5 V sensor supply, current-limited (fallback) | out | MCU | FRONT | R-5 (APPS2, steering): Q8, two supplies |
+| IF-9 | `BRAKE_PRESS_F` | analog 0.5-4.5 V (fallback) | in | MCU | FRONT | **new**: R-6 |
+| IF-10 | `BRAKE_PRESS_R` | analog 0.5-4.5 V | in | MCU | REAR | **new**: R-6 |
+| IF-11 | `EBS_PRESS_1` | analog 0.5-4.5 V | in | MCU | REAR | **new**: R-15 (Q9) |
+| IF-12 | `EBS_PRESS_2` | analog 0.5-4.5 V | in | MCU | REAR | **new**: R-15 (Q9) |
+| IF-13 | `SDC_BSPD_IN` | shutdown circuit, into the BSPD's contact; sensed by the MCU | bidir | BSPD | ACC | `hardware.md` J1.3 `SDC_COMMON`, Teensy A1 |
+| IF-14 | `SDC_BSPD_OUT` | shutdown circuit, out of the BSPD's contact; sensed by the MCU | bidir | BSPD | ACC | `hardware.md` J1.2 `SDC_NO`, Teensy A0 |
+| IF-15 | `BSPD_HALL` | analog, the TS current sensor | in | BSPD | ACC | `hardware.md` J1.15 (to the BSPD only) |
+| IF-16 | `BSPD_RESET` | the reset button, outside the driver's reach | in | BSPD | REAR | `hardware.md` J1.4; FSAE EV.8.2.3 |
+| IF-17 | `AIN_SPARE_1` | analog 0-5 V | in | MCU | FRONT | `hardware.md` J1.9, Teensy A11 |
+| IF-18 | `AIN_SPARE_2` | analog 0-5 V | in | MCU | FRONT | `hardware.md` J1.10, A10 |
+| IF-19 | `AIN_SPARE_3` | analog 0-5 V | in | MCU | REAR | `hardware.md` J1.22, A14-A17 |
+| IF-20 | `AIN_SPARE_4` | analog 0-5 V | in | MCU | REAR | `hardware.md` J1.23 |
+| IF-21 | `AIN_SPARE_5` | analog 0-5 V | in | MCU | REAR | `hardware.md` J1.30 |
+| IF-22 | `AIN_SPARE_6` | analog 0-5 V | in | MCU | REAR | `hardware.md` J1.31 |
+| IF-62 | `BSPD_BRAKE_PRESS` | analog 0.5-4.5 V, the BSPD's own brake sensor | in | BSPD | REAR | **new**: R-8, Q16 |
+| IF-63 | `BSPD_SENS_5V` | 5 V from the BSPD's supply, to its two sensors | out | BSPD | ACC, REAR | **new**: R-8 |
+
+The BSPD's four state lines (`BSPD_FAULT`, `BSPD_CURRENT_HIGH`, `BSPD_BRAKE_HIGH`,
+`BSPD_SENSOR_OK`; rev5's `FAULT_HIGH`, `Hall_OK_HIGH`, `BSE_OK_HIGH` plus the sensor check)
+are on the board, from the BSPD sheet to the MCU.
+
+### BSPD test (off the board, by the current sensor)
+
+| ID | Name | Type | Where | Source |
+|---|---|---|---|---|
+| IF-66 | BSPD test coil | a wire or coil through the BSPD's current sensor, separate from the TS conductor | the accumulator, at the sensor | FSAE EV.8.7.5a |
+| IF-67 | `CS+`, `CS-` | two 4 mm shrouded banana jacks, not red, not black, labelled CS+ and CS-, feeding IF-66 | the ACC harness side, reachable at Active Inspection | FSAE EV.8.7.5b, EV.8.7.6 |
+
+### Tier 1: digital inputs
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-23 | `DSMS_SENSE` | digital, GLV level | in | MCU | COCKPIT | `driverless.hpp` `Inputs::dsms_on`; DV DT.1.1.3 |
+| IF-24 | `RES_GO` | digital (or the receiver's CAN, Q6) | in | MCU | REAR | `Inputs::go`; DV DD.3.2.2 |
+| IF-25 | `RES_STOP_SENSE` | digital, the RES relay's state | in | MCU | REAR | `Inputs::remote_stop`; DV DT.3.3 |
+| IF-26 | `EBS_STATE` | digital, armed/activated (or from IF-11/12) | in | MCU | REAR | `Inputs::ebs`; DV DT.3.2 (Q9) |
+| IF-27 | `TS_ACTIVE_SENSE` | digital, from the ACU (backs up its CAN) | in | MCU | ACC | `Inputs::ts_active`; FSAE EV.10.4.2 |
+
+### Tier 1: safety outputs (MCU only, P-4, P-5)
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-28 | `DV_RELAY_COIL` | high side, relay coil (relay location Q4) | out | MCU | REAR | `Outputs::close_relay`; DV DT.4, DO.2.3 |
+| IF-29 | `EBS_VALVE_1` | high side, solenoid | out | MCU | REAR | **new**: the EBS startup check, R-15 (Q9) |
+| IF-30 | `EBS_VALVE_2` | high side, solenoid | out | MCU | REAR | **new**: R-15 (Q9) |
+| IF-31 | `INV_EN_FL` | digital enable | out | MCU | FRONT | R-21 (Q7) |
+| IF-32 | `INV_EN_FR` | digital enable | out | MCU | FRONT | R-21 |
+| IF-33 | `INV_EN_RL` | digital enable | out | MCU | REAR | R-21 |
+| IF-34 | `INV_EN_RR` | digital enable | out | MCU | REAR | R-21 |
+| IF-35 | `STEER_EN` | digital enable | out | MCU | FRONT | R-16; `vcu_dv_actuators` steering enable |
+
+The output drivers (high sides, low sides, enable buffers) sit between the MCU's pins and the
+connectors; they aren't drawn yet, so on the schematic the MCU's pin and the connector share
+the interface's name.
+
+### MCU: other outputs
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-36 | `RTD_BUZZER` | high side | out | MCU | COCKPIT | `hardware.md` J1.26 `RTDBuzz`, Teensy 9 |
+| IF-37 | `ASSI_YELLOW` | high side, lamps | out | MCU | REAR | `Outputs::light`; DV DT.1.4 |
+| IF-38 | `ASSI_BLUE` | high side, lamps | out | MCU | REAR | `Outputs::light`; DV DT.1.4 |
+| IF-39 | `DV_ALERT_SOUND` | high side | out | MCU | COCKPIT | `Outputs::alert_sound`; DV DT.1.4.2 |
+| IF-40 | `LOWSIDE_1` | low side, pump/fan | out | MCU | REAR | `hardware.md` J1.13 |
+| IF-41 | `LOWSIDE_2` | low side, pump/fan | out | MCU | REAR | `hardware.md` J1.25 |
+
+### CAN
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-42 | `CAN_ACC_H/L` | CAN FD transceiver, classic 500k today (FDCAN1) | bidir | MCU | ACC | `cars.toml` `buses.ACC` |
+| IF-43 | `CAN_INV_H/L` | CAN FD transceiver, classic 500k (vendor devices) (FDCAN2) | bidir | MCU | FRONT, REAR, COCKPIT (dash) | `cars.toml` `buses.INV` |
+| IF-44 | `CAN_DAQ_H/L` | CAN FD, 1M today; FD on the next car (SPI controller, Q11) | bidir | MCU, CM5, Orin | FRONT, REAR, DEBUG | `cars.toml` `buses.DAQ`; `protocols/DESIGN.md` |
+| IF-45 | `CAN_FRONT_H/L` | CAN FD, the front node's private bus (FDCAN3) | bidir | MCU | FRONT | front node (2026-12-25); was the spare fourth bus |
+| IF-64 | `FRONT_PWR` | LV out to the front node, eFuse, MCU-switchable, on by default | out | MCU | FRONT | **new**: front node |
+
+Each bus has a 120 Ω terminator on the board, switched by a DIP switch (no MCU pin: it's a
+harness setting). With the board near the main hoop (Q2) it ends ACC and FRONT and is a
+pass-through or an end on INV and DAQ depending on the harness.
+
+### Ethernet and time
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-46 | `ETH_LIDAR` | 1000BASE-T, automotive connector | bidir | network | SENSORS | `sim/AUTONOMY.md` (OS1, Ethernet) |
+| IF-47 | `LIDAR_PWR` | power out, eFuse | out | network | SENSORS | R-31 |
+| IF-48 | `LIDAR_SYNC` | PPS out to the OS1's sync input | out | CM5 | SENSORS | R-28 (only if PTP isn't enough) |
+| IF-49 | `ETH_DEBUG` | 1000BASE-T | bidir | network | DEBUG | `car-computer.nix` (SSH, Foxglove 8765, offload 3000) |
+
+### Camera
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-50 | `GMSL2_CAM0` | GMSL2 coax (FAKRA), power over coax | bidir | Orin | SENSORS | R-30 |
+| IF-51 | `GMSL2_CAM1` | GMSL2 coax, spare | bidir | Orin | SENSORS | `sim/AUTONOMY.md` (teams fit up to three cameras) |
+
+### INS
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-52 | `VN_UART1_TX/RX` | UART, 3.3 V (USART2) | bidir | MCU | SENSORS | R-22 (ground speed for regen and TC) |
+| IF-53 | `VN_UART2` | UART, 3.3 V (or SPI) | bidir | CM5 | SENSORS | `vectornav.nix` `uart`; R-29 |
+| IF-54 | `VN_SYNC_OUT` | the VN's time pulse | in | CM5 | SENSORS | `car-computer.nix` `clockFromVectornav` (Q5) |
+| IF-55 | `VN_PWR` | power out, eFuse | out | MCU | SENSORS | R-29 |
+
+### USB and debug
+
+| ID | Name | Type | Dir | Domain | Group | Source |
+|---|---|---|---|---|---|---|
+| IF-56 | `USB_TELEMETRY` | USB 2.0 host, VBUS out | bidir | CM5 | SENSORS | R-32 |
+| IF-57 | `USB_CM5_BOOT` | USB 2.0 device (rpiboot) | bidir | CM5 | DEBUG | R-36 |
+| IF-58 | `USB_ORIN_RECOVERY` | USB 2.0 device, with the recovery strap | bidir | Orin | DEBUG | R-36; `software/os` (jetpack-nixos flashing) |
+| IF-59 | `UART_CM5_CONSOLE` | UART 3.3 V | bidir | CM5 | DEBUG | R-36 |
+| IF-60 | `UART_ORIN_CONSOLE` | UART 3.3 V | bidir | Orin | DEBUG | R-36 |
+| IF-61 | `SWD_MCU` | J4, a 10-pin 1.27 mm Cortex debug header: SWDIO, SWCLK, SWO, NRST, VTref; J5, the BOOT0 jumper | bidir | MCU | DEBUG | R-36; on the MCU sheet |
+| IF-65 | `MCU_CONSOLE_TX/RX` | UART 3.3 V (USART3) | bidir | MCU | DEBUG | R-36 |
+
+67 interfaces (two of them, IF-66 and IF-67, off the board). On the board, not at a
+connector: the module links (CM5 and Orin to the switch, the CM5's SPI to the MCU, the MCU's
+power/reset/heartbeat lines to each module, the deserializer's CSI-2 into the Orin), the IMU
+and the DAQ controller on the MCU's SPI, the BSPD's state lines, the NVMe slots.
+
+### What rev5 had that this drops
+
+- Teensy 36/37 (`CS2`/`CS3`, open drain to J1.8/J1.29): unused (`hardware.md`). Not carried.
+- The ADS1018 and its TXB0104 level shifter: replaced by the H723's 16-bit ADC (R-4).
+
+## Power
+
+### The LV input
+
+9-32 V continuous (Q1, decided), reverse-polarity protected, surge-clamped, behind an
+eFuse: `LV_PROT`. That covers a 12 V lead-acid or 4S LiFePO4 pack and a 24 V one. The repo
+has 12 V nominal (`firmware/vcu/renode/board.py`) and the ACU's GLV voltage and current
+(`acu_glv_voltage`, `acu_glv_current` up to 8.25 A); the battery itself is Q12.
+
+The Orin NX takes 5-20 V, so `VIN_ORIN` can't come straight from a 32 V input: a 4-switch
+buck-boost to 12 V (it also rides through cranking dips at the low end).
+
+### Rails
+
+| Domain | Rail | From | Feeds | Notes |
+|---|---|---|---|---|
+| input | `LV_PROT` | `LV_IN` | every domain, the BSPD | reverse polarity, surge, an eFuse; measured by the MCU (`LV_SENSE`, R-35) |
+| BSPD | `5V_BSPD` | TPS7B8150 LDO from `LV_PROT` | the BSPD's comparators, latch, relay coil | always on, no enable (P-13); ~65 mA |
+| BSPD | `BSPD_SENS_5V` | `5V_BSPD` via 10 Ω | the current sensor, the BSPD brake sensor (IF-63) | |
+| MCU | `VIN_MCU` | `LV_PROT` | the MCU's buck | its own branch, before any domain switch (P-1) |
+| MCU | `5V_MCU` | buck | `3V3_MCU`, CAN transceivers' 5 V, the watchdog | |
+| MCU | `3V3_MCU` | LDO from `5V_MCU` | the MCU (VDD, VDD33USB, VBAT), the IMU, the transceivers' I/O, the BSPD's state buffers | |
+| MCU | `VDDA` | `3V3_MCU` via a ferrite | the MCU's analog supply | on the MCU sheet |
+| MCU | `VREF_ADC` | the H723's VREFBUF, 2.5 V | the ADCs | R-4, R-5; on the MCU sheet |
+| MCU | `SENS_5V_A` | tracking LDO | APPS1, BSE (IF-7, fallback) | current-limited, measured |
+| MCU | `SENS_5V_B` | tracking LDO | APPS2, steering, pressures (IF-8, fallback) | current-limited, measured |
+| MCU | `FRONT_PWR` | eFuse from `LV_PROT`, on by default | the front node (IF-64) | `EN_FRONT`, `PG_FRONT` |
+| MCU | `VN_PWR` | eFuse | the VectorNav (IF-55) | in the MCU domain: the MCU needs the INS (R-22) |
+| MCU | `HS_LV` | `LV_PROT` via high sides | buzzer, ASSI, alert, DV relay coil, EBS valves | pass-through loads, not board power |
+| network | `3V3_NET` | buck, enabled by the MCU | the switch, the PHYs | |
+| network | `1V1_NET` | buck | the switch's core | value per the part chosen |
+| network | `LIDAR_PWR` | eFuse (boost if the OS1 needs more than LV gives) | the OS1 (IF-47) | |
+| CM5 | `HOLDUP_CM5` | supercap stack behind an ideal diode, enabled by the MCU | `5V_CM5`'s buck | Q13: sized below |
+| CM5 | `5V_CM5` | buck from `HOLDUP_CM5` | the CM5 (5 V only), its USB VBUS | the CM5 makes its own 3.3 V and 1.8 V |
+| CM5 | `3V3_NVME_CM5` | buck | the logger's NVMe | |
+| Orin | `VIN_ORIN` | buck-boost to 12 V, enabled by the MCU | the Orin NX module (5-20 V input) | |
+| Orin | `3V3_ORIN` | buck | carrier I/O | |
+| Orin | `1V8_ORIN` | LDO | the deserializer's I/O, CSI | |
+| Orin | `3V3_NVME_ORIN` | buck | the Orin's NVMe | |
+| Orin | `1V2_GMSL` | buck/LDO | the deserializer's core | value per the part chosen |
+| Orin | `POC_CAM` | buck, eFuse per link | the camera, over the coax | voltage per the camera |
+
+### The CM5's hold-up (Q13)
+
+Sized from the CM5 domain's peak in the budget below: the CM5 12 W, the logger's NVMe 5 W,
+its CAN 0.25 W, about 17 W. One second of that, through an 85% boost, is 20 J; with 2x margin
+(the cells' end-of-life capacitance and ESR) 40 J. A two-cell stack (5.4 V rated, charged to
+5.0 V) feeding a boost that works down to 1 V gives ½C(5.0² - 1.0²) = 12·C joules, so
+C ≥ 3.3 F: **two 10 F, 2.7 V cells in series** (5 F, 60 J; about 2.5 s at 17 W). A hold-up
+controller (charger, cell balancing, ideal diode, boost) of the LTC3350 class does it; the
+charge current is limited so start-up isn't a second peak on the LV budget. The MCU sees
+LV loss on `LV_SENSE` (and the eFuse's flag), asserts `CM5_SHUTDOWN_REQ` at once, and cuts
+the CM5 domain after the CM5 reports it has unmounted, or after 2 s. The Orin gets no
+hold-up: its root is on NVMe with a journalling filesystem, and recordings live on the CM5.
+
+### Sequencing
+
+1. LV arrives. The BSPD's LDO and the MCU domain's buck start on their own (no enable input,
+   P-2, P-13). The BSPD's latch is cleared by its power-on pulse and its relay closes once
+   its inputs are in range. The watchdog and the MCU come out of reset when `3V3_MCU` is
+   good. The front node's supply is on by default.
+2. Every safety output is off by hardware default (P-5); every module domain switch is off
+   (P-3).
+3. The MCU self-tests: rails, sensor supplies, pedal inputs (or the front node's frames),
+   SDC sense, the BSPD's state lines, the watchdog's trip. Only then does it run the car's
+   state machine. It runs without any module: local control is today's car.
+4. The MCU enables the network domain, then the CM5's (the hold-up charges first), then
+   the Orin's, each after the previous domain's power-good, and releases each module's reset
+   once its rail is good.
+5. Each module starts its heartbeat. The MCU hands control to a module's requests only by
+   the existing rules (500 ms healthy, a lift: `pi-supervisor.md`).
+6. Power-down (LV switched off, or the MCU deciding): the MCU asks each module to shut down
+   (the CM5's and the Orin's shutdown request pins), waits a bounded time, then cuts the
+   domains. On a sudden LV loss the CM5 runs from its hold-up for that time.
+
+### Power budget
+
+Each figure is marked **datasheet** (the vendor's published number) or **estimate**
+(typical for the class, to be replaced when the part is chosen).
+
+| Load | Domain | Typical | Peak | Basis |
+|---|---|---|---|---|
+| MCU (STM32H723ZG, 550 MHz) | MCU | 0.7 W | 1.4 W | datasheet: DS13313 Rev 5 Table 20, 215 mA typ, 430 mA max at TJ 105 °C, at 3.3 V |
+| CAN transceivers x6 (MCU 4, CM5 1, Orin 1), DAQ SPI controller | MCU / modules | 0.6 W | 1.5 W | estimate (~50-70 mA each dominant at 5 V) |
+| IMU, watchdog, references | MCU | 0.1 W | 0.1 W | estimate |
+| BSPD (logic, relay coil, its two sensors) | BSPD | 0.8 W | 2 W | estimate: ~65 mA from LV through an LDO (12 V typical, 32 V peak) |
+| Pedal and pressure sensors (fallback group, via `SENS_5V_*`) | MCU | 0.3 W | 0.5 W | estimate (~10 mA a sensor); zero with the front node |
+| Front node (its MCU, IMU, sensors) | MCU | 2 W | 3 W | estimate, until #459 |
+| VectorNav (VN-300 class) | MCU | 1.5 W | 2 W | estimate |
+| Ethernet switch and PHYs | network | 1.5 W | 2.5 W | estimate |
+| Ouster OS1 | network | 18 W | 28 W | estimate (Ouster publishes 14-20 W typical; check the start-up peak) |
+| CM5 | CM5 | 5 W | 12 W | estimate (Raspberry Pi specifies a 5 V 5 A supply for the CM5's carrier) |
+| Logger NVMe | CM5 | 2 W | 5 W | estimate |
+| Hold-up charging | CM5 | 0 W | 5 W | estimate, at start-up only (charge current limited) |
+| Orin NX 16GB | Orin | 25 W | 40 W | datasheet power modes: 10, 15, 25 W, and 40 W MAXN Super on JetPack 6.2 (verify for the module bought) |
+| Orin NVMe | Orin | 3 W | 7 W | estimate |
+| GMSL2 deserializer | Orin | 1 W | 1.5 W | estimate |
+| Camera over coax (ZED X class) | Orin | 3 W | 5 W | estimate |
+| Conversion losses (~88%) | all | 7.8 W | 15 W | estimate |
+| **Board and its sensors** | | **~72 W** | **~131 W** | |
+| at 12 V | | ~6.0 A | ~10.9 A | |
+
+The switched loads (pumps, buzzer, ASSI, DV relay, EBS valves) come on top, each through its
+own high or low side; their currents are the loads' and set those drivers' ratings. The
+hold-up's charging overlaps start-up, not the OS1's and the Orin's peaks, if the MCU
+sequences it first (step 4).
+
+Against what the car has: the ACU's GLV current signal tops out at 8.25 A, below this
+board's peak at 12 V. The LV battery's capacity and the GLV fuse need checking
+([Q12](#open-questions)).
+
+## Connectors
+
+Grouped by where the harness goes, for a board behind the firewall near the main hoop (Q2).
+Counts are signals, before grounds and shields. A group may become more than one connector;
+mixing power, analog and CAN in one connector is for the next stage.
+
+| Group | Goes to | Interfaces | Signals |
+|---|---|---|---|
+| PWR | the GLV supply (via the master switch and fuse) | IF-1, IF-2 | 2 (sized for ~11 A) |
+| FRONT | the front node; front corners (front inverters on the hub cars, the steering actuator); the fallback pedal group if fitted | IF-31, IF-32, IF-35, IF-43 (INV), IF-44 (DAQ), IF-45, IF-64; fallback: IF-3 to IF-9, IF-17, IF-18 | 11 (20 with the fallback group) |
+| REAR | rear corners and the main hoop: rear inverters, pumps, rear brake, EBS, the DV relay, the remote-stop receiver, the ASSI, the BSPD's brake sensor and its reset button | IF-10 to IF-12, IF-16, IF-19 to IF-22, IF-24 to IF-26, IF-28 to IF-30, IF-33, IF-34, IF-37, IF-38, IF-40, IF-41, IF-43 (INV), IF-44 (DAQ), IF-62, IF-63 | 26 |
+| ACC | the accumulator (ACU, BMS, precharge, charger), the shutdown circuit through the BSPD, the BSPD's current sensor | IF-13 to IF-15, IF-27, IF-42, IF-63 | 7 (`SDC_BSPD_*` sized for the SDC's current) |
+| COCKPIT | the dash, the DSMS, the sounders | IF-23, IF-36, IF-39, IF-43 (INV, the dash) | 5 |
+| SENSORS | the VectorNav, the LiDAR, the camera, the telemetry radio | IF-46 to IF-48, IF-50 to IF-56 | Ethernet (M12 X-coded or an automotive Ethernet connector), 2 FAKRA, a VN connector (2 UARTs, sync, power), USB |
+| DEBUG | the bench, reached without taking the board out | IF-44 (DAQ), IF-49, IF-57 to IF-61, IF-65 | Ethernet, 2 USB, J4 (SWD), J5 (BOOT0), a header for three consoles |
+
+The BSPD's reset button (IF-16) moved from COCKPIT to REAR: EV.8.2.3 has a person directly at
+the vehicle reset it and the driver unable to. The CS+/CS- jacks (IF-67) are on the ACC
+harness, by the current sensor, not on this board.
+
+## Bring-up and HIL tests
+
+### Bring-up, one domain at a time
+
+1. **Bare board**: LV from a current-limited supply. Input protection: reverse polarity,
+   9 V and 32 V, a surge.
+2. **BSPD alone** (MCU not fitted or held in reset, module domains off: P-13): `5V_BSPD`;
+   the power-on clear; with a current source on the sensor input (or the CS+/CS- coil) and a
+   pressure source on the brake input, measure the trip time (both conditions: 0.33 s
+   nominal, never 0.5 s), the open/short trips on each input, the latch holding through the
+   inputs returning to normal, the reset button, and that a held reset can't close the
+   relay over a live trip. Calibrate `VTH_I` and `VTH_P`.
+3. **MCU domain alone** (modules not fitted): rails, the MCU over SWD (J4), BOOT0 (J5), the
+   watchdog's trip (P-6), every safety output's default (P-5), the analog front ends against
+   a calibrated source (R-1, R-2, R-4) and the ratiometric reading with the supply swept,
+   each CAN bus in loopback and to a USB adapter, the DAQ bus through the SPI controller,
+   the BSPD state lines.
+4. **Front node link**: a USB CAN FD adapter (or #459's board) as the front node on FRONT:
+   frames at rate, then bad CRC, a stuck counter, a gap: torque to 0 within the deadline
+   (R-38). `FRONT_PWR`'s eFuse and power-cycle.
+5. **Sequencing** (P-2, P-3): scope the start-up, then each domain's enable and PG, with
+   dummy loads in the module sockets.
+6. **Network domain**: the switch's ports, PTP between two bench hosts.
+7. **CM5**: fit it, flash over `USB_CM5_BOOT`, boot NixOS (a new `software/os` host), its CAN
+   on DAQ (the SPI CAN controller's driver), the logger's NVMe, PTP. The hold-up: cut LV
+   mid-recording; the logger syncs and unmounts, the file is intact.
+8. **Orin**: fit it, flash over `USB_ORIN_RECOVERY` (jetpack-nixos, a new carrier
+   configuration in `software/os`), NVMe, its CAN, PTP, then the camera through the
+   deserializer (the camera's driver and device tree).
+9. **Partition checks**: P-1, P-8, P-10, P-11, P-12, P-13 on the assembled board.
+10. **Netlist checks** (P-3, P-4, P-7, P-9, P-13): a script over KiCad's exported netlist, run
+   in CI once the schematic has parts. `tools/erc_check.py` already fails on any ERC error and
+   on a dangling label or unconnected pin on the sheets that have parts.
+
+### HIL: the big sim on the board's connectors (tq #458)
+
+The big sim (`sim/`, `nix run .#big-sim`) runs the car with the VCU's firmware as a Linux
+program. #458 bridges its virtual buses to real CAN so a real board takes the SIL's place;
+this board is its second target after rev5.
+
+- **CAN**: the sim's `vcan_acc`, `vcan_inv`, `vcan_daq` bridged to USB CAN FD adapters on
+  the board's ACC, INV and DAQ pins, and a fourth adapter playing the front node on FRONT.
+  The plant plays the inverters, BMS, ACU, sensor nodes and the front node, as it does for
+  the SIL.
+- **Analog and digital I/O**: a HIL I/O box (DACs and GPIO, driven by the sim) on REAR, ACC
+  and COCKPIT (and FRONT's fallback group): brake and EBS pressures as voltages, the BSPD's
+  current and brake inputs, the DSMS, Go, Stop, the EBS state; it reads back every safety
+  output, lamp and the SDC through the BSPD. Faults are injected at the connector as
+  `firmware/vcu/renode/test_pedals_hil.py` does today (open, short to ground, to the sensor
+  supply, to GLV), and on the FRONT bus as E2E faults.
+- **The modules run their real programs**: the CM5 `ksu_daq_control` and the logger, the
+  Orin the autonomy stack. The camera and LiDAR are the sim's (Zenoh, over the debug
+  Ethernet) until a sensor sim feeds the real inputs.
+- **Real time**: the board's MCU runs on its own clock, so the run is real time (not
+  `--fast`), unless the MCU's firmware takes the sim's clock as the SIL does
+  (`sil_main.cpp --clock-fds`); #458 decides.
+- **What it runs**: every mission, and every fault the sim has (`--fault stack-silent`
+  and the rest), each ending in the expected status; plus the faults only real hardware
+  has: kill a module's power, hang a module, hold the MCU in reset (P-5, P-8), drop or
+  corrupt the front node's frames (R-38), trip the BSPD with the MCU halted (P-13).
+  The pass criteria are the big sim's scorer and the requirement IDs above.
+
+## Open questions
+
+Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 are decided:
+[Decisions log](#decisions-log).)
+
+- **Q4. The DV relay: on the board or in the harness?** The SDC now passes through the board
+   for the BSPD (IF-13, IF-14), so the board carries SDC current anyway. Recommend: in the
+   harness still (one relay's worth of SDC current fewer on the board, and the relay sits
+   where DV DT.4 inspection expects it); the board drives its coil (IF-28) and senses the
+   SDC.
+- **Q5. The PTP grandmaster and time source.** Recommend: the CM5 as grandmaster,
+   disciplined by the VectorNav's GNSS time and pulse (IF-54); the switch a transparent
+   clock; the Orin and the OS1 follow.
+- **Q6. The remote stop's interface.** Discrete Go/Stop lines (IF-24, IF-25) or the
+   receiver's CAN, and on which bus? Recommend: discrete lines to the MCU (no bus between
+   the RES and the decision), Stop wired into the SDC as the rules have it.
+- **Q7. Inverter hard-wired enable.** Does the DTI HV500 and the AMK KW26 each take a
+   hardware enable? Recommend: check both manuals; keep IF-31 to IF-34 either way (an AMK box
+   needs fewer).
+- **Q9. The EBS's sensors and actuators.** Not designed (`driverless.md`, "Not done yet").
+   The board reserves two pressure inputs, two valve outputs and a state input. Recommend
+   fixing them with the EBS design.
+- **Q10. The module-to-MCU path: CAN only, or SPI too?** Recommend: keep the DAQ bus
+  frames (R-26: no firmware change, the HIL works unchanged) and route the CM5-MCU SPI
+  link (SPI1, drawn) as a second, private path for later.
+- **Q11. The fourth CAN bus.** The H723 has three FDCANs, so a fourth bus needs an SPI CAN
+  FD controller such as an MCP2518FD. The front node makes a fourth bus (FRONT) likely.
+  Drawn: FRONT on FDCAN3, DAQ on the SPI controller (SPI2). Recommend: keep that split if
+  the front node is used (the tier-1 bus on the native peripheral); without the front node,
+  leave the SPI controller unfitted and put DAQ back on FDCAN3.
+- **Q12. The LV budget.** About 72 W typical and 131 W peak for this board and its
+  sensors, ~11 A at 12 V, against the ACU's 8.25 A GLV current range. Recommend: check the
+  LV battery and the GLV fuse, and run the Orin at 25 W.
+- **Q15. The front node: confirm the digital pedal rules.** FSAE 2027 T.4.2.8 and T.4.3.3
+  allow APPS and BSE over "a digital data transmission bus such as CAN"; T.4.2.11b and
+  T.4.3.5b-c require detecting sensor failure, out-of-range signals, message corruption,
+  message loss and time-outs, and a sensor failure must stop motor power immediately;
+  T.4.3.5a asks for the BSE's failure modes, detection and tests in writing (the ETC
+  Systems Form). Recommend: build to it (R-38), write the failure-mode description with
+  #459, and confirm with the FSAE rules committee or the tech inspectors before the car
+  is built, keeping the analog fallback group drawn until then.
+- **Q16. The BSPD's brake sensor.** The BSPD can't read CAN, so it needs an analog brake
+  signal. Options: (a) its own pressure sensor on a brake line near the board, (b) one
+  analog line forward from a sensor at the pedal box. Recommend (a): a short run in the
+  REAR harness instead of an analog line the length of the car; independent of the front
+  node and its supply, so a front node failure can't blind the BSPD; and P-13 stays
+  strict (no sensor shared with the MCU's or the front node's front end). Rules question:
+  EV.8.7.2 names "Demand for Hard Braking EV.4.6", and EV.4.6 points to the BSE (T.4.3),
+  which T.4.3.1 allows to be "a sensor ... to measure ... brake system pressure". Does a
+  second pressure sensor, read only by the BSPD, count as that? Recommend: ask the rules
+  committee; if not, take option (b) from the BSE sensor with a buffered split at the
+    front node.
+- **Q17. How the BSPD resets.** EV.8.2.3: reset only by a person directly at the vehicle,
+  and the driver can't reactivate the TS. Drawn: the latch clears at power-on (a GLVMS
+  cycle) and on an external button (IF-16, in the REAR group, outside the cockpit).
+  Recommend: keep the button by the main hoop, out of the driver's reach; confirm that a
+    GLVMS cycle is an acceptable reset (the GLVMS must be out of the seated driver's reach
+  too); otherwise drop the power-on clear and make the latch power up tripped.

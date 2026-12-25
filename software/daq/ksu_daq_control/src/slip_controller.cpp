@@ -118,8 +118,10 @@ struct Signal {
     frames.fetch_add(1, std::memory_order_release);
   }
   bool heard() const { return frames.load(std::memory_order_acquire) != 0; }
+  // The age is signed: the reader can stamp a frame after the control loop read its clock, and
+  // that frame (a little in the "future") is the freshest there is, not 71 minutes old
   bool fresh(uint32_t now_us, uint32_t timeout_ms) const {
-    return heard() && now_us - at_us.load(std::memory_order_relaxed) <= timeout_ms * 1000u;
+    return heard() && int32_t(now_us - at_us.load(std::memory_order_relaxed)) <= int32_t(timeout_ms * 1000u);
   }
 };
 

@@ -33,6 +33,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/transport.hpp"
 
 namespace ksu_autonomy::lockstep {
@@ -102,7 +103,8 @@ class Clock {
   std::chrono::milliseconds dead_after_;
   uint64_t step_ = 0, t_ns_ = 0;
   bool ticked_ = false;
-  std::optional<zenoh::Subscriber<void>> acks_, tokens_;
+  std::optional<zenoh::Subscriber<void>> acks_;
+  std::optional<LivelinessWatcher> tokens_;
 };
 
 // A member's side: wait for the next tick due, step, ack.

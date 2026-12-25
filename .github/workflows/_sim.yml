@@ -61,6 +61,11 @@ jobs:
           for fault in remote-stop stack-silent; do
             ./result/bin/big-sim --fast --mission acceleration --fault "$fault"
           done
+          # Perception gone while the stack maps: the car slows and resumes (short), stops and
+          # resumes (long), with no Emergency (sim/AUTONOMY.md, Supervision)
+          for fault in perception-lost perception-lost-long; do
+            ./result/bin/big-sim --fast --mission autocross --map --fault "$fault"
+          done
 
       # The same run twice on the sim's clock is the same run: every event the plant logs and the
       # score, to the printed precision

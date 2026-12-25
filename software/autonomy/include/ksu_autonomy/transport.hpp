@@ -18,6 +18,8 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -80,7 +82,13 @@ class Publisher {
   bool wait_for_subscriber(std::string_view topic, std::chrono::milliseconds timeout);
 
  private:
+  // The Zenoh publisher for a topic, declared on first use. A declared publisher is what the
+  // admin space lists (ksu_autonomy_graph: who publishes what); a bare put isn't there
+  zenoh::Publisher& declared(std::string_view topic);
+
   const Session& session_;
+  std::mutex mutex_;
+  std::map<std::string, zenoh::Publisher, std::less<>> publishers_;
 };
 
 class Subscriber {

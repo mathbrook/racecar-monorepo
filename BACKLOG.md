@@ -53,6 +53,9 @@ Nothing has run on a real Teensy or the car since the rewrite. Check, in this or
   per-track `--lateral` default), never exported; until then the plant needs
   `--lateral pid` on Michigan.
 - `software/os/deploy.sh` maps `pi5` to one laptop's hostname for the board.
+- The plant's DTIs (`ksu_daq_plant`, the hub cars) hold the VCU's last AC current command
+  forever: the HV500's own command timeout isn't modelled, so a VCU that stops sending isn't
+  caught by the plant (#444).
 
 ## Analysis (analysis/)
 

@@ -22,10 +22,13 @@
 #include "ksu/autonomy/v1/cones.pb.h"
 #include "ksu/autonomy/v1/path.pb.h"
 #include "ksu/autonomy/v1/state.pb.h"
+#include "ksu/autonomy/v1/supervisor.pb.h"
 #include "ksu_autonomy/app.hpp"
 #include "ksu_autonomy/clock.hpp"
+#include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/lockstep.hpp"
 #include "ksu_autonomy/state_estimator.hpp"
+#include "ksu_autonomy/supervisor.hpp"
 #include "ksu_autonomy/transport.hpp"
 #include "ksu_can.hpp"  // the CAN codec (protocols/can)
 #include "ksu_daq/comms/socket_can.hpp"
@@ -43,7 +46,8 @@ namespace {
 
 constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track FILE] [--plan FILE]
                            [--params FILE] [--laps N] [--for SEC] [--inspection]
-                           [--raw-pose] [--map] [--clock NAME]
+                           [--raw-pose] [--map] [--clock NAME] [--creep-mps V] [--lost-after SEC]
+                           [--creep-budget-s SEC] [--creep-budget-m M]
                            [--run NAME] [--connect LOC] [--listen LOC] [--no-scout]
 
   --can IF       the DAQ bus (default vcan_daq)
@@ -59,6 +63,14 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track
   --for SEC      stop after SEC seconds
   --clock NAME   step on the sim's clock in lockstep as member NAME (sim/AUTONOMY.md "The clock"),
                  not the wall clock
+
+With --map, the supervisor (supervisor.hpp) holds the driver to a creep when perception is gone:
+its nodes' liveliness tokens (ksu/RUN/@alive/perception/...) or no cones for --lost-after, then a
+stop once the budget is spent; it reports on supervisor/status.
+  --creep-mps V       the speed held to without perception (default 2)
+  --lost-after SEC    no cones for this long is perception lost (default 0.5)
+  --creep-budget-s SEC, --creep-budget-m M
+                      the creep ends in a stop after this long or this far (default 4 s, 30 m)
 )";
 
 using Clock = std::chrono::steady_clock;
@@ -159,6 +171,20 @@ ksu::autonomy::v1::StateEstimate to_message(const ksu_autonomy::StateEstimate& e
   return m;
 }
 
+ksu::autonomy::v1::SupervisorStatus to_message(const ksu_autonomy::SupervisorStatus& s, uint32_t seq) {
+  ksu::autonomy::v1::SupervisorStatus m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.set_mode(ksu::autonomy::v1::SupervisorStatus::Mode(int(s.mode)));
+  m.set_reason(s.reason);
+  m.set_perception_age_s(s.perception_age_s);
+  m.set_perception_nodes(uint32_t(s.perception_nodes));
+  m.set_degraded_s(s.degraded_s);
+  m.set_degraded_m(s.degraded_m);
+  m.set_speed_limit_mps(s.speed_limit_mps);
+  return m;
+}
+
 // What the car last said, from the reader's thread
 struct Heard {
   std::mutex mutex;
@@ -187,9 +213,20 @@ int main(int argc, char** argv) {
   SessionOptions session_opts;
   std::string clock_name;
   bool raw_pose = false, map = false;
+  SupervisorConfig supervision;
   try {
-    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for", "clock"},
+    Args args(argc, argv,
+              {"can", "track", "plan", "params", "laps", "for", "clock", "creep-mps", "lost-after",
+               "creep-budget-s", "creep-budget-m"},
               {"help", "inspection", "raw-pose", "map"});
+    supervision.creep_mps = args.get_number("creep-mps", supervision.creep_mps);
+    supervision.lost_after_s = args.get_number("lost-after", supervision.lost_after_s);
+    supervision.creep_budget_s = args.get_number("creep-budget-s", supervision.creep_budget_s);
+    supervision.creep_budget_m = args.get_number("creep-budget-m", supervision.creep_budget_m);
+    if (supervision.creep_mps < 0 || supervision.lost_after_s <= 0 || supervision.creep_budget_s <= 0 ||
+        supervision.creep_budget_m <= 0) {
+      throw std::invalid_argument("the creep's speed, budgets and --lost-after must be positive");
+    }
     map = args.has("map");
     inspection = args.has("inspection");
     if (args.has("help") || !args.positional().empty()) {
@@ -338,10 +375,20 @@ int main(int argc, char** argv) {
     member->join();
     spdlog::info("on the sim's clock under {}, as {}", session.prefix(), clock_name);
   }
+  // The node's token (ksu/<run>/@alive/driver): the stack's other nodes, the plant's sensors and
+  // a graph tool see it as long as this runs
+  Alive alive(session, "driver");
   std::optional<Subscriber> perception;
+  std::optional<NodeWatch> nodes;
+  std::optional<Supervisor> supervisor;
   if (mapped) {
     perception.emplace(session, std::vector<std::string>(std::begin(kConeTopics), std::end(kConeTopics)));
+    nodes.emplace(session);
+    supervisor.emplace(supervision);
   }
+  uint32_t supervisor_seq = 0;
+  SupervisorMode last_supervisor_mode = SupervisorMode::kNominal;
+  Clock::time_point next_supervisor_at{};
   PoseHistory history;
   auto next_map_at = Clock::now();
   uint32_t seq = 0, map_seq = 0, path_seq = 0;
@@ -430,6 +477,7 @@ int main(int argc, char** argv) {
         if (!envelope) {
           break;
         }
+        supervisor->on_message(t);
         ksu::autonomy::v1::ConeArray scan;
         Pose pose;
         // A scan from before the pose history has no pose: it would land at the oldest
@@ -448,6 +496,25 @@ int main(int argc, char** argv) {
         mapped->mapper().update(scan.header().stamp_ns(), pose, detections);
       }
       cmd = mapped->step(t, drives, obs);
+      // Supervision: perception gone holds the speed to a creep and then stops the car; it only
+      // lowers what the line asks for. dv_drive_command below goes out as always, so the VCU's
+      // stack-alive check (DD.3.2.2) hears the same stack in every mode
+      if (supervisor->update(t, int(nodes->count_under("perception")), obs.vx)) {
+        const auto& s = supervisor->status();
+        if (s.mode == SupervisorMode::kNominal) {
+          spdlog::info("t {:.2f} s: perception is back: driving as planned", t);
+        } else {
+          spdlog::warn("t {:.2f} s: supervisor: {}: {}", t, mode_name(s.mode), s.reason);
+        }
+      }
+      if (drives) {
+        cmd = supervisor->limit(cmd, obs.vx);
+      }
+      if (supervisor->mode() != last_supervisor_mode || now >= next_supervisor_at) {
+        last_supervisor_mode = supervisor->mode();
+        next_supervisor_at = now + std::chrono::seconds(1);
+        publisher.publish("supervisor/status", to_message(supervisor->status(), supervisor_seq++));
+      }
       if (mapped->replanned()) {
         publisher.publish("planner/path", to_message(mapped->line(), path_seq++));
       }
