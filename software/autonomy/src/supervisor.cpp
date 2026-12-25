@@ -52,13 +52,37 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
   if (status_.mode == SupervisorMode::kNominal) {
     if (!ok) {
       status_.mode = SupervisorMode::kCreep;
-      lost_t_ = t;
-      status_.degraded_s = status_.degraded_m = 0;
+      // A budget spent before is still spent unless perception was healthy for refill_s since
+      lost_t_ = t - spent_s_;
+      status_.degraded_s = spent_s_;
+      status_.degraded_m = spent_m_;
       status_.reason = (perception_nodes == 0 && seen_token_)
                            ? "perception lost: no perception node is alive (its liveliness token is gone)"
                            : fmt::format("perception lost: no cones for {:.2f} s", status_.perception_age_s);
+      // Losses coming again and again are a perception that can't be relied on: stop
+      losses_.push_back(t);
+      while (!losses_.empty() && t - losses_.front() > config_.loss_window_s) {
+        losses_.pop_front();
+      }
+      if (int(losses_.size()) >= config_.max_losses) {
+        status_.mode = SupervisorMode::kStopped;
+        status_.reason = fmt::format("perception lost {} times in {:.0f} s: stopping", losses_.size(),
+                                     config_.loss_window_s);
+      }
+    } else if (ok && (spent_s_ > 0 || spent_m_ > 0)) {
+      // Healthy again after a loss: the spent budget refills only once it has stayed so
+      if (healthy_since_ < 0) {
+        healthy_since_ = t;
+      } else if (t - healthy_since_ >= config_.refill_after_s) {
+        spent_s_ = spent_m_ = 0;
+        losses_.clear();
+      }
+    }
+    if (!ok) {
+      healthy_since_ = -1;
     }
   } else {
+    healthy_since_ = -1;
     status_.degraded_s = t - lost_t_;
     if (status_.mode == SupervisorMode::kCreep) {
       status_.degraded_m += std::abs(speed_mps) * dt;
@@ -66,6 +90,8 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
     if (ok && messages_since_lost_ >= config_.recover_messages) {
       status_.mode = SupervisorMode::kNominal;
       status_.reason.clear();
+      spent_s_ = status_.degraded_s;  // what the loss cost stays spent for a while
+      spent_m_ = status_.degraded_m;
       status_.degraded_s = status_.degraded_m = 0;
     } else if (status_.mode == SupervisorMode::kCreep && (status_.degraded_s >= config_.creep_budget_s ||
                                                           status_.degraded_m >= config_.creep_budget_m)) {

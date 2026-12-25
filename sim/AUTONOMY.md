@@ -285,8 +285,11 @@ Before the first message there is nothing to supervise (no map, no line, the car
 | creep | perception lost | the speed held to `--creep-mps` (2 m/s): torque cut above it and faded under it, brakes above it (8 bar per m/s over, at most 40); steering as the line asks |
 | stopped | in creep for `--creep-budget-s` (4 s) or `--creep-budget-m` (30 m, braking from speed counts), whichever first | brakes held at 50 bar (a finished mission's), no torque |
 
-Back to nominal when a token is there and three messages have come in a row; the budget is not
-refilled by a flicker (it counts from the loss until nominal). The reason (`perception lost: no
+Back to nominal when a token is there and three messages have come in a row, from creep or from
+stopped alike: from stopped the car goes straight to nominal and launches from standstill, the
+follower's own limits (6 m/s^2) governing the launch. A budget a loss has spent stays spent after
+the resume, and refills only once perception has been healthy for 2 s (a burst-and-gap perception
+can't cycle between creep and nominal for ever); 3 losses within 10 s go straight to stopped. The reason (`perception lost: no
 cones for 0.52 s`, `... its liveliness token is gone`, `... the creep budget (4 s, 30 m) is spent,
 stopping`) is logged (`[stack] ... supervisor: creep: ...`) and published with the mode, the
 perception's age and the budgets used on `supervisor/status` (`SupervisorStatus`, on a change and
@@ -748,7 +751,12 @@ the walk's ends.
   - `--fault perception-lost-long` (sensors dead 10 s, tokens gone): creep 10 ms after the cut, on
     the token; stopped 4.0 s in (13.9 m crept), held, nominal 40 ms after the sensors return and
     driving on.
-  - Both deterministic (`sim/determinism.sh`); the mapped autocross scores as before (43.60 s).
+  - The perception faults are not in the determinism check (CI): a token going is a Zenoh
+    liveliness event, not ordered with the clock's ticks, so the long fault's timing isn't
+    guaranteed the same each run (the check gave the same lines twice by luck of ordering, not
+    design). The mapped autocross scores as before (43.60 s) and stays deterministic.
+  - Sessions enable the admin space only when every listen locator is loopback (the car's
+    `--listen tcp/0.0.0.0` has it off, and the graph shows nothing of such a session).
 - Every regression command passes with `--fast` (acceleration `--smoke`, the five missions
   `--check`, mapped autocross, `remote-stop`, `stack-silent`, `--laps 1`). CI (`_sim.yml`) runs
   both new faults.

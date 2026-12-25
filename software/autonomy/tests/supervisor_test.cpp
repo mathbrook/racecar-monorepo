@@ -194,3 +194,36 @@ TEST(Supervisor, UpdateReportsChangesOfMode) {
   EXPECT_TRUE(sup.update(1.4, 1, 5));  // three messages in a row: recovered
   EXPECT_EQ(sup.mode(), SupervisorMode::kNominal);
 }
+
+// Perception that comes in bursts with gaps just over the lost time must not cycle between creep
+// and nominal for ever: the spent budget stays spent, and repeated losses stop the car
+TEST(Supervisor, BurstAndGapPerceptionEndsStopped) {
+  Scene r;
+  r.advance(1, true);
+  bool stopped = false;
+  for (int i = 0; i < 20 && !stopped; ++i) {
+    r.advance(0.3, true);   // a burst: three or more messages
+    r.advance(0.7, false);  // then a gap past the lost time
+    stopped = r.sup.mode() == SupervisorMode::kStopped;
+  }
+  EXPECT_TRUE(stopped);
+}
+
+TEST(Supervisor, TheBudgetRefillsOnlyAfterPerceptionStaysHealthy) {
+  Scene r;
+  r.advance(1, true);
+  r.advance(3, false);  // 2.5 s creeping
+  r.advance(0.5, true);
+  ASSERT_EQ(r.sup.mode(), SupervisorMode::kNominal);
+  r.advance(1, true);   // healthy 1 s: not refilled
+  r.advance(2, false);  // lost again: only ~1.5 s of budget left, so it stops
+  EXPECT_EQ(r.sup.mode(), SupervisorMode::kStopped);
+
+  Scene q;
+  q.advance(1, true);
+  q.advance(3, false);
+  q.advance(0.5, true);
+  q.advance(3, true);   // healthy long enough: refilled
+  q.advance(2, false);  // 1.5 s of creep, inside a fresh budget
+  EXPECT_EQ(q.sup.mode(), SupervisorMode::kCreep);
+}

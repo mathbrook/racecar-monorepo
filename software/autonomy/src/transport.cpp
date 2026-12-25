@@ -41,9 +41,14 @@ zenoh::Session open_session(const SessionOptions& options) {
   config.insert_json5(
       "listen/endpoints",
       json_list(options.listen.empty() ? std::vector<std::string>{"tcp/127.0.0.1:0"} : options.listen));
-  // The admin space answers for this program: its publishers, subscribers and tokens, which is
-  // what ksu_autonomy_graph reads
-  config.insert_json5("adminspace/enabled", "true");
+  // The admin space answers for this program (what ksu_autonomy_graph reads), but only while it is
+  // reachable from this machine alone: a session listening on another address (the car) has it off
+  const bool loopback_only =
+      std::all_of(options.listen.begin(), options.listen.end(), [](const std::string& l) {
+        return l.find("127.0.0.1") != std::string::npos || l.find("[::1]") != std::string::npos ||
+               l.find("localhost") != std::string::npos;
+      });
+  config.insert_json5("adminspace/enabled", loopback_only ? "true" : "false");
   if (!options.scout) {
     config.insert_json5("scouting/multicast/enabled", "false");
   }

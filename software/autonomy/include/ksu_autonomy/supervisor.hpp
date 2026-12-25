@@ -19,6 +19,7 @@
 //
 // Pure logic, no Zenoh: the driver feeds it the time, the messages and the tokens.
 
+#include <deque>
 #include <string>
 
 #include "ksu_autonomy/driver.hpp"
@@ -38,6 +39,12 @@ struct SupervisorConfig {
   // Perception must be back for this many messages in a row before nominal again (a flaky link
   // doesn't flip the car between creep and driving)
   int recover_messages = 3;
+  // A budget spent by a loss that ended refills only after perception has been healthy this long
+  // (burst-and-gap perception can't cycle between creep and nominal for ever), and this many
+  // losses within the window go straight to a stop
+  double refill_after_s = 2.0;
+  int max_losses = 3;
+  double loss_window_s = 10.0;
   // Over the creep speed: brake this hard per m/s over, up to a maximum (bar, as dv_brake_pressure)
   double brake_bar_per_mps = 8;
   double brake_bar_max = 40;
@@ -87,6 +94,9 @@ class Supervisor {
   bool seen_message_ = false, seen_token_ = false;
   bool started_ = false;
   double last_t_ = 0, lost_t_ = 0;
+  double spent_s_ = 0, spent_m_ = 0;  // the creep budget used by losses that ended, until refilled
+  double healthy_since_ = -1;
+  std::deque<double> losses_;    // when each recent loss began
   int messages_since_lost_ = 0;  // while degraded: messages in a row since perception was last not ok
 };
 

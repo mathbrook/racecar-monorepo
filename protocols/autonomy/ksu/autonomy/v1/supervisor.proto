@@ -21,7 +21,7 @@ message SupervisorStatus {
     MODE_STOPPED = 3;
   }
   Mode mode = 2;
-  // Why, in words: "perception lost: no message from perception/os1/cones for 0.31 s". Empty
+  // Why, in words: "perception lost: no cones for 0.52 s". Empty
   // in MODE_NOMINAL
   string reason = 3;
   // Seconds since the last perception message; negative if none has come yet
