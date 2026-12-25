@@ -371,27 +371,30 @@ int main(int argc, char** argv) {
         publisher.publish("state/estimate", to_message(estimate, seq++));
         history.add(now_ns(),
                     {estimate.x, estimate.y, estimate.yaw, estimate.x_std, estimate.y_std, estimate.yaw_std});
-        // Every scan the sensors have sent, put where the car was when it was made
-        for (int n = 0; n < 100; ++n) {
-          const auto envelope = perception->receive(std::chrono::milliseconds(0));
-          if (!envelope) {
-            break;
-          }
-          ksu::autonomy::v1::ConeArray scan;
-          Pose pose;
-          if (!scan.ParseFromString(envelope->bytes) || !history.at(scan.header().stamp_ns(), pose)) {
-            continue;
-          }
-          std::vector<Detection> detections;
-          for (const auto& c : scan.cones()) {
-            bool known = false;
-            const Colour colour = to_colour(c.color(), known);
-            if (known) {
-              detections.push_back({c.x(), c.y(), colour, c.confidence()});
-            }
-          }
-          mapped->mapper().update(scan.header().stamp_ns(), pose, detections);
+      }
+      // Every scan the sensors have sent, put where the car was when it was made. Drained before
+      // the estimate is ready too, so a backlog from then isn't mapped at the oldest pose after
+      for (int n = 0; n < 100; ++n) {
+        const auto envelope = perception->receive(std::chrono::milliseconds(0));
+        if (!envelope) {
+          break;
         }
+        ksu::autonomy::v1::ConeArray scan;
+        Pose pose;
+        // A scan from before the pose history has no pose: it would land at the oldest
+        if (!ready || !scan.ParseFromString(envelope->bytes) || !history.has(scan.header().stamp_ns()) ||
+            !history.at(scan.header().stamp_ns(), pose)) {
+          continue;
+        }
+        std::vector<Detection> detections;
+        for (const auto& c : scan.cones()) {
+          bool known = false;
+          const Colour colour = to_colour(c.color(), known);
+          if (known) {
+            detections.push_back({c.x(), c.y(), colour, c.confidence()});
+          }
+        }
+        mapped->mapper().update(scan.header().stamp_ns(), pose, detections);
       }
       cmd = mapped->step(t, drives, obs);
       if (mapped->replanned()) {

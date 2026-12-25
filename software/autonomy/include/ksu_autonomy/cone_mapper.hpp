@@ -104,6 +104,10 @@ class PoseHistory {
   // Linear between the two poses either side of stamp_ns; the nearest outside them. False when
   // there is nothing yet
   bool at(uint64_t stamp_ns, Pose& out) const;
+  // Whether stamp_ns is within the history (not before its oldest pose, less a little slack)
+  bool has(uint64_t stamp_ns) const { return !poses_.empty() && stamp_ns + kSlackNs >= poses_.front().first; }
+
+  static constexpr uint64_t kSlackNs = 100'000'000;
 
  private:
   uint64_t keep_ns_;

@@ -3,6 +3,7 @@
 // middle of a straight, a bend and a hairpin; the speed it allows; the start line and the finish.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <random>
@@ -299,4 +300,159 @@ TEST(SpeedProfile, LimitedByCurvatureAccelerationAndTheStop) {
     EXPECT_LE(v[i - 1] * v[i - 1] - v[i] * v[i], 2 * config.brake * 0.5 + 1e-6);
   }
   EXPECT_NEAR(v.back(), 0, 1e-9);
+}
+
+namespace {
+
+// A stadium: two 40 m straights and two half circles of radius 15, the centre line from (0, 0)
+// heading +x, counter-clockwise; `length` is its length
+std::vector<std::pair<double, double>> stadium(double* length) {
+  std::vector<std::pair<double, double>> line = {{0, 0}, {40, 0}};
+  const auto top = arc(40, 15, 15, -kPi / 2, kPi / 2, 24);
+  line.insert(line.end(), top.begin() + 1, top.end());
+  line.push_back({0, 30});
+  const auto bottom = arc(0, 15, 15, kPi / 2, 3 * kPi / 2, 24);
+  line.insert(line.end(), bottom.begin() + 1, bottom.end());
+  double total = 0;
+  for (size_t i = 0; i + 1 < line.size(); ++i) {
+    total += std::hypot(line[i + 1].first - line[i].first, line[i + 1].second - line[i].second);
+  }
+  *length = total;
+  return line;
+}
+
+// The car's pose at s metres along a polyline, heading along it
+CarState along(const std::vector<std::pair<double, double>>& line, double s, double v) {
+  double walked = 0;
+  for (size_t i = 0; i + 1 < line.size(); ++i) {
+    const double dx = line[i + 1].first - line[i].first, dy = line[i + 1].second - line[i].second;
+    const double len = std::hypot(dx, dy);
+    if (walked + len >= s) {
+      const double f = (s - walked) / len;
+      return {line[i].first + f * dx, line[i].second + f * dy, std::atan2(dy, dx), v};
+    }
+    walked += len;
+  }
+  return {line.back().first, line.back().second, 0, v};
+}
+
+}  // namespace
+
+TEST(Planner, WithNoOrangeLineTheStagingPoseIsTheLineAndTheLapEndsWhenTheCarIsBack) {
+  double length = 0;
+  const auto centre = stadium(&length);
+  const auto cones = corridor(centre, 3.5);
+  Planner planner;
+  bool saw_finish = false;
+  for (double s = 0; s < length - 0.5; s += 1) {
+    const auto line = planner.plan(cones, along(centre, s, 6));
+    EXPECT_FALSE(planner.finished_line()) << "s " << s;
+    saw_finish |= line.s_finish > 0;
+    if (s < 25) {
+      EXPECT_FALSE(planner.has_start_line()) << "s " << s;  // not driven far enough yet
+    }
+  }
+  EXPECT_TRUE(planner.has_start_line());
+  EXPECT_TRUE(planner.start_line_virtual());
+  EXPECT_TRUE(saw_finish);
+  EXPECT_TRUE(planner.started());
+  // Back on the start pose and across it
+  planner.plan(cones, along(centre, length - 0.3, 6));
+  planner.plan(cones, {0.5, 0, 0, 6});
+  EXPECT_TRUE(planner.finished_line());
+}
+
+TEST(Planner, ACarStagedOnOrJustPastTheStartLineHasCrossedItAndTheNextIsTheFinish) {
+  for (const double x : {6.0, 6.4, 8.0}) {
+    auto cones = corridor({{-4, 0}, {80, 0}}, 3.5);
+    for (const double y : {2.1, 2.5, -2.1, -2.5}) {
+      cones.push_back(cone(6, y, Colour::kOrangeLarge));
+    }
+    Planner planner;
+    planner.plan(cones, {x, 0, 0, 0});
+    EXPECT_TRUE(planner.has_start_line()) << "x " << x;
+    EXPECT_TRUE(planner.started()) << "x " << x;  // it starts the lap, and doesn't run a second
+    EXPECT_FALSE(planner.finished_line());
+    // It is back, before the line, and across it: the finish
+    planner.plan(cones, {-3, 0, 0, 5});
+    const auto again = planner.plan(cones, {2, 0, 0, 5});
+    EXPECT_GT(again.s_finish, 0) << "x " << x;
+    planner.plan(cones, {7, 0, 0, 5});
+    EXPECT_TRUE(planner.finished_line()) << "x " << x;
+  }
+}
+
+TEST(Planner, TheStartLineIsRefinedAsMoreOfItsConesAreConfirmed) {
+  auto cones = corridor({{-4, 0}, {80, 0}}, 3.5);
+  cones.push_back(cone(6.0, 2.3, Colour::kOrangeLarge));
+  cones.push_back(cone(6.0, -2.3, Colour::kOrangeLarge));
+  Planner planner;
+  planner.plan(cones, {0, 0, 0, 2});
+  ASSERT_TRUE(planner.has_start_line());
+  EXPECT_NEAR(planner.start_line_x(), 6.0, 1e-9);
+  // The line is two cones deep each side: the other two are confirmed a scan or two later
+  cones.push_back(cone(6.8, 2.3, Colour::kOrangeLarge));
+  cones.push_back(cone(6.8, -2.3, Colour::kOrangeLarge));
+  planner.plan(cones, {1, 0, 0, 2});
+  EXPECT_NEAR(planner.start_line_x(), 6.4, 1e-9);
+  // Once the car has crossed it, it is fixed
+  planner.plan(cones, {7.5, 0, 0, 5});
+  cones.push_back(cone(9.0, 2.3, Colour::kOrangeLarge));
+  planner.plan(cones, {8, 0, 0, 5});
+  EXPECT_NEAR(planner.start_line_x(), 6.4, 1e-9);
+}
+
+TEST(Planner, OneSidesConesMissingTheLineGoesOnAtTheTracksWidthFromTheOthers) {
+  for (const Colour missing : {Colour::kYellow, Colour::kBlue}) {
+    // 80 m of straight, 3.5 m wide, with one side's cones gone from x = 18 to 50
+    auto cones = corridor({{-4, 0}, {80, 0}}, 3.5);
+    cones.erase(std::remove_if(cones.begin(), cones.end(),
+                               [&](const MapCone& c) { return c.colour == missing && c.x > 18 && c.x < 50; }),
+                cones.end());
+    Planner planner;
+    const auto line = planner.plan(cones, {10, 0, 0, 6});
+    ASSERT_FALSE(line.empty());
+    EXPECT_GT(line.x.back(), 55);  // through the gap and on
+    for (size_t i = 0; i < line.x.size(); ++i) {
+      EXPECT_NEAR(line.y[i], 0, 0.3) << "x " << line.x[i];
+      // It doesn't stop for the gap
+      if (line.x[i] > 30 && line.x[i] < 40) {
+        EXPECT_GT(line.speed[i], 3);
+      }
+    }
+  }
+}
+
+TEST(Planner, NoConesOnEitherSideItCreepsStraightOnForAWhileAndThenStops) {
+  // Gates to x = 16, then nothing
+  const auto cones = corridor({{-4, 0}, {20, 0}}, 3.5);
+  Planner planner;
+  for (double x = 0; x < 12; x += 1) {
+    planner.plan(cones, {x, 0, 0, 4});  // it has seen a track
+  }
+  const PlannerConfig config;
+  const auto first = planner.plan(cones, {12, 0, 0, 4});
+  ASSERT_FALSE(first.empty());
+  EXPECT_GT(first.x.back(), 16 + 0.8 * config.creep_extend_m);  // on past the cones
+  for (size_t i = 0; i < first.x.size(); ++i) {
+    if (first.x[i] > 18) {
+      EXPECT_LE(first.speed[i], config.creep_speed + 1e-9);
+    }
+  }
+  // Not stopped dead where it is
+  EXPECT_GT(first.speed[std::min<size_t>(8, first.speed.size() - 1)], 0.5);
+  // It goes on, blind, as the cones stay behind it
+  PlannedLine line;
+  double x = 12;
+  for (; x < 60; x += 1) {
+    line = planner.plan(cones, {x, 0, 0, 2});
+    if (line.empty()) {
+      break;
+    }
+    EXPECT_NEAR(line.y.back(), 0, 0.1);
+  }
+  // For creep_max_m of driving, from where the line first fell short (x = 7): no further
+  EXPECT_TRUE(line.empty());
+  EXPECT_GT(x, 7 + config.creep_max_m - 2);
+  EXPECT_LT(x, 7 + config.creep_max_m + 3);
 }

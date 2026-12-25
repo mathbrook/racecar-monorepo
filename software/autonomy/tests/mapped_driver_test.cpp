@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iostream>
 
 #include "ksu_autonomy/driver.hpp"
@@ -24,7 +25,13 @@ struct Result {
   double stopped_past_finish_m = 0;
 };
 
-Result drive(const std::string& track_name, double seconds) {
+// What the test changes about the run: cones the sensor never sees, and where the car is staged
+struct Options {
+  std::function<bool(const ksu_daq::sim::Cone&)> hidden;  // cones the sensor never reports
+  double stage_m = 0;                                     // the car starts this far along its heading
+};
+
+Result drive(const std::string& track_name, double seconds, const Options& options = {}) {
   std::string error;
   auto track = ksu_daq::sim::Track::load(kData + "/tracks/" + track_name + ".json", error);
   auto gains =
@@ -37,7 +44,14 @@ Result drive(const std::string& track_name, double seconds) {
   const double wheelbase = params->find("wheelbase")->value, ratio = params->find("steer_ratio")->value;
   (void)ratio;
 
-  ksu_daq::sim::DriverObs obs{track->x[0], track->y[0], track->heading[0], 0, 0, 0, 0};
+  ksu_daq::sim::DriverObs obs{track->x[0] + options.stage_m * std::cos(track->heading[0]),
+                              track->y[0] + options.stage_m * std::sin(track->heading[0]),
+                              track->heading[0],
+                              0,
+                              0,
+                              0,
+                              0};
+  std::cout << "start " << obs.X << ", " << obs.Y << " heading " << obs.psi << "\n";
   Result result;
   std::vector<size_t> hit;
   const double dt = 0.01;
@@ -48,7 +62,7 @@ Result drive(const std::string& track_name, double seconds) {
       std::vector<Detection> d;
       const double c = std::cos(obs.psi), s = std::sin(obs.psi);
       for (const auto& k : track->cones) {
-        if (k.role == "spare") {
+        if (k.role == "spare" || (options.hidden && options.hidden(k))) {
           continue;
         }
         const double dx = k.x - obs.X, dy = k.y - obs.Y, x = c * dx + s * dy, y = -s * dx + c * dy;
@@ -123,4 +137,36 @@ TEST(MappedDriver, DoesNothingUntilTheVcuLetsItDriveAndThereIsALine) {
     EXPECT_FALSE(cmd.mission_finished);
   }
   EXPECT_FALSE(driver->finished());
+}
+
+TEST(MappedDriver, FinishesAndStopsWhenTheStartLineIsNeverMapped) {
+  // The detector never calls the large orange cones: no start line to finish on (DD.2.1.3)
+  Options options;
+  options.hidden = [](const ksu_daq::sim::Cone& k) { return k.color == "orange_large"; };
+  const Result r = drive("dv_autocross_1", 140, options);
+  std::cout << "no line: finished " << r.finished << " t " << r.t << " v " << r.final_speed << " at " << r.x
+            << ", " << r.y << " hit " << r.cones_hit << "\n";
+  EXPECT_TRUE(r.finished) << "t " << r.t;
+  EXPECT_LT(r.final_speed, 0.1);
+  EXPECT_EQ(r.cones_hit, 0u);
+}
+
+TEST(MappedDriver, StagedPastTheStartLineItRunsOneLapAndNotTwo) {
+  Options options;
+  options.stage_m = 7.5;  // the start line is at the origin; the car starts at x = -6.8: this is 0.7 m past
+  const Result r = drive("dv_autocross_1", 140, options);
+  std::cout << "staged: finished " << r.finished << " t " << r.t << " at " << r.x << ", " << r.y << "\n";
+  EXPECT_TRUE(r.finished) << "t " << r.t;
+  EXPECT_LT(r.t, 110);
+  EXPECT_EQ(r.cones_hit, 0u);
+}
+
+TEST(MappedDriver, DrivesThroughAStretchWhereOneSidesConesAreMissing) {
+  Options options;
+  // The yellow cones of the first long stretch are never seen
+  options.hidden = [](const ksu_daq::sim::Cone& k) { return k.color == "yellow" && k.x > 20 && k.x < 70; };
+  const Result r = drive("dv_autocross_1", 140, options);
+  std::cout << "one side: finished " << r.finished << " t " << r.t << " hit " << r.cones_hit << "\n";
+  EXPECT_TRUE(r.finished) << "t " << r.t;
+  EXPECT_EQ(r.cones_hit, 0u);
 }

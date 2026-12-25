@@ -83,7 +83,13 @@ flowchart LR
   line's curvature (lateral acceleration, accelerating, braking), stopping where the line ends so
   the car can always stop in what it sees. The first gate of large orange cones is the start
   line; once the car has crossed it, the next time it is on the walk it is the finish, and the line
-  stops 18 m past it (DD.4.4).
+  stops 18 m past it (DD.4.4). The line is refined as more of its cones are confirmed, until the car
+  crosses it; a car staged on it or just past it has crossed it. If no large orange line is ever
+  mapped, the staging pose is the line once the car has driven 30 m, so the lap still ends and the
+  mission is reported finished (DD.2.1.3).
+- A gap in the cones: where one side's are missing, the walk goes on by the other's at the track's
+  width from them (the last gate's); where both are, the line goes straight on at 2 m/s for up to
+  20 m, so the car doesn't stop dead (a creep, then a stop if no cones return).
 - Stray markings and spare cones (DD.1.2.1) are not a cone type of their own (decided 2026-12-23):
   they are obstacles, ordinary map cones. The planner makes gates only of blue and yellow pairs a
   track's width apart and the start line only of large orange, so a stray of another colour is

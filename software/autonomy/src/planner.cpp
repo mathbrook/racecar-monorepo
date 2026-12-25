@@ -13,6 +13,7 @@ using Point = std::pair<double, double>;
 struct Gate {
   Point middle;
   Point forward;  // the way the track goes through it, from which cone is on which side
+  Point across;   // from its yellow cone to its blue one
 };
 
 Point operator+(Point a, Point b) { return {a.first + b.first, a.second + b.second}; }
@@ -23,6 +24,7 @@ double cross(Point a, Point b) { return a.first * b.second - a.second * b.first;
 double norm(Point a) { return std::hypot(a.first, a.second); }
 
 constexpr double kDeg = std::numbers::pi / 180;
+constexpr double kStagedPastM = 3.0;  // a start line this far behind the car is the one it is staged on
 
 // The points of a polyline every `spacing` of its length, from its start to its end
 std::vector<Point> resample(const std::vector<Point>& line, double spacing) {
@@ -78,7 +80,7 @@ std::vector<Point> smooth(const std::vector<Point>& line, double sigma_samples) 
 }  // namespace
 
 std::vector<double> speed_profile(const std::vector<double>& s, const std::vector<double>& curvature,
-                                  double v0, size_t stop_at, const PlannerConfig& c) {
+                                  double v0, size_t stop_at, const PlannerConfig& c, size_t creep_from) {
   const size_t n = s.size();
   std::vector<double> v(n);
   // What the curvature allows: over a metre or two either way, so a corner is braked for
@@ -89,6 +91,9 @@ std::vector<double> speed_profile(const std::vector<double>& s, const std::vecto
       k = std::max(k, std::abs(curvature[j]));
     }
     v[i] = std::min(c.speed_max, std::sqrt(c.lateral_accel / std::max(k, 1e-3)));
+    if (i >= creep_from) {
+      v[i] = std::min(v[i], c.creep_speed);
+    }
   }
   v[0] = std::min(v[0], std::max(v0, 1.5));
   for (size_t i = 1; i < n; ++i) {
@@ -152,7 +157,8 @@ void Planner::find_start_line(const std::vector<MapCone>& cones, const CarState&
       }
       const Point middle = 0.5 * (centre[a] + centre[b]);
       const double ahead = dot(middle - at, heading);
-      if (ahead < 0 || norm(middle - at) >= best) {  // the line is ahead of the car at the start
+      // The line is ahead of the car at the start, or the car is staged on it or just past
+      if (ahead < -kStagedPastM || norm(middle - at) >= best) {
         continue;
       }
       best = norm(middle - at);
@@ -168,6 +174,9 @@ void Planner::find_start_line(const std::vector<MapCone>& cones, const CarState&
       }
       along_x_ = along.first;
       along_y_ = along.second;
+      if (!have_line_) {
+        armed_ = true;  // the car is before it, or it is staged on it: its first crossing counts
+      }
       have_line_ = true;
     }
   }
@@ -186,7 +195,7 @@ void Planner::follow_car(const CarState& car) {
   last_g_ = g;
 }
 
-std::vector<Point> Planner::walk(const std::vector<MapCone>& cones, const CarState& car) const {
+std::vector<Point> Planner::walk(const std::vector<MapCone>& cones, const CarState& car) {
   const Point at{car.x, car.y};
   std::vector<Point> blue, yellow;
   for (const auto& c : cones) {
@@ -208,7 +217,7 @@ std::vector<Point> Planner::walk(const std::vector<MapCone>& cones, const CarSta
       }
       // Blue is on the left: forward is the quarter turn clockwise of yellow to blue
       const Point left = (1 / gap) * (b - y);
-      gates.push_back({0.5 * (b + y), {left.second, -left.first}});
+      gates.push_back({0.5 * (b + y), {left.second, -left.first}, b - y});
     }
   }
 
@@ -233,37 +242,98 @@ std::vector<Point> Planner::walk(const std::vector<MapCone>& cones, const CarSta
         best = &g;
       }
     }
-    if (best == nullptr) {
-      break;
+    Point middle;
+    if (best != nullptr) {
+      middle = best->middle;
+      last_width_ = std::abs(cross(dir, best->across));  // the track's width, across the way it goes
+    } else {
+      // No gate: one side's cones are missing for a stretch. Go on by the cones of the other, at
+      // the track's width from them (the cone's side is blue on the left, yellow on the right)
+      const double width = std::clamp(last_width_ > 0 ? last_width_ : config_.track_width_m, 3.0, 6.0);
+      const Point left{-dir.second, dir.first};
+      double best_half = INFINITY;
+      for (const auto& c : cones) {
+        if ((c.colour != Colour::kBlue && c.colour != Colour::kYellow) ||
+            norm(Point{c.x, c.y} - at) > config_.near_m) {
+          continue;
+        }
+        const Point m = Point{c.x, c.y} + (c.colour == Colour::kBlue ? -0.5 * width : 0.5 * width) * left;
+        const Point v = m - p;
+        const double dist = norm(v), ahead = dot(v, dir);
+        if (ahead < config_.min_step_m || dist > config_.max_step_m || ahead < cos_turn * dist) {
+          continue;
+        }
+        const double cost = dist + config_.lateral_weight * std::abs(cross(dir, v));
+        if (cost < best_half) {
+          best_half = cost;
+          middle = m;
+        }
+      }
+      if (best_half == INFINITY) {
+        break;
+      }
     }
-    const Point v = best->middle - p;
-    out.push_back(best->middle);
+    const Point v = middle - p;
+    out.push_back(middle);
     walked += norm(v);
     const Point turned = 0.5 * dir + (0.5 / norm(v)) * v;
     dir = (1 / norm(turned)) * turned;
-    p = best->middle;
+    p = middle;
   }
   return out;
 }
 
 PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car) {
   PlannedLine out;
-  if (!have_line_) {
-    find_start_line(cones, car);
+  // How far the car has driven since it was staged (the first pose with cones in the map)
+  double moved = 0;
+  if (!cones.empty()) {
+    if (!have_start_) {
+      have_start_ = true;
+      start_x_ = car.x;
+      start_y_ = car.y;
+      start_yaw_ = car.yaw;
+    } else {
+      moved = std::hypot(car.x - last_x_, car.y - last_y_);
+      odometer_ += moved;
+    }
+    last_x_ = car.x;
+    last_y_ = car.y;
+  }
+  if (!have_line_ || (crossings_ == 0 && !virtual_)) {
+    find_start_line(cones, car);  // and again as more of its cones are confirmed, till it is crossed
+  }
+  if (!have_line_ && have_start_ && odometer_ >= config_.virtual_after_m) {
+    // No large orange line was ever mapped: the staging pose is the line, and the car has left it
+    virtual_ = have_line_ = true;
+    line_x_ = start_x_;
+    line_y_ = start_y_;
+    along_x_ = std::cos(start_yaw_);
+    along_y_ = std::sin(start_yaw_);
+    across_x_ = -along_y_;
+    across_y_ = along_x_;
+    crossings_ = 1;
+    armed_ = false;
   }
   if (have_line_) {
     follow_car(car);
   }
 
   auto middles = walk(cones, car);
-  if (middles.empty()) {
-    return out;
-  }
+  const bool real_gates = !middles.empty();
   const Point at{car.x, car.y};
   const Point dir{std::cos(car.yaw), std::sin(car.yaw)};
+  // No gates at all, having had them: straight on, at a creep, for a gap in what it sees
+  const bool can_creep = had_line_ && crossings_ < 2 && blind_m_ < config_.creep_max_m;
+  if (middles.empty() && !can_creep) {
+    return out;
+  }
   // The line starts at the car if the first gate is not near it: the start, before any cones
-  if (dot(middles.front() - at, dir) > 2.0) {
+  if (middles.empty() || dot(middles.front() - at, dir) > 2.0) {
     middles.insert(middles.begin(), at);
+  }
+  if (can_creep && dot(middles.back() - at, dir) < 1.0) {
+    middles.push_back(at + 2.0 * dir);  // the last gate is behind the car: on from the car
   }
   if (middles.size() < 2) {
     return out;
@@ -353,6 +423,31 @@ PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car
     }
     out.s_stop = out.s[stop_at];
   }
+  size_t creep_from = SIZE_MAX;
+  if (out.s_stop < 0 && !(crossings_ >= 2 && have_stop_)) {
+    // Not stopping for the finish. A line short of what the car can stop in is a gap in the cones
+    // (or the map's edge): it goes straight on, slowly, rather than stop dead; for so long
+    const double remaining = out.s.back() - out.s[car_i];
+    if (remaining >= config_.creep_trigger_m) {
+      blind_m_ = 0;
+    } else if (can_creep) {
+      blind_m_ += moved;
+      creep_from = out.s.size();
+      const size_t steps = size_t(config_.creep_extend_m / config_.spacing_m);
+      for (size_t i = 0; i < steps; ++i) {
+        const double h = out.heading.back();
+        out.s.push_back(out.s.back() + config_.spacing_m);
+        out.x.push_back(out.x.back() + config_.spacing_m * std::cos(h));
+        out.y.push_back(out.y.back() + config_.spacing_m * std::sin(h));
+        out.heading.push_back(h);
+        out.curvature.push_back(0);
+      }
+      stop_at = out.s.size() - 1;
+    }
+  }
+  if (real_gates) {
+    had_line_ = true;
+  }
   if (out.s_stop >= 0) {
     // Nothing past where it stops
     const size_t keep = std::min(out.s.size(), stop_at + 7);
@@ -360,7 +455,7 @@ PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car
       v->resize(keep);
     }
   }
-  out.speed = speed_profile(out.s, out.curvature, car.vx, stop_at, config_);
+  out.speed = speed_profile(out.s, out.curvature, car.vx, stop_at, config_, creep_from);
   out.a_target.assign(out.s.size(), 0);
   for (size_t i = 0; i + 1 < out.s.size(); ++i) {
     out.a_target[i] =
