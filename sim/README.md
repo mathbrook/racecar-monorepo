@@ -76,6 +76,26 @@ with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.
 
 How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
 
+## The course sweep
+
+`nix run .#sweep -- --count 50 --seed-from 100 [--sensor-noise] [--jobs N]` generates a course
+per seed (kmslap's `export-dv --seed`, a loop within DD.4.4.1: 200-500 m, no turn under a 9 m
+diameter), drives each with `big-sim --fast --private --mission autocross --map --check`, and
+prints a table (seed, length, time, cones, stop past the finish, pass or fail, why) and a
+summary (pass rate, time spread, each failure with its seeds). The same seeds give the same
+table (`determinism.sh`'s guarantee, run by run). `sim/sweep.py` does it; it calls kmslap
+through `nix develop ./analysis`.
+
+- Everything it makes goes in `--out` (default a new `/tmp/ksu-sweep-*`): `courses/` (the tracks
+  and plans, which big-sim reads with `--courses DIR`, never the repo's `tracks/` and `plans/`),
+  `logs/dv_autocross_SEED.log` (the whole run), `sweep.csv` and `sweep.json`. The runs' recordings
+  are deleted after each run. A failing seed is reproduced with
+  `big-sim --fast --private --mission autocross --map --check --track dv_autocross_SEED --courses OUT/courses`.
+- `--jobs N` runs N at once: each `--private` run has its own namespace and run name, so they
+  don't meet, but a run slows with the others and the build must be done first (default 1).
+- `--seed S` (repeatable) takes seeds by hand; a seed with no course within the rules is listed,
+  not run. The exit status is 0 if every course passed.
+
 Each mission runs on its event's track, built to the rules by kmslap (`kmslap export-dv`,
 `analysis/kmslap/events/dv_tracks.py`):
 

@@ -227,7 +227,7 @@ Zenoh has more than pub/sub: queries with replies, stored keys, liveliness token
 admin space. Streams (sensors, the estimate) stay pub/sub; the rest moves to what fits it.
 In this order, each on tq:
 
-1. **The sim's clock drives the stack (#435, done 2026-12-25 but the course sweep: The clock,
+1. **The sim's clock drives the stack (#435 and #441, done 2026-12-25: The clock,
    below).** The plant owns the clock
    (`ksu/<run>/clock`); every node advances only when the clock does, and a node waiting
    on its inputs holds the clock back. On the car the clock is the wall clock and node code
@@ -365,7 +365,7 @@ sequenceDiagram
   and every other program connects to it.
 - `sim/determinism.sh ARGS` runs `big-sim --fast ARGS` twice and diffs every line the plant logs
   (each event at its sim time, the score). CI runs it on the mapped autocross.
-- Not done (#441): a command that scores N generated autocross courses on the clock.
+- The course sweep (#441, done 2026-12-25): `nix run .#sweep` (sim/README.md, "The course sweep").
 
 ## Steps
 
@@ -651,3 +651,16 @@ the walk's ends.
   mission scored with `--fast`, the two faults, and the determinism check on the mapped autocross.
 - A tick costs about 0.1 ms of wall time, nearly all of it the round trips over Zenoh.
 - Left: the course sweep (#441).
+
+### 2026-12-25: the course sweep, `nix run .#sweep` (#441)
+
+- `sim/sweep.py` (flake app `sweep`): kmslap generates a course per seed (`export-dv --seed`, within
+  DD.4.4.1) into a scratch directory, and each is run with `big-sim --fast --private --mission
+  autocross --map --check [--sensor-noise]`, one at a time or `--jobs N` (each `--private` run has its
+  own namespace and run name). The plant's score line is parsed into a table (seed, length, time,
+  cones, stop distance, pass or fail and the plant's reason), a summary, `sweep.csv` and `sweep.json`.
+  big-sim gained `--courses DIR` (tracks and plans from DIR, not the repo's) so nothing is written to
+  the repo's data directories.
+- First sweep, seeds 100-129 with `--sensor-noise`: 30 of 30 passed. Courses 245-487 m, times 23.9-48.5 s
+  (median 40.5 s), 0 cones on every course, stopped 17.0-18.6 m past the finish. About 11 s of wall
+  time a course.

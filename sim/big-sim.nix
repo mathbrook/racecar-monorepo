@@ -32,7 +32,7 @@ writeShellApplication {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--fast] [--for SEC] [--laps N [--lap-window MIN:MAX]]
                    [--controller slip|fixed] [--tire-scale X]
-                   [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
+                   [--mission NAME [--track NAME] [--courses DIR] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
                    [--sensor-noise] [--raw-pose | --map]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
@@ -57,6 +57,8 @@ writeShellApplication {
                      (and for inspection), dv_ebs_test, dv_skidpad, dv_autocross_1, ac18
                      (trackdrive, 10 laps)
       --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
+      --courses DIR  look for the track and its plan in DIR/tracks and DIR/plans (kmslap export-dv --out DIR)
+                     instead of the ones built in, for --track names not in the repo (sim/sweep.py)
       --go-after SEC press Go once the VCU's been Ready this long (default 6; 0: gamepad only)
       --stop-at SEC  press Stop SEC into the run (the EBS test on its own track decides for
                      itself: once it's at 40 km/h past 20 m, unless this is given)
@@ -101,6 +103,7 @@ writeShellApplication {
     check=0
     fault=""
     track=""
+    courses=""
     sensor_noise=0
     dv_args=()
     raw_pose=()
@@ -119,6 +122,7 @@ writeShellApplication {
         --lap-window) [[ $# -ge 2 ]] || usage; lap_window=$2; shift 2 ;;
         --mission) [[ $# -ge 2 ]] || usage; mission=$2; shift 2 ;;
         --track) [[ $# -ge 2 ]] || usage; track=$2; shift 2 ;;
+        --courses) [[ $# -ge 2 && -d $2 ]] || usage; courses=$(realpath "$2"); shift 2 ;;
         --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
         --check|--smoke) check=1; dv_args+=("$1"); shift ;;
         --fault) [[ $# -ge 2 ]] || usage; check=1; dv_args+=("$1" "$2"); fault=$2; shift 2 ;;
@@ -165,11 +169,14 @@ writeShellApplication {
       esac
     fi
     share=${ksu_daq}/share
+    tracks_dir=$share/tracks
+    plans_dir=$share/plans
+    if [[ -n $courses ]]; then tracks_dir=$courses/tracks; plans_dir=$courses/plans; fi
     if (( sensor_noise )); then
       dv_args+=(--state-noise "$share/sensors/state_sensors.toml")
     fi
-    if [[ -n $track && ! -e $share/tracks/$track.json ]]; then
-      echo "--track $track: no $share/tracks/$track.json" >&2
+    if [[ -n $track && ! -e $tracks_dir/$track.json ]]; then
+      echo "--track $track: no $tracks_dir/$track.json" >&2
       exit 1
     fi
 
@@ -257,7 +264,7 @@ writeShellApplication {
     fi
     if [[ -n $mission ]]; then
       (( fast )) || plant_args+=("''${transport_plant[@]}")
-      plant_args+=(--mission "$mission" --track "$share/tracks/$track.json" "''${dv_args[@]}")
+      plant_args+=(--mission "$mission" --track "$tracks_dir/$track.json" "''${dv_args[@]}")
     elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)
     fi
@@ -289,7 +296,7 @@ writeShellApplication {
       if [[ $mission == inspection ]]; then
         stack_args=(--inspection)
       else
-        stack_args=(--track "$share/tracks/$track.json" --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps")
+        stack_args=(--track "$tracks_dir/$track.json" --plan "$plans_dir/''${track}_${vehicle}.json" --laps "$stack_laps")
         (( ! map )) || stack_args+=(--map)
       fi
       ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${transport_stack[@]}" "''${stack_args[@]}" "''${raw_pose[@]}" \
