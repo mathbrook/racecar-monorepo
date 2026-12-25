@@ -1,13 +1,14 @@
 #pragma once
-// Which car the firmware is for (docs/vehicles.md). The five drivetrains
-// kmslap simulates, named the same, with the same inverters as
-// protocols/can's spec/cars.toml. platformio.ini picks one with
-// -D VEHICLE_<NAME>, along with that car's CAN library (custom_vehicle).
-// The node IDs are cars.toml's: AMK uses 1, 2, 5, 6, since node n's
-// Actual Values 2 sits at n + 2 and would collide.
+// Which car the firmware is for (docs/vehicles.md). The seven cars kmslap
+// simulates (five drivetrains on today's car, two on the next-gen car),
+// named the same, with the same inverters as protocols/can's
+// spec/cars.toml. platformio.ini picks one with -D VEHICLE_<NAME>, along
+// with that car's CAN library (custom_vehicle). The node IDs are
+// cars.toml's: AMK uses 1, 2, 5, 6, since node n's Actual Values 2 sits at
+// n + 2 and would collide.
 //
-// rwd_emrax builds; 4wd_dti builds natively (tests) while its VCU side is
-// written; the others need their inverters first.
+// rwd_emrax builds; 4wd_dti and ng_4wd_dti build natively (tests, SIL)
+// while their VCU side is written; the others need their inverters first.
 #include <stddef.h>
 #include <stdint.h>
 
@@ -101,6 +102,10 @@ constexpr Vehicle ALL[] = {
     make("awd_emrax_amk", AWD_EMRAX_AMK_DRIVES, 0.9),
     make("4wd_dti", FOUR_WD_DTI_DRIVES, 0.9),
     make("4wd_amk", FOUR_WD_AMK_DRIVES, 0.9),
+    // The next-gen car (kmslap car/nextgen.py): the 4wd drivetrains in another
+    // car (its mass, geometry and tires: car_model.hpp)
+    make("ng_4wd_dti", FOUR_WD_DTI_DRIVES, 0.9),
+    make("ng_4wd_amk", FOUR_WD_AMK_DRIVES, 0.9),
 };
 
 // The one this build is for, and which inverter code it needs
@@ -110,9 +115,13 @@ static constexpr const Vehicle &THIS = ALL[0];
 #elif defined(VEHICLE_4WD_DTI)
 static constexpr const Vehicle &THIS = ALL[3];
 #define VEHICLE_HAS_DTI 1
+#elif defined(VEHICLE_NG_4WD_DTI)
+static constexpr const Vehicle &THIS = ALL[5];
+#define VEHICLE_HAS_DTI 1
+#define VEHICLE_NEXTGEN 1
 #elif defined(VEHICLE_AWD_EMRAX_DTI) || defined(VEHICLE_AWD_EMRAX_AMK) ||      \
-    defined(VEHICLE_4WD_AMK)
-#error "only rwd_emrax and 4wd_dti build so far: this car's inverters aren't written yet (docs/vehicles.md)"
+    defined(VEHICLE_4WD_AMK) || defined(VEHICLE_NG_4WD_AMK)
+#error "only rwd_emrax, 4wd_dti and ng_4wd_dti build so far: this car's inverters aren't written yet (docs/vehicles.md)"
 #else
 #error "no vehicle chosen: platformio.ini sets -D VEHICLE_<NAME>"
 #endif

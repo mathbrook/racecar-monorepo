@@ -69,7 +69,7 @@ class TrackName(str, Enum):
 
 # car/drivetrain.VARIANTS and vcu/torque_control.MODES, here so the CLI stays light
 Drivetrain = Enum("Drivetrain", {k: k for k in ("rwd_emrax", "awd_emrax_dti", "awd_emrax_amk", "4wd_dti",
-                                                "4wd_amk")}, type=str)
+                                                "4wd_amk", "ng_4wd_dti", "ng_4wd_amk")}, type=str)
 TorqueMode = Enum("TorqueMode", {k: k for k in ("fixed", "load", "yaw", "qp", "qp_lc")}, type=str)
 
 

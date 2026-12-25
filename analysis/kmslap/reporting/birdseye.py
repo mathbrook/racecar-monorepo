@@ -54,8 +54,8 @@ def drive_lap(s: Strategy, path=None) -> pd.DataFrame:
     from kmslap.car.params import Car
     import dataclasses
 
-    from kmslap.car.drivetrain import variant
-    car = variant(s.drivetrain, dataclasses.replace(Car(), **s.car))
+    from kmslap.car.drivetrain import base_car, variant
+    car = variant(s.drivetrain, dataclasses.replace(base_car(s.drivetrain), **s.car))
     path = path or michigan_2026_endurance()
     speed = speed_profile(path, gg_envelope(car), margin=s.margin)
     res = endurance(car, laps=2, path=path, speed=speed, coast_time=s.coast_time,

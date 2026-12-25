@@ -75,7 +75,8 @@ software/daq and software/os take the cars, the default car and the bitrates fro
   (extended IDs, `packet << 8 | node`) or the AMK KW26 racing kit's telegrams (from AMK's
   manual PDK_205481, base address + node). Names match the drivetrain variants simulated
   in analysis (`kmslap/car/drivetrain.py`): `rwd_emrax` (the car as it is, the default),
-  `awd_emrax_dti`, `awd_emrax_amk`, `4wd_dti`, `4wd_amk`.
+  `awd_emrax_dti`, `awd_emrax_amk`, `4wd_dti`, `4wd_amk`, and the next-gen car's `ng_4wd_dti`,
+  `ng_4wd_amk` (the same CAN as the 4wd ones: their DBCs are byte for byte the same).
 
 `python3 gen_tool/vehicles.py --out dbc-output` (or `nix build`) writes `car.dbc`, the
 default car's (what the firmware takes), and `vehicles/car_<name>.dbc` for each.

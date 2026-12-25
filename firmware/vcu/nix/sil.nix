@@ -4,7 +4,7 @@
 # sil`, built with plain gcc so it builds in the Nix sandbox:
 #
 #   nix build .#sil && ./result/bin/vcu-sil --healthy-ts
-#   nix build .#sil-4wd_dti
+#   nix build .#sil-4wd_dti      # or .#sil-ng_4wd_dti
 #
 # Its OTA key is the dev key (keys/ota-dev.pub), as `pio run -e sil` has it.
 # codec: protocols/can's `nix build .#codec`, every car's CAN codec (header-only).
@@ -15,6 +15,7 @@ let
   define = {
     rwd_emrax = "VEHICLE_RWD_EMRAX";
     "4wd_dti" = "VEHICLE_4WD_DTI";
+    ng_4wd_dti = "VEHICLE_NG_4WD_DTI";
   }.${vehicle};
   car = "${codec}/${vehicle}";
 

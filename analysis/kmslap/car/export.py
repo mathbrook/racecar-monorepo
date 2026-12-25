@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 
 from kmslap import dirs
-from kmslap.car.drivetrain import VARIANTS, variant
+from kmslap.car.drivetrain import NEXTGEN, VARIANTS, base_car, variant
 from kmslap.car.params import SOURCES, Car, provenance
 
 SCHEMA = 1
@@ -68,7 +68,8 @@ def params_toml(name: str, car: Car | None = None, pack=None) -> str:
     """The variant's parameters file."""
     car = car or variant(name)
     pack = pack or default_pack()
-    base = Car()
+    base = base_car(name)
+    ng = name in NEXTGEN
     lines = [f"schema = {SCHEMA}", f"vehicle = {_toml(name)}",
              f"generated_by = {_toml(f'kmslap export-params, python-data-analysis {_rev()}')}", "",
              "# what each field's source means", "[sources]"]
@@ -77,8 +78,10 @@ def params_toml(name: str, car: Car | None = None, pack=None) -> str:
         value = getattr(car, f.name)
         if value is None:
             raise ValueError(f"{f.name} is None: export a car with every field set")
-        meta = provenance(f.name)
-        if f.name in DERIVED and value != getattr(base, f.name):
+        meta = provenance(f.name, type(base))
+        if ng and f.name in DERIVED + ("yaw_inertia",) and value != getattr(base, f.name):
+            meta["note"] += f" (with {car.hub_motor} hubs: car/nextgen.py budget({car.hub_motor!r}))"
+        elif f.name in DERIVED and value != getattr(base, f.name):
             meta["source"] = "estimate"
             meta["note"] = (f"the {name} variant's, from the current car's and its parts' masses "
                             f"(car/drivetrain.py mass_breakdown; part masses ESTIMATE). Current car: "

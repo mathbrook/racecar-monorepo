@@ -444,7 +444,38 @@ limits (torque by saturating the speed loop, as the AMK FSE firmware only offers
 All the multi-car views take them: `kmslap viz --drivetrains` (3D drag race), the report's
 `drivetrain_race.gif`, `kmslap birdseye --drivetrains` (an endurance flying lap) and
 `kmslap laptime --drivetrain ...` laps in `kmslap race`. The lap planner (`mintime_dt`)
-still drives the rear axle only.
+plans with the hub motors too: one torque control per hub motor (`hub_wheels`, scaled by
+`HUB_SCALE`), through its gearbox, within its torque curve and the shared 80 kW.
+
+### The next-gen car (`ng_4wd_dti`, `ng_4wd_amk`)
+
+The `rwd_emrax` car and its four hub variants are KS6e-era numbers carried over
+(`Car()`'s defaults, mostly ESTIMATE). `car/nextgen.py` estimates the next car
+bottom-up instead: a parts list with masses and places (`budget()`, `report()`), from which
+come the mass, front weight, CG height and yaw inertia, and `NextGen`, a `Car` with every
+field's source and note (`kmslap export-params ng_4wd_dti` writes them out). The variants
+`ng_4wd_dti` / `ng_4wd_amk` are it with DTI F-MOT or AMK DD5 hubs at all four wheels
+(`variant()`, `base_car()`). Dec 2026:
+
+| | value | from |
+|---|---|---|
+| mass | 292.5 kg (217.5 without the 75 kg driver; AMK 296.3) | the parts budget: hub motors, inverters, cells from datasheets, the rest ESTIMATE |
+| front weight | 0.483 | parts' positions (accumulator behind the driver) |
+| CG height | 0.292 m | parts' heights |
+| wheelbase | 1.550 m | FSAE minimum 1525 mm + 25 mm |
+| track front / rear | 1.200 / 1.170 m | Politecnico di Torino's 4WD AMK car (1200); rear 97.5% (rule: >= 75%) |
+| yaw inertia | 124 kg m^2 | parallel axis over the parts, the big ones as boxes |
+| wheel inertia | 0.154 kg m^2 a corner | tire as a ring, wheel, rotor, hub, gearbox carrier (+ motor rotor x 13^2 in the model) |
+| tire | TTC LC0 18.0x6.0-10 fit, scale 0.6 (kept: no better data in the repo); radius 0.225 m | 0.2286 m unloaded less ~3.5 mm at the static corner load |
+| aero | KS7e measured (ClA 1.69, CdA 1.30, 45% front) | kept: the same package until the new one's tested |
+| motors | 4 x DTI F-MOT (31.6 N m, 35 kW) or AMK DD5 (21 N m, 35 kW), 13:1 hub gearbox | datasheets/*.toml; the ratio ESTIMATE |
+| pack | 144s1p COSMX 13 Ah, 7.0 kWh, 38.7 kg of cells, ~57 kg accumulator | datasheet; cells 68% of the accumulator ESTIMATE |
+| brake bias | 0.728 front | both axles lock together at 1.3 g |
+
+The pack is today's 144s1p (604.8 V at 4.2 V a cell, so charged a little lower for
+EV.3.3.2's 600 V, as firmware/vcu/docs/regen.md decided). The biggest guesses, to
+measure or design first: the frame (28 kg steel spaceframe), the accumulator's
+non-cell mass, the driver's place, and the hub gearbox (ratio, mass).
 
 `kmslap torque-bench` scores every car x mode on a 75 m accel, the steady skidpad and a
 power-on sine steer (body slip: does it spin), `-p key=value` for a controller setting,

@@ -32,7 +32,7 @@ import casadi as ca
 import numpy as np
 
 from kmslap import dirs
-from kmslap.car.drivetrain import VARIANTS, variant
+from kmslap.car.drivetrain import VARIANTS, base_car, variant
 from kmslap.car.params import provenance
 
 CFLAGS = ["-O2", "-ffp-contract=off", "-fPIC", "-shared"]
@@ -223,7 +223,8 @@ def _doc(names, doc):
 def plant_json(name: str, hub_kind: str, params, state0) -> dict:
     from kmslap.car.export import _rev
     from kmslap.models import twotrack
-    pdoc = {**PARAM_DOC, **{k: (provenance(k)["unit"], provenance(k)["note"]) for k in twotrack.CAR_PARAMS}}
+    cls = type(base_car(name))
+    pdoc = {**PARAM_DOC, **{k: (provenance(k, cls)["unit"], provenance(k, cls)["note"]) for k in twotrack.CAR_PARAMS}}
     return {
         "schema": 1, "vehicle": name,
         "generated_by": f"kmslap export-plant, python-data-analysis {_rev()}, CasADi {ca.__version__}",

@@ -56,6 +56,7 @@
         packages.sil = pkgs.callPackage ./nix/sil.nix { inherit codec; };
         packages."sil-rwd_emrax" = pkgs.callPackage ./nix/sil.nix { inherit codec; };
         packages."sil-4wd_dti" = pkgs.callPackage ./nix/sil.nix { inherit codec; vehicle = "4wd_dti"; };
+        packages."sil-ng_4wd_dti" = pkgs.callPackage ./nix/sil.nix { inherit codec; vehicle = "ng_4wd_dti"; };
 
         # The same environment as a container image, for people without Nix.
         # See .devcontainer/. Inside a container the FHS-wrapped platformio

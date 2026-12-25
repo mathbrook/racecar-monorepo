@@ -103,3 +103,27 @@ devices = [
   { name = "rl", device = "amk_kw26", node = 5, network = "inverter" },
   { name = "rr", device = "amk_kw26", node = 6, network = "inverter" },
 ]
+
+# The next-gen car (kmslap car/nextgen.py: its own mass, geometry and DV kit), with the same
+# inverters as 4wd_dti / 4wd_amk: the CAN is the same, the car around it isn't
+[cars.ng_4wd_dti]
+comment = "next-gen car: DTI hub motors at all four wheels"
+devices = [
+  { name = "bms", device = "orion_bms", network = "accumulator" },
+  { name = "charger", device = "elcon_charger", network = "accumulator" },
+  { name = "fl", device = "dti_hv500", node = 1, network = "inverter" },
+  { name = "fr", device = "dti_hv500", node = 2, network = "inverter" },
+  { name = "rl", device = "dti_hv500", node = 3, network = "inverter" },
+  { name = "rr", device = "dti_hv500", node = 4, network = "inverter" },
+]
+
+[cars.ng_4wd_amk]
+comment = "next-gen car: AMK hub motors at all four wheels (the four-in-one KW26 box)"
+devices = [
+  { name = "bms", device = "orion_bms", network = "accumulator" },
+  { name = "charger", device = "elcon_charger", network = "accumulator" },
+  { name = "fl", device = "amk_kw26", node = 1, network = "inverter" },
+  { name = "fr", device = "amk_kw26", node = 2, network = "inverter" },
+  { name = "rl", device = "amk_kw26", node = 5, network = "inverter" },
+  { name = "rr", device = "amk_kw26", node = 6, network = "inverter" },
+]

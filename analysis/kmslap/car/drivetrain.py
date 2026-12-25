@@ -15,7 +15,11 @@ VARIANTS:
   awd_emrax_amk   + AMK hub motors at the front wheels
   4wd_dti         DTI hub motors at all four wheels (no EMRAX, chain or diff)
   4wd_amk         AMK hub motors at all four wheels
+  ng_4wd_dti      the next-gen car (car/nextgen.py: its own parts budget, not the
+                  current car's) with DTI hub motors at all four wheels
+  ng_4wd_amk      the next-gen car with AMK hub motors
 
+The first five sit on the current car (Car()); the ng_ ones on NextGen().
 Masses of the parts the current car has, and of the hub corner kits, are ESTIMATES
 (COMPONENTS, CORNER_KIT); motors from their datasheets (datasheets/*.toml).
 """
@@ -125,20 +129,37 @@ VARIANTS = {
     "awd_emrax_amk": dict(central_drive=True, hub_front=True, hub_rear=False, hub_motor="amk"),
     "4wd_dti": dict(central_drive=False, hub_front=True, hub_rear=True, hub_motor="dti"),
     "4wd_amk": dict(central_drive=False, hub_front=True, hub_rear=True, hub_motor="amk"),
+    "ng_4wd_dti": dict(central_drive=False, hub_front=True, hub_rear=True, hub_motor="dti"),
+    "ng_4wd_amk": dict(central_drive=False, hub_front=True, hub_rear=True, hub_motor="amk"),
 }
+NEXTGEN = ("ng_4wd_dti", "ng_4wd_amk")
+
+
+def base_car(name: str) -> Car:
+    """The car a variant sits on: NextGen() for the ng_ ones, Car() for the rest."""
+    if name in NEXTGEN:
+        from kmslap.car.nextgen import NextGen
+        return NextGen()
+    return Car()
 
 
 def name_of(car: Car) -> str:
     """The VARIANTS name of the car's drivetrain ("custom" if none matches)."""
+    from kmslap.car.nextgen import NextGen
+    ng = isinstance(car, NextGen)
     for name, v in VARIANTS.items():
-        if all(getattr(car, k) == x for k, x in v.items()):
+        if (name in NEXTGEN) == ng and all(getattr(car, k) == x for k, x in v.items()):
             return name
     return "custom"
 
 
 def mass_breakdown(name: str, base: Car = None) -> dict:
     """The variant's mass, weight split and CG height from the current car's, part by
-    part: {"removed": [...], "added": [...], "mass", "front_weight", "cg_height"}."""
+    part: {"removed": [...], "added": [...], "mass", "front_weight", "cg_height"}. The
+    ng_ variants: their own budget (car/nextgen.py budget), "parts" the whole list."""
+    if name in NEXTGEN:
+        from kmslap.car.nextgen import budget
+        return {"removed": [], "added": [], **budget(VARIANTS[name]["hub_motor"])}
     base = base or Car()
     v = VARIANTS[name]
     wb = base.wheelbase
@@ -162,7 +183,15 @@ def mass_breakdown(name: str, base: Car = None) -> dict:
 
 
 def variant(name: str, base: Car = None, **overrides) -> Car:
-    """The car with this drivetrain (and its mass, weight split and CG height)."""
+    """The car with this drivetrain (and its mass, weight split and CG height). base: the
+    car it sits on, base_car(name) by default (e.g. base_car(name).open_aero())."""
+    if name in NEXTGEN:
+        from kmslap.car.nextgen import NextGen, budget
+        base = base or NextGen()
+        assert isinstance(base, NextGen), f"{name} sits on NextGen, not {type(base).__name__}"
+        b = budget(VARIANTS[name]["hub_motor"])
+        return dataclasses.replace(base, **VARIANTS[name], mass=b["mass"], front_weight=b["front_weight"],
+                                   cg_height=b["cg_height"], yaw_inertia=b["yaw_inertia"], **overrides)
     base = base or Car()
     b = mass_breakdown(name, base)
     return dataclasses.replace(base, **VARIANTS[name], mass=b["mass"], front_weight=b["front_weight"],
