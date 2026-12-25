@@ -77,8 +77,8 @@ std::vector<Point> smooth(const std::vector<Point>& line, double sigma_samples) 
 
 }  // namespace
 
-std::vector<double> speed_profile(const std::vector<double>& s, const std::vector<double>& curvature, double v0,
-                                  size_t stop_at, const PlannerConfig& c) {
+std::vector<double> speed_profile(const std::vector<double>& s, const std::vector<double>& curvature,
+                                  double v0, size_t stop_at, const PlannerConfig& c) {
   const size_t n = s.size();
   std::vector<double> v(n);
   // What the curvature allows: over a metre or two either way, so a corner is braked for
@@ -363,8 +363,8 @@ PlannedLine Planner::plan(const std::vector<MapCone>& cones, const CarState& car
   out.speed = speed_profile(out.s, out.curvature, car.vx, stop_at, config_);
   out.a_target.assign(out.s.size(), 0);
   for (size_t i = 0; i + 1 < out.s.size(); ++i) {
-    out.a_target[i] = (out.speed[i + 1] * out.speed[i + 1] - out.speed[i] * out.speed[i]) /
-                      (2 * (out.s[i + 1] - out.s[i]));
+    out.a_target[i] =
+        (out.speed[i + 1] * out.speed[i + 1] - out.speed[i] * out.speed[i]) / (2 * (out.s[i + 1] - out.s[i]));
   }
   if (out.s_stop < 0) {
     out.s_stop = out.s.back();

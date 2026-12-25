@@ -32,7 +32,7 @@ writeShellApplication {
     Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
                    [--controller slip|fixed] [--tire-scale X]
                    [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
-                   [--sensor-noise] [--raw-pose]]
+                   [--sensor-noise] [--raw-pose | --map]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -70,6 +70,9 @@ writeShellApplication {
                      would have (software/daq/sensors/state_sensors.toml); else exact
       --raw-pose     the stack drives on the VectorNav's pose as it is, not on its own
                      estimate of its state
+      --map          autocross only: the stack is not given the track. It maps the cones the
+                     plant's sensors report, plans the line down the middle of them as it
+                     goes, and stops past the start line it maps (sim/AUTONOMY.md, step 3)
       --controller NAME  the car computer's torque ceiling for the VCU: slip (default), slip-based
                      traction control on the plant's wheel and VectorNav speeds, or fixed, 240 N m,
                      which takes no torque away
@@ -95,6 +98,7 @@ writeShellApplication {
     sensor_noise=0
     dv_args=()
     raw_pose=()
+    map=0
     controller=(--controller slip)
     tire_scale=()
     args=("$@")
@@ -113,6 +117,7 @@ writeShellApplication {
         --fault) [[ $# -ge 2 ]] || usage; check=1; dv_args+=("$1" "$2"); fault=$2; shift 2 ;;
         --sensor-noise) sensor_noise=1; shift ;;
         --raw-pose) raw_pose=(--raw-pose); shift ;;
+        --map) map=1; shift ;;
         --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
         --tire-scale) [[ $# -ge 2 ]] || usage; tire_scale=(--tire-scale "$2"); shift 2 ;;
         *) usage ;;
@@ -122,12 +127,16 @@ writeShellApplication {
       echo "--laps is for autodrive, not with --gamepad or --mission" >&2
       exit 1
     fi
-    if (( ''${#dv_args[@]} + ''${#raw_pose[@]} + sensor_noise )) && [[ -z $mission ]]; then
-      echo "--go-after, --stop-at, --check, --smoke, --fault, --sensor-noise and --raw-pose are for --mission" >&2
+    if (( ''${#dv_args[@]} + ''${#raw_pose[@]} + sensor_noise + map )) && [[ -z $mission ]]; then
+      echo "--go-after, --stop-at, --check, --smoke, --fault, --sensor-noise, --raw-pose and --map are for --mission" >&2
       exit 1
     fi
     if [[ -n $track && -z $mission ]]; then
       echo "--track is for --mission" >&2
+      exit 1
+    fi
+    if (( map )) && [[ $mission != autocross || ''${#raw_pose[@]} -gt 0 ]]; then
+      echo "--map is for --mission autocross, and not with --raw-pose" >&2
       exit 1
     fi
 
@@ -186,11 +195,18 @@ writeShellApplication {
     dir=''${KSU_BIG_SIM_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/ksu-big-sim}
     mkdir -p "$dir/recordings"
 
+    # This run's own endpoints on the stack's transport, so two runs side by side (CI, a second
+    # terminal) don't share a socket
+    ipc=$(mktemp -d /tmp/ksu-big-sim.XXXXXX)
+    state_endpoint=ipc://$ipc/state
+    perception_endpoint=ipc://$ipc/perception
+
     plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim "''${tire_scale[@]}")
     if [[ -n $pad ]]; then
       plant_args+=(--gamepad "$pad")
     fi
     if [[ -n $mission ]]; then
+      plant_args+=(--perception "$perception_endpoint")
       plant_args+=(--mission "$mission" --track "$share/tracks/$track.json" "''${dv_args[@]}")
     elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)
@@ -212,7 +228,7 @@ writeShellApplication {
     # process group can hold whatever called this (a CI runner's step, a script). Ctrl-C
     # reaches them all anyway, from the terminal
     # Then a moment for them to go, the recorders to finish their files (up to 2 s)
-    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done' EXIT
+    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done; rm -rf "$ipc"' EXIT
     run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
@@ -224,14 +240,15 @@ writeShellApplication {
         stack_args=(--inspection)
       else
         stack_args=(--track "$share/tracks/$track.json" --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps")
+        (( ! map )) || stack_args+=(--map --perception "$perception_endpoint")
       fi
-      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${stack_args[@]}" "''${raw_pose[@]}" \
+      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq --pub "$state_endpoint" "''${stack_args[@]}" "''${raw_pose[@]}" \
         > >(sed -u "s/^/[stack] /") 2>&1 &
       [[ $fault != stack-silent* ]] || plant_args+=(--stack-pid $!)
       # The stack's state estimate, on state/estimate, recorded beside the plant's truth
       # (not through run's sed: the file only closes if it outlives it)
       ${ksu_autonomy}/bin/ksu_autonomy_record -o "$dir/recordings/stack_$(date +%Y-%m-%d_%H-%M-%S).mcap" \
-        --sub ipc:///tmp/ksu_autonomy_state >/dev/null 2>&1 &
+        --sub "$state_endpoint" >/dev/null 2>&1 &
     fi
 
     cat >&2 <<EOF

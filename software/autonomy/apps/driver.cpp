@@ -67,20 +67,30 @@ constexpr const char* kConeTopics[] = {"perception/zed2i/cones", "perception/os1
 ksu_autonomy::Colour to_colour(ksu::autonomy::v1::ConeColor c, bool& known) {
   known = true;
   switch (c) {
-    case ksu::autonomy::v1::CONE_COLOR_BLUE: return ksu_autonomy::Colour::kBlue;
-    case ksu::autonomy::v1::CONE_COLOR_YELLOW: return ksu_autonomy::Colour::kYellow;
-    case ksu::autonomy::v1::CONE_COLOR_ORANGE: return ksu_autonomy::Colour::kOrange;
-    case ksu::autonomy::v1::CONE_COLOR_ORANGE_LARGE: return ksu_autonomy::Colour::kOrangeLarge;
-    default: known = false; return ksu_autonomy::Colour::kBlue;
+    case ksu::autonomy::v1::CONE_COLOR_BLUE:
+      return ksu_autonomy::Colour::kBlue;
+    case ksu::autonomy::v1::CONE_COLOR_YELLOW:
+      return ksu_autonomy::Colour::kYellow;
+    case ksu::autonomy::v1::CONE_COLOR_ORANGE:
+      return ksu_autonomy::Colour::kOrange;
+    case ksu::autonomy::v1::CONE_COLOR_ORANGE_LARGE:
+      return ksu_autonomy::Colour::kOrangeLarge;
+    default:
+      known = false;
+      return ksu_autonomy::Colour::kBlue;
   }
 }
 
 ksu::autonomy::v1::ConeColor to_proto(ksu_autonomy::Colour c) {
   switch (c) {
-    case ksu_autonomy::Colour::kBlue: return ksu::autonomy::v1::CONE_COLOR_BLUE;
-    case ksu_autonomy::Colour::kYellow: return ksu::autonomy::v1::CONE_COLOR_YELLOW;
-    case ksu_autonomy::Colour::kOrange: return ksu::autonomy::v1::CONE_COLOR_ORANGE;
-    case ksu_autonomy::Colour::kOrangeLarge: return ksu::autonomy::v1::CONE_COLOR_ORANGE_LARGE;
+    case ksu_autonomy::Colour::kBlue:
+      return ksu::autonomy::v1::CONE_COLOR_BLUE;
+    case ksu_autonomy::Colour::kYellow:
+      return ksu::autonomy::v1::CONE_COLOR_YELLOW;
+    case ksu_autonomy::Colour::kOrange:
+      return ksu::autonomy::v1::CONE_COLOR_ORANGE;
+    case ksu_autonomy::Colour::kOrangeLarge:
+      return ksu::autonomy::v1::CONE_COLOR_ORANGE_LARGE;
   }
   return ksu::autonomy::v1::CONE_COLOR_UNSPECIFIED;
 }
@@ -356,8 +366,8 @@ int main(int argc, char** argv) {
       const auto obs = raw_pose ? to_track_frame(vn, track->origin_lat, track->origin_lon) : to_obs(estimate);
       if (ready) {
         publisher.publish("state/estimate", to_message(estimate, seq++));
-        history.add(now_ns(), {estimate.x, estimate.y, estimate.yaw, estimate.x_std, estimate.y_std,
-                               estimate.yaw_std});
+        history.add(now_ns(),
+                    {estimate.x, estimate.y, estimate.yaw, estimate.x_std, estimate.y_std, estimate.yaw_std});
         // Every scan the sensors have sent, put where the car was when it was made
         for (int n = 0; n < 100; ++n) {
           const auto envelope = perception->receive(std::chrono::milliseconds(0));
@@ -396,7 +406,8 @@ int main(int argc, char** argv) {
         const auto& f = mapped->follower();
         const auto& line = mapped->line();
         spdlog::info(
-            "{} cones mapped, line {:.0f} m to {}, {:.1f} m/s (plan {:.1f}), off the line {:.2f} m: {:.0f} N m, "
+            "{} cones mapped, line {:.0f} m to {}, {:.1f} m/s (plan {:.1f}), off the line {:.2f} m: {:.0f} N "
+            "m, "
             "{:.1f} deg, {:.0f} bar",
             mapped->mapper().cones().size(), line.s.empty() ? 0.0 : line.s.back(),
             line.s_finish >= 0 ? "the finish" : "its end", obs.vx, f.plan().v[f.index()], f.lateral_error(),

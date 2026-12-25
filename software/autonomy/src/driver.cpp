@@ -61,8 +61,9 @@ DriveCommand Driver::step(double t, bool driving, const ksu_daq::sim::DriverObs&
 }
 
 std::optional<MappedDriver> MappedDriver::create(ksu_daq::sim::Plan gains,
-                                                 const ksu_daq::models::VehicleParams& params, std::string& error,
-                                                 PlannerConfig planner, MapperConfig mapper) {
+                                                 const ksu_daq::models::VehicleParams& params,
+                                                 std::string& error, PlannerConfig planner,
+                                                 MapperConfig mapper) {
   const auto* wheelbase = params.find("wheelbase");
   const auto* front_weight = params.find("front_weight");
   const auto* ratio = params.find("steer_ratio");
@@ -109,7 +110,8 @@ DriveCommand MappedDriver::step(double t, bool driving, const ksu_daq::sim::Driv
       have_line_ = replanned_ = true;
     }
   }
-  if (finished_ || (driving && have_line_ && planner_.finished_line() && std::hypot(obs.vx, obs.vy) < kStopped)) {
+  if (finished_ ||
+      (driving && have_line_ && planner_.finished_line() && std::hypot(obs.vx, obs.vy) < kStopped)) {
     // Done: no torque, brakes on, until the VCU has stopped the car and finished
     finished_ = true;
     out.brake_bar = kFullBrakeBar / 2;

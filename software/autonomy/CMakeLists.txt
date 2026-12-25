@@ -92,9 +92,14 @@ target_include_directories(ksu_autonomy_estimator PUBLIC include)
 target_include_directories(ksu_autonomy_estimator SYSTEM PRIVATE ${KALMAN_INCLUDE_DIR})
 target_link_libraries(ksu_autonomy_estimator PRIVATE Eigen3::Eigen)
 
+# The map and the line: the cones the sensors report merged into landmarks, and the line down
+# the middle of them
+add_library(ksu_autonomy_mapping STATIC src/cone_mapper.cpp src/planner.cpp)
+target_include_directories(ksu_autonomy_mapping PUBLIC include)
+
 add_library(ksu_autonomy_driver_lib STATIC src/driver.cpp)
 target_include_directories(ksu_autonomy_driver_lib PUBLIC include)
-target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq ksu_autonomy_estimator)
+target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq ksu_autonomy_estimator ksu_autonomy_mapping)
 
 add_executable(ksu_autonomy_driver apps/driver.cpp)
 target_link_libraries(ksu_autonomy_driver PRIVATE ksu_autonomy_core ksu_autonomy_msgs ksu_autonomy_driver_lib
@@ -126,6 +131,16 @@ if(BUILD_TESTING)
   add_executable(state_estimator_test tests/state_estimator_test.cpp)
   target_link_libraries(state_estimator_test PRIVATE ksu_autonomy_estimator GTest::gtest_main)
   gtest_discover_tests(state_estimator_test)
+
+  add_executable(mapping_test tests/mapping_test.cpp)
+  target_link_libraries(mapping_test PRIVATE ksu_autonomy_mapping GTest::gtest_main)
+  gtest_discover_tests(mapping_test)
+
+  add_executable(mapped_driver_test tests/mapped_driver_test.cpp)
+  target_link_libraries(mapped_driver_test PRIVATE ksu_autonomy_driver_lib GTest::gtest_main)
+  target_compile_definitions(mapped_driver_test PRIVATE KSU_AUTONOMY_DATA_DIR="${KSU_DAQ_DIR}"
+    KSU_VEHICLE="${KSU_VEHICLE}")
+  gtest_discover_tests(mapped_driver_test)
 
   # The binaries end to end: the stack's heartbeats recorded, replayed, recorded again
   add_test(NAME smoke COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.sh

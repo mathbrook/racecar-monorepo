@@ -88,6 +88,7 @@ flowchart LR
     plant -- "VectorNav, wheel speeds<br/>(CAN, exact or with noise)" --> stack
     stack -- "state/estimate<br/>(its own pose and speed)" --> rec["stack_TIME.mcap"]
     plant -- "cones in view, as a sensor<br/>would report them (ZeroMQ,<br/>perception/NAME/cones)" --> stack
+    stack -- "--map: map/cones, planner/path<br/>(the line it laid itself)" --> rec
     stack -- dv_drive_command --> vcu[VCU]
     vcu -- vcu_dv_status --> stack
     vcu -- vcu_dv_status --> plant
@@ -98,9 +99,10 @@ With `--mission` the plant also runs two cone sensors (the ZED 2i and the OS1), 
 over the track's cones, not a renderer: the cones in each one's field of view and range, in
 the car's frame, with position noise growing with range, missed cones, colour mistakes and
 strays. Their numbers are all in `software/daq/sensors/cone_sensors.toml`. They publish
-`ksu.autonomy.v1.ConeArray` on `ipc:///tmp/ksu_plant_perception` (`--perception`) at each
-sensor's rate. Nothing in the stack reads them yet, so the driver below still knows the
-track.
+`ksu.autonomy.v1.ConeArray` on `ipc:///tmp/ksu_plant_perception` (`--perception`; big-sim gives each run its own) at each
+sensor's rate. With `--map` (autocross only) the stack reads them and is not given the track
+(below); otherwise it still knows the track. Each run has its own endpoints for these and for the
+state estimate, in a temporary directory, so two runs at once don't share them.
 
 The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ
 bus. It knows the track and its plan, but not where the car is: it estimates that itself
@@ -110,6 +112,10 @@ the estimate. The estimate goes out as `ksu.autonomy.v1.StateEstimate` on `state
 `--raw-pose` drives on the VectorNav's pose as it is instead. The plant sends the VectorNav
 and the wheel speeds exact; `--sensor-noise` adds the noise and bias of
 `software/daq/sensors/state_sensors.toml` to them, so the estimator has something to do.
+With `big-sim --mission autocross --map` the stack drives a track it has not been given: it
+maps the cones the sensors report (`ConeMapper`), plans the line down the middle of them as it
+goes (`Planner`) and follows it, stopping past the start line it mapped; `map/cones` and
+`planner/path` go into `stack_<time>.mcap` beside the estimate. See `software/autonomy/README.md`.
 `software/autonomy/tools/estimate_error.py plant_<time>.mcap stack_<time>.mcap` scores the
 estimate against the plant's truth. At Go it drives the line.
 The plan brakes it to a stop in the event's stop zone, then it says the mission's done and

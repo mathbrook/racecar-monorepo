@@ -100,7 +100,8 @@ void ConeMapper::update(uint64_t stamp_ns, const Pose& pose, const std::vector<D
 
   // A landmark that hasn't been seen enough in its time was a stray
   const auto stale = [&](const Landmark& l) {
-    return l.hits < config_.confirm_hits && double(int64_t(stamp_ns) - int64_t(l.first_ns)) * 1e-9 > config_.tentative_s;
+    return l.hits<config_.confirm_hits&& double(int64_t(stamp_ns) - int64_t(l.first_ns)) * 1e-9> config_
+        .tentative_s;
   };
   landmarks_.erase(std::remove_if(landmarks_.begin(), landmarks_.end(), stale), landmarks_.end());
 }
