@@ -455,6 +455,116 @@ kmslap accumulator enumerate p50b --pmax 6            # every legal s x p near 6
 kmslap accumulator cad p50b 142 3                     # out/accumulator/*.step .stl .glb .png
 ```
 
+## Suspension
+
+`kmslap/suspension/` holds the double-wishbone kinematics and the first design for the next car:
+10-inch wheels, a hub motor in every upright (DTI F-MOT or AMK DD5 with a planetary, brand still
+open) and a steel spaceframe (tq #494).
+
+- `geometry.py`: a corner from its hardpoints, solved in 3D (Newton, numpy only) for heave,
+  roll and rack travel with the tyre on the ground. It gives camber, toe and bump steer, KPI,
+  caster, scrub, trail, the front- and side-view instant centres (from the upright's velocity
+  relative to the body), the roll centre and how it moves, the jacking ratio, the
+  push/pullrod and rocker motion ratio, the steering curve and Ackermann.
+- `packaging.py`: the 10 x 7 rim and 16 x 7.5-10 tyre, the motor (F-MOT from its drawing; AMK
+  envelope an ESTIMATE), the 100 mm wheel bearings and planetary, the brake disc and caliper.
+  `check` sweeps bump and steer and reports each link's and joint's smallest clearance to all
+  of them, and to the other links.
+- `design.py`: the targets, the hardpoints that meet them (the instant centres are adjusted
+  until the measured roll centre, swing arm and anti hit the targets, the tie rod's inner
+  point is placed for least bump steer, the rocker is sized for the motion ratio), and the
+  rates on kmslap's `4wd_dti` car (286 kg, CG 271 mm, 53 % front).
+- `hardpoints.py` + `hardpoints.toml`: the file the chassis reads (below). `plots.py`, `cad.py`.
+
+```sh
+python -m kmslap.suspension design [--brand amk] [--write]   # numbers, packaging, plots, JSON in out/suspension/
+python -m kmslap.suspension check                            # kinematics of hardpoints.toml
+kmslap/accumulator/cad.sh -m kmslap.suspension.cad           # STEP, .glb, iso + corner PNGs in out/suspension/
+```
+
+Targets, and why (refs in `~/dev/racecar-refs/`: Porto 2026 roll-heave, Aston 2009, Imperial
+2026, PoliTo 13 to 10 inch):
+
+| | front | rear | why |
+|---|---|---|---|
+| ride frequency | 3.2 Hz | 3.4 Hz | modest aero (ClA 1.69) and ~14 kg unsprung per corner: soft enough to keep the tyre on the road. Rear ~6 % stiffer for a flat ride |
+| roll gradient, TLLTD | 0.6 deg/g | front 56 % | the static front weight + 3 points gives mild understeer, and the torque vectoring trims the rest. The springs alone give ~0.7 deg/g, so the bars set the balance |
+| roll centre | 30 mm | 45 mm | low: little jacking, and the springs and bars set the load transfer. The roll axis falls toward the front |
+| FVSA, camber gain | 1500 mm | 1400 mm | recovers ~40 % of the roll's camber, ~1 deg per 25 mm |
+| anti | 20 % dive | 25 % squat | hub motors react brake and drive torque on the upright, so one side-view geometry sets both: front anti-dive is also anti-lift under drive, rear anti-squat also anti-lift under braking. Kept low for pitch feel |
+| KPI, scrub, caster | 7 deg, < 15 mm, 5 deg | 6 deg, < 15 mm, 0 | a small scrub matters more than usual: the torque vectoring's left/right torque differences act on the steering through it |
+| static camber, toe | -1.5, 0 | -1.0, 0.2 in | |
+| bump steer | < 0.01 deg/25 mm | | |
+| travel, motion ratio | +-30 mm, 0.9 | | 54 mm of damper stroke (Ohlins TTX25 FSAE, 57 mm) |
+
+The design meets these numbers, measured by `geometry.py`. Front then rear: RC 29.8 / 45.0 mm,
+FVSA 1503 / 1400 mm, camber gain -0.95 / -1.02 deg per 25 mm, bump steer -0.004 / -0.001 deg per
+25 mm, KPI 7.0 / 6.0, scrub 10.4 / 11.4 mm, caster 5.0 / 0, trail 17.7 / 0 mm. With 225 lbf/in
+springs at motion ratio 0.90 the ride frequencies are 3.15 / 3.42 Hz. The anti-roll bars add
+41.6 / 11.1 N/mm at the wheel, which gives 0.60 deg/g and a front TLLTD of 0.564. Anti-dive is
+19.9 %, anti-squat 25.0 %, rear anti-lift under braking 14.6 % and front anti-lift under drive
+12.3 %. At 26 deg inner lock the outer wheel is at 20.1 deg (Ackermann 87 %) with 21.5 mm of
+rack travel. At 25 m/s the aero sinks the car 6 mm at the front and 7 mm at the rear. The
+roll centre's lateral movement is large (~45 mm per degree of roll); that is the next thing
+to tune.
+
+Packaging inside the 10-inch rim (inner barrel radius 112 mm, an ESTIMATE), radius from the
+axle: brake disc 90 mm, caliper 104 mm, ball joints 82 / 88 mm with 12 mm housings, bearing
+housing 57 mm, motor 47 mm. The motor (113 mm long) stands 48 mm out of the rim's inboard side.
+The ball joints sit 22 mm inboard of the wheel's centre plane, which keeps the scrub radius
+small. The legs are narrow near the joint, so the rim's edge clears them at full lock. The
+steering arm sits behind the axle and 61 mm high, so the tie rod passes over the motor. The
+pushrod meets the lower wishbone inboard of the motor's end, on a cross tube. Over +-30 mm
+bump x full lock, the smallest clearances are 1.6 mm (front tie rod to the motor), 1.9 mm
+(front lower rear leg to the rim) and 2.4 mm (tie rod to the upper rear leg). The rear has
+7.7 mm or more everywhere. With the AMK motor (assumed 130 mm long) the front tie rod hits it
+by 2 mm at full bump and lock. The fix is the AMK drawing, then either 2 deg less lock or a
+higher steering arm.
+
+Pushrod or pullrod: pushrod on both axles. A rear pullrod from the upper wishbone has to pass
+the motor's inboard end on its way down. It either runs flat (0.22 rod-to-wheel ratio, so a
+177 mm spring arm on the rocker) or, steepened, fouls the motor connector (-4 mm) and the lower
+wishbone (-3 mm). The pushrod rises in free space: with no diff or chain, the rear's upper
+frame is empty. That also leaves the floor behind the rear axle free for whatever #494 puts
+there.
+
+**Hardpoints file** (`kmslap/suspension/hardpoints.toml`, schema `kmslap.suspension.hardpoints/1`).
+#494 had no format yet, so this package defines it, in `hardpoints.py`, for the chassis to adopt.
+Coordinates are in vehicle axes, in mm: x forward from the front axle (the rear axle is at
+x = -wheelbase), y left, z up from the ground, at static ride height. One table per axle gives
+the left corner; the right corner mirrors y. Each table holds `actuation`, `rod_on`, `steered`,
+`loaded_radius`, `half_track`, `x_axle`, `spin_axis`, `rocker_axis`, `chassis_points` (the
+points the frame must carry: the wishbone pickups, rack end / toe link, rocker pivot and
+damper mount), `[axle.points]` (all 14 points, `[x, y, z]`) and `[axle.measured]` (static
+numbers, for information only). The file is generated. Edit the spec in `design.py` and run
+`design --write`.
+
+**Into kmslap's car model** (`out/suspension/car_fields_dti.json`; `kmslap/car` itself is not
+changed here):
+- `Car.roll_stiffness_front` (the front share of lateral load transfer, used by `envelope.py`,
+  `mintime_dt.py`, `twotrack.py` and `torque_control.py`) becomes 0.564, in place of the 0.5
+  guess.
+- New `Car` fields would carry the rest: `rc_height_front/rear` (0.030 / 0.045 m),
+  `anti_dive_front`, `anti_squat_rear`, `anti_lift_*` (0.20 / 0.25 / 0.15 / 0.12),
+  `wheel_rate_front/rear` (31.9 kN/m), roll stiffness per axle (32.2 / 22.0 kN m/rad) and the
+  unsprung mass per corner (13.8 kg).
+- The double-track model would split lateral load transfer into a geometric part (sprung mass
+  x RC height + unsprung mass x wheel radius, with no lag) and an elastic part (through the
+  springs, lagged by `roll_tau`), in place of one lagged total. Longitudinal transfer would
+  likewise go part through the anti geometry, unlagged, and only the rest through
+  `pitch_tau`. `tire_radius` becomes 0.203 m.
+- The roll and pitch time constants could then come from the rates and dampers instead of
+  being guessed.
+
+Open: a tyre for 10-inch rims. The 16 x 7.5-10 (Hoosier LC0 or R25B) is the size assumed. kmslap's
+tyre model is fitted to the 18 x 6-7 LC0 (7-inch). It needs TTC data for the 16 x 7.5-10 on
+a 7-inch rim: lateral and combined runs at 8-14 psi, -4 to 0 deg camber, 0.2-1.5 kN, plus
+loaded radius and vertical stiffness against load and pressure. The kinematics don't depend
+on it, but the ride rates (tyre rate 105 N/mm assumed), the loaded radius (203 mm) and the
+static camber targets do. Also open: the motor brand (AMK DD5 drawing needed), the rim (a
+custom CFRP rim gains barrel radius), the steering-lock target, and the frame pickups once
+#494 places its tubes.
+
 ## Drivetrains and torque control (WIP)
 
 `car/drivetrain.py` has the car as it is (`rwd_emrax`) and hub motor variants: DTI F-SiC or AMK
