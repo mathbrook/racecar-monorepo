@@ -485,3 +485,11 @@ Worked as a wave of agents on tq tasks, merged one at a time and run again toget
 
   Stopped 17.3 m past the finish, Finished 0.2 s after. Flow diagram unchanged except the
   planner node's label (`software/autonomy/README.md`).
+
+Review fixes (5288697), six autocross `--map --check` big-sims again, all PASS, 0 cones: dv_autocross_1
+43.56 s / 43.55 s (noise), _2 40.04 / 40.13 s, _3 35.86 / 35.88 s (stopped 17.3-18.3 m past the finish).
+A track changing width by more than 30% is followed (a gate square across it with two of its width
+beside it is taken when none of the old width is there); gate width is the gate's own, not across the
+car's yaw; the line's side at a stray is kept and nothing moves at the car; the creep counts only cones
+ahead within 0.9 m and a standing creep ends after 15 s; the orange line's on-track test also holds at
+the walk's ends.
