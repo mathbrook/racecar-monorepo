@@ -79,11 +79,28 @@ class Attenuator:
 
 @dataclass
 class Firewall:
+    """The driver's firewall (T.1.8): a vertical panel at x (just behind the main hoop's front
+    face) up to `top`, half width hw. With the pack behind the seat it is stepped: from
+    `lid` (above the pack) up at x; a lid over the pack from x forward to `front_x`; a
+    vertical panel at `front_x` (between the seat back and the pack) from `floor` up to the
+    lid. Without a lid: one panel from `floor` to `top` at x."""
     x: float
     top: float
     hw: float
     material: str = "aluminum"
     grounded: bool | None = True
+    lid: float | None = None
+    front_x: float | None = None
+    floor: float = 0.0
+
+    def panels(self) -> list[tuple]:
+        """(axis, plane coordinate, (u0, u1), (v0, v1)): axis "x" is the plane x = c with u = y,
+        v = z; axis "z" is z = c with u = x, v = y."""
+        if self.lid is None:
+            return [("x", self.x, (-self.hw, self.hw), (self.floor, self.top))]
+        return [("x", self.x, (-self.hw, self.hw), (self.lid, self.top)),
+                ("z", self.lid, (self.x, self.front_x), (-self.hw, self.hw)),
+                ("x", self.front_x, (-self.hw, self.hw), (self.floor, self.lid))]
 
 
 @dataclass
@@ -123,42 +140,80 @@ def _pack(cell, series, parallel, modules, rows, layers):
     return layout.generate(cells.load(cell), series, parallel, modules, rows, layers)
 
 
-PACK = ("cosmx", 140, 1, None, 3, 2)
+# (cell, series, parallel, modules, rows, layers) for kmslap.accumulator.layout.generate.
+# Rev 2 (tq #504): Molicel P50B 142s3p in 8 Modules, 2 rows x 2 layers: 581 x 291 x 188 mm,
+# turned 90 deg so it stands 291 mm deep behind the seat, 581 wide between the main hoop
+# legs, 188 high (`kmslap chassis packs` compares the placements and the COSMX pack).
+PACK = ("p50b", 142, 3, 8, 2, 2)
+PACK_ROTATED = True                 # the pack's length along y (across the car)
+PACK_REV1 = ("cosmx", 140, 1, None, 3, 2)
+
+
+def radiator_core(q_kw: float = 2.7, itd: float = 30.0, h: float = 1000.0, sides: int = 2) -> dict:
+    """Radiator core per side for the hub motors and inverters (ESTIMATE). Heat: endurance at
+    ~30 kW mean electrical power, 4 DTI F-MOT motors at ~93 % (2.1 kW) and the F-SiC
+    inverters at ~98 % (0.6 kW): 2.7 kW. A brazed aluminium core with a fan at FS speeds
+    rejects ~h = 1000 W per m^2 of face per K of inlet temperature difference (coolant in
+    55 C, air 25 C: itd 30 K); so the face area is q / (h * itd), split over the side pods,
+    as a 1.1:1 (wide:high) core 40 mm thick plus a 15 mm fan. Mass ~1.4 kg a side wet."""
+    area = q_kw * 1e3 / (h * itd) / sides
+    hgt = math.sqrt(area / 1.1)
+    return {"q_kw": q_kw, "face_m2": area, "width": 1.1 * hgt * 1e3, "height": hgt * 1e3, "depth": 55.0, "mass": 1.4}
 
 
 def aligned_params(hpd: dict, **kw) -> fr.Params:
     """Params with the suspension's wheelbase, tracks and loaded radius, and the frame's
-    pickup stations on the wishbones' legs: the front hoop at the front rear legs (the
-    driver and the rear bay move with it), the front station at the front front legs, the
-    rear station at the rear front legs, a rear pickup station at the rear rear legs."""
+    stations on the wishbones' legs and rockers: front fs (front legs), fa (rocker), fr
+    (rear legs); rear rs (front legs), ra (rocker), rb (rear legs, the rear bulkhead). The
+    front hoop sits `front_hoop_behind_legs` (90 mm) behind the front rear legs, behind
+    the rack; the driver and the main hoop follow from it."""
     g = hp.geometry(hpd)
+    wb = g["wheelbase"]
 
     def mean_x(axle, which):
         return float(np.mean([v[0] for v in hp.points(hpd, axle, which=which).values()]))
-    base = fr.Params(**g)
+    fh_behind = kw.pop("front_hoop_behind_legs", 90.0)
+    base = fr.Params(**g).with_(**{k: v for k, v in kw.items() if k not in ("main_hoop_to_rear_axle",)})
     fh_from_mh = base.hip_to_main_hoop + base.steering_wheel_ahead_of_hip + base.steering_wheel_rim / 2 \
         + base.front_hoop_ahead_of_wheel
-    x_fh = mean_x("front", ("lca_r", "uca_r"))
-    kw = dict(main_hoop_to_rear_axle=x_fh - fh_from_mh + g["wheelbase"], front_station=mean_x("front", ("lca_f", "uca_f")),
-              rear_station_ahead_of_axle=mean_x("rear", ("lca_f", "uca_f")) + g["wheelbase"],
-              rear_pickup_station=mean_x("rear", ("lca_r", "uca_r")) + g["wheelbase"]) | kw
+    fr_x = mean_x("front", ("lca_r", "uca_r"))
+    x_fh = fr_x - fh_behind
+    kw = dict(main_hoop_to_rear_axle=x_fh - fh_from_mh + wb, front_station=mean_x("front", ("lca_f", "uca_f")),
+              front_rear_station=fr_x, front_rocker_station=mean_x("front", ("rocker_pivot",)),
+              rear_station_ahead_of_axle=mean_x("rear", ("lca_f", "uca_f")) + wb,
+              rear_rocker_station=mean_x("rear", ("rocker_pivot",)) + wb,
+              rear_pickup_station=mean_x("rear", ("lca_r", "uca_r")) + wb) | kw
     return base.with_(**kw)
 
 
-def design(p: fr.Params | None = None, hardpoints: str | Path | dict | None = None,
-           pack: tuple = PACK, motor: str = "dti") -> Design:
-    """Assemble the car. `pack` is (cell, series, parallel, modules, rows, layers) for
-    kmslap.accumulator.layout.generate; its envelope sizes the rear bay.
-
-    Without `p`, the wheelbase, tracks and loaded radius come from the hardpoints (the
-    suspension's geometry), and the front and rear suspension stations sit at the
-    wishbones' front pickups so they land near frame nodes. With `p`, it is used as given
-    (report() shows any mismatch with the hardpoints)."""
+def pack_box(pack: tuple = PACK, rotated: bool = PACK_ROTATED):
+    """The accumulator layout and its envelope as placed in the car (x, y, z mm), and its CG
+    within that envelope (from the envelope's low corner)."""
     lay_pack = _pack(*pack)
     Lp, Wp, Hp = (v * 1e3 for v in lay_pack.envelope)
+    cg = np.asarray(lay_pack.cg) * 1e3
+    if rotated:
+        return lay_pack, (Wp, Lp, Hp), np.array([cg[1], Lp - cg[0], cg[2]])
+    return lay_pack, (Lp, Wp, Hp), cg
+
+
+def design(p: fr.Params | None = None, hardpoints: str | Path | dict | None = None,
+           pack: tuple = PACK, motor: str = "dti", rotated: bool | None = None) -> Design:
+    """Assemble the car. `pack` is (cell, series, parallel, modules, rows, layers) for
+    kmslap.accumulator.layout.generate; its envelope (turned 90 deg when `rotated`) sizes
+    the pack's bay: behind the seat (Params.pack_place "seatback", rev 2) or behind the
+    main hoop ("rear", rev 1).
+
+    Without `p`, the wheelbase, tracks and loaded radius come from the hardpoints (the
+    suspension's geometry), and the frame's suspension stations sit on the wishbones' legs
+    and the rockers. With `p`, it is used as given (report() shows any mismatch with the
+    hardpoints)."""
     hpd = hardpoints if isinstance(hardpoints, dict) else hp.load(hardpoints)
     if p is None:
         p = aligned_params(hpd)
+    if rotated is None:
+        rotated = PACK_ROTATED if p.pack_place == "seatback" else False
+    lay_pack, (Lp, Wp, Hp), pcg = pack_box(pack, rotated)
     p = p.with_(pack_size=(Lp, Wp, Hp))
     pts = hp.frame_points(hpd)
     if hpd["front"].get("steered", True):        # the rack carries the front tie rods, not the frame
@@ -168,53 +223,82 @@ def design(p: fr.Params | None = None, hardpoints: str | Path | dict | None = No
     t = L.template
     rA, rB = p.tubes["A"].r, p.tubes["B"].r
     floor = f.floor_z(t.hip[0])
-    body = drv.body(t, L.pedal_x, floor, L.sw, p.driver_mass)
-    fw = Firewall(L.x_mh - rA - 2.0, 760.0, p.sis_hw_main - rB)
+    front_floor = max(f.p("fb_bot_L")[2], f.p("fs_bot_L")[2], f.p("fr_bot_L")[2]) + rB
+    # the heels rest on the floor plate over the front box's floor tubes (ankle 90 mm above it)
+    body = drv.body(t, L.pedal_x, front_floor + 90.0 - 110.0, L.sw, p.driver_mass)
     C = []
     # --- tractive system ---
     pz0, pz1 = L.pack_z
     pr, pf = L.pack_x
-    cgp = np.array([pr + lay_pack.cg[0] * 1e3, -Wp / 2 + lay_pack.cg[1] * 1e3, pz0 + lay_pack.cg[2] * 1e3])
     C.append(box("accumulator", (pr, -Wp / 2, pz0), (pf, Wp / 2, pz1), lay_pack.mass + 1.5, "ts",
-                 f"kmslap accumulator layout {pack[0]} {pack[1]}s{pack[2]}p rows={pack[4]} layers={pack[5]}"
-                 " (+1.5 kg mounts ESTIMATE)", inboard_ts=True, cg=cgp))
+                 f"kmslap accumulator layout {pack[0]} {pack[1]}s{pack[2]}p modules={pack[3]} rows={pack[4]} "
+                 f"layers={pack[5]}{' turned 90 deg' if rotated else ''} (+1.5 kg mounts ESTIMATE)", inboard_ts=True,
+                 cg=np.array([pr, -Wp / 2, pz0]) + pcg))
     inv_l, inv_w, inv_h, inv_m = 153.7, 78.0, 96.4, 1.1          # DTI F-SiC spec V1.4: one dual module
-    x1 = fw.x - 75.0
-    for k, s in enumerate((1, -1)):
-        y0, y1 = sorted((s * 5.0, s * (5.0 + inv_w)))
-        C.append(box(f"inverter_{'front' if k == 0 else 'rear'}_axle", (x1 - inv_l, y0, pz1 + 10), (x1, y1, pz1 + 10 + inv_h),
-                     inv_m, "ts", "DTI F-SiC dual inverter (spec V1.4: 153.7 x 78 x 96.4 mm, 1.1 kg)", inboard_ts=True))
-    C.append(box("hv_junction", (x1 - 150, -150, pz1 + 10), (x1 - 40, -90, pz1 + 70), 0.8, "ts",
-                 "HV distribution / TSMP box ESTIMATE", inboard_ts=True))
-    # --- low voltage ---
-    C.append(box("vehicle_computer", (fw.x - 65, -110, pz1 + 30), (fw.x - 5, 110, pz1 + 200), 1.6, "glv",
-                 "hardware/vehicle-computer: MCU + CM5 + Orin NX + switch on one board, enclosure "
-                 "220 x 170 x 60 mm with the Orin heatsink ESTIMATE; behind the firewall near the main hoop"))
-    C.append(box("lv_battery", (x1 - 150, 90, pz1 + 10), (x1, 160, pz1 + 100), 1.5, "glv", "LV battery ESTIMATE"))
+    if p.pack_place == "seatback":
+        # behind the seat: the firewall steps over the pack; the rear box carries the
+        # inverters (by the rear motors; the front motors' cables run forward in the pods),
+        # the HV junction, the vehicle computer, the LV battery and the pump
+        lid = pz1 + 15.0
+        fw = Firewall(L.x_mh - rA - 2.0, 760.0, p.sis_hw_main - rB, lid=lid, front_x=pf + 10.0, floor=floor - rB)
+        x1 = L.x_mh - rA - 10.0
+        zr = max(f.p("mh_bot_L")[2], f.p("rs_bot_L")[2]) + rB + 4.0         # over the rear floor tubes
+        for k, s in enumerate((1, -1)):
+            y0, y1 = sorted((s * 5.0, s * (5.0 + inv_w)))
+            C.append(box(f"inverter_{'front' if k == 0 else 'rear'}_axle", (x1 - inv_l, y0, zr), (x1, y1, zr + inv_h),
+                         inv_m, "ts", "DTI F-SiC dual inverter (spec V1.4: 153.7 x 78 x 96.4 mm, 1.1 kg)", inboard_ts=True))
+        xs = L.x_rs + rB + 5.0                                          # ahead of the rs station's tubes
+        xv = L.x_mh - rA - p.tubes["E"].r - 3.0                         # behind the main hoop's plane diagonal
+        C.append(box("vehicle_computer", (xv - 170, -110, zr + inv_h + 12), (xv, 110, zr + inv_h + 72), 1.6, "glv",
+                     "hardware/vehicle-computer: MCU + CM5 + Orin NX + switch on one board, enclosure "
+                     "220 x 170 x 60 mm with the Orin heatsink ESTIMATE; in the rear box over the inverters"))
+        xb = L.x_rs - rB - 8.0                                          # between rs and the rear bulkhead
+        C.append(box("lv_battery", (xb - 70, -75, zr), (xb, 75, zr + 90), 1.5, "glv", "LV battery ESTIMATE"))
+        C.append(box("hv_junction", (xb - 70, -55, zr + 100), (xb - 15, 55, zr + 160), 0.8, "ts",
+                     "HV distribution / TSMP box ESTIMATE", inboard_ts=True))
+        C.append(box("pump", (xb - 90, 85, zr), (xb, 150, zr + 120), 0.7, "cooling",
+                     "coolant pump ESTIMATE (motors + inverters, ~10 L/min per DTI inverter spec)"))
+    else:
+        fw = Firewall(L.x_mh - rA - 2.0, 760.0, p.sis_hw_main - rB, floor=floor - rB)
+        x1 = fw.x - 75.0
+        for k, s in enumerate((1, -1)):
+            y0, y1 = sorted((s * 5.0, s * (5.0 + inv_w)))
+            C.append(box(f"inverter_{'front' if k == 0 else 'rear'}_axle", (x1 - inv_l, y0, pz1 + 10),
+                         (x1, y1, pz1 + 10 + inv_h), inv_m, "ts",
+                         "DTI F-SiC dual inverter (spec V1.4: 153.7 x 78 x 96.4 mm, 1.1 kg)", inboard_ts=True))
+        C.append(box("hv_junction", (x1 - 150, -150, pz1 + 10), (x1 - 40, -90, pz1 + 70), 0.8, "ts",
+                     "HV distribution / TSMP box ESTIMATE", inboard_ts=True))
+        C.append(box("vehicle_computer", (fw.x - 65, -110, pz1 + 30), (fw.x - 5, 110, pz1 + 200), 1.6, "glv",
+                     "hardware/vehicle-computer: MCU + CM5 + Orin NX + switch on one board, enclosure "
+                     "220 x 170 x 60 mm with the Orin heatsink ESTIMATE; behind the firewall near the main hoop"))
+        C.append(box("lv_battery", (x1 - 150, 90, pz1 + 10), (x1, 160, pz1 + 100), 1.5, "glv", "LV battery ESTIMATE"))
+        C.append(box("pump", (L.x_rb - rB - 120, -40, 100), (L.x_rb - rB - 30, 40, 220), 0.7, "cooling",
+                     "coolant pump ESTIMATE (motors + inverters, ~10 L/min per DTI inverter spec)"))
     C.append(box("front_node", (L.pedal_x + 30, -50, p.fb_top - 60), (L.pedal_x + 130, 50, p.fb_top - 25), 0.25, "glv",
                  "front node by the pedal box (APPS/BSE over CAN FD) 100 x 100 x 35 ESTIMATE"))
-    # --- cooling (hub motors + inverters) ---
+    # --- cooling: side pods beside the main hoop, outside the frame ---
+    rad = radiator_core()
     for s, side in ((1, "L"), (-1, "R")):
-        y0, y1 = sorted((s * (p.sis_hw_main + 25), s * (p.sis_hw_main + 70)))
-        C.append(box(f"radiator_{side}", (L.x_mh - 150, y0, 130), (L.x_mh + 100, y1, 360), 1.6, "cooling",
-                     "sidepod radiator 250 x 230 core with fan, wet ESTIMATE"))
-    C.append(box("pump", (L.x_rb - rB - 120, -40, 100), (L.x_rb - rB - 30, 40, 220), 0.7, "cooling",
-                 "coolant pump ESTIMATE (motors + inverters, ~10 L/min per DTI inverter spec)"))
+        y0, y1 = sorted((s * (p.sis_hw_main + rB + 15), s * (p.sis_hw_main + rB + 15 + rad["depth"])))
+        xr = L.x_mh + 190.0
+        C.append(box(f"radiator_{side}", (xr - rad["width"], y0, 140), (xr, y1, 140 + rad["height"]), rad["mass"],
+                     "cooling", f"side pod radiator, {rad['width']:.0f} x {rad['height']:.0f} core + fan, "
+                     f"{rad['q_kw']:.1f} kW over both (radiator_core) ESTIMATE"))
     # --- controls, driver kit ---
-    C.append(box("pedal_box", (L.pedal_x - 60, -130, floor + 5), (L.pedal_front, 130, 330), 3.0, "control",
+    C.append(box("pedal_box", (L.pedal_x - 60, -130, front_floor + 5), (L.pedal_front, 130, 330), 3.0, "control",
                  "pedals, master cylinders, adjuster ESTIMATE"))
     sw = L.sw
     R = p.steering_wheel_diameter / 2
     C.append(box("steering_wheel", (sw[0] - p.steering_wheel_rim / 2, -R, sw[1] - R),
                  (sw[0] + p.steering_wheel_rim / 2, R, sw[1] + R), 1.2, "control", "ESTIMATE", shape="cyl_x"))
     tri = hp.points(hpd, "front", which=("tr_i",))["tr_i"]
-    C.append(box("steering_rack", (tri[0] - 25, -tri[1], tri[2] - 25), (tri[0] + 25, tri[1], tri[2] + 25), 1.5,
-                 "control", "rack between the front tie rod inner points (#495), 50 mm section ESTIMATE"))
+    C.append(box("steering_rack", (tri[0] - 20, -(tri[1] - 25), tri[2] - 20), (tri[0] + 20, tri[1] - 25, tri[2] + 20),
+                 1.5, "control", "rack housing, 40 mm, to 25 mm inside the tie rods' inner joints (#495) ESTIMATE"))
     hr_front = t.helmet_back_x - 10.0
     C.append(box("head_restraint", (hr_front - 48, -80, t.head[1] - 140), (hr_front, 80, t.head[1] + 140), 1.0,
                  "driver_kit", "38 mm CF45 pad + backing (T.2.8.7) ESTIMATE"))
-    C.append(box("seat", (t.shoulder[0] - 60, -200, floor + 5), (t.hip[0] + 140, 200, floor + 20), 3.5,
-                 "driver_kit", "seat shell + harness ESTIMATE (base plate drawn only)"))
+    C.append(box("seat", (t.hip[0] - 150, -200, floor + 5), (t.hip[0] + 140, 200, floor + 20), 3.5,
+                 "driver_kit", "seat shell + harness ESTIMATE (pan under the hips drawn; the back follows the torso)"))
     ia = Attenuator(bottom_z=p.fb_bottom)
     x_aip = L.x_fb + rB
     C.append(box("impact_attenuator", (x_aip + ia.aip_thickness, -ia.width / 2, ia.bottom_z),
@@ -228,12 +312,14 @@ def design(p: fr.Params | None = None, hardpoints: str | Path | dict | None = No
     cam = box("zed_x_camera", (L.x_mh + rA + 5, -87.5, cam_z - 20), (L.x_mh + rA + 50, 87.5, cam_z + 20), 0.25, "dv",
               "ZED X class stereo camera ~175 x 45 x 40 mm ESTIMATE; under the main hoop top, ahead of it")
     lid_r, lid_h = 43.5, 74.0
-    lz0 = p.fb_top + rB + 5
-    lid = box("os1_lidar", (L.x_fs - lid_r, -lid_r, lz0), (L.x_fs + lid_r, lid_r, lz0 + lid_h), 0.75, "dv",
-              "Ouster OS1 ~87 mm dia x 74 mm, 0.45 kg + mount ESTIMATE; on the front box top cross", shape="cyl_z")
-    C += [cam, lid]
+    lx = x_aip + ia.aip_thickness + 120.0
+    lz0 = ia.bottom_z + ia.height + 10.0
+    lidar = box("os1_lidar", (lx - lid_r, -lid_r, lz0), (lx + lid_r, lid_r, lz0 + lid_h), 0.75, "dv",
+                "Ouster OS1 ~87 mm dia x 74 mm, 0.45 kg + mount ESTIMATE; on the nose over the IA (DT.2.4.2.b, "
+                "low like AMZ's front-wing lidar; the front box top carries the dampers)", shape="cyl_z")
+    C += [cam, lidar]
     sensors = [Sensor("zed_x_camera", cam, np.array([cam.hi[0], 0, cam_z]), 110.0, 70.0, 10.0),
-               Sensor("os1_lidar", lid, np.array([L.x_fs, 0, lz0 + 36]), 360.0, 45.0, 0.0)]
+               Sensor("os1_lidar", lidar, np.array([lx, 0, lz0 + 36]), 360.0, 45.0, 0.0)]
     # --- corners: 10 in wheels with hub motors ---
     mot = {"dti": (3.7, "DTI F-MOT (dti_fmot.toml)"), "amk": (3.6, "AMK DD5 (amk_dd5.toml, mass ESTIMATE)")}[motor]
     corner = 5.5 + mot[0] + 2.0 + 1.5 + 1.2      # wheel+tire, motor, planetary, upright/hub/bearings, brake
@@ -244,16 +330,19 @@ def design(p: fr.Params | None = None, hardpoints: str | Path | dict | None = No
                          (x + p.tire_radius, y + p.tire_width / 2, 2 * p.tire_radius), corner, "wheel",
                          f"10 in rim + 16 in tire 5.5, {mot[1]} {mot[0]}, planetary 2.0, upright/hub 1.5, "
                          "brake 1.2 kg ESTIMATE", shape="cyl_y"))
-    # --- the rest, as point masses (ESTIMATE) ---
+    # --- the rest, as point masses (ESTIMATE); x follows the frame's ends ---
+    mid = (L.x_fb + L.x_rb) / 2
+    x_wing_f, x_wing_r = L.x_fb + 250.0, L.x_ra - 250.0
     C += [
         box("suspension_links", (L.x_ra - 100, -500, 80), (100, 500, 450), 9.0, "body",
             "wishbones, pushrods, rockers, dampers, ARBs ESTIMATE", cg=np.array([L.x_ra / 2, 0, 230])),
         box("bodywork_floor_firewall", (L.x_rb, -350, 60), (L.x_fb + 250, 350, 700), 9.0, "body",
-            "nose, sidepods, floor closeout, firewall ESTIMATE", cg=np.array([-500, 0, 300])),
+            "nose, sidepods, floor closeout, firewall ESTIMATE", cg=np.array([mid, 0, 300])),
         box("aero", (L.x_ra - 400, -600, 60), (900, 600, 1200), 12.0, "body",
-            "front + rear wing and mounts ESTIMATE", cg=np.array([-650, 0, 520])),
+            "front + rear wing and mounts ESTIMATE: 4.5 kg front wing, 7.5 kg rear", cg=np.array(
+                [(4.5 * x_wing_f + 7.5 * x_wing_r) / 12.0, 0, 520])),
         box("wiring", (L.x_rb, -300, 60), (L.x_fb, 300, 600), 6.0, "body", "LV + HV harness ESTIMATE",
-            cg=np.array([-900, 0, 280])),
+            cg=np.array([mid, 0, 280])),
     ]
     d = Design(p, f, body, ia, fw, C, sensors, harness_points=6,
                lap_mount=(f.p("h_bot_L")[0], f.p("h_bot_L")[2] + rB),

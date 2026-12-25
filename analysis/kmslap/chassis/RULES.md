@@ -29,14 +29,17 @@ matter):
   the helmet is the template's 300 mm head circle. The main hoop height is solved for a
   60 mm clearance (50 required).
 - **F.6.2.3.b "more than 100 mm above the top of the upper SIS".** Measured from the upper
-  bulkhead support's centreline where it meets the front hoop (85 mm here). Measured from the
-  support's top surface it is 98 mm, still under 100; a taller foot well would need the
-  extra load path to the main hoop.
+  bulkhead support's centreline where it meets the front hoop (95 mm in rev 2, whose front
+  box is 470 mm high for the T.1.2 template over its floor tubes). Measured from the
+  support's top surface it is 108 mm: over 100 on that reading, which would need the extra
+  load path to the main hoop. Check with the officials.
 - **F.5.2.3 / F.1.17 triangulation.** A side bay is triangulated when it has k - 3
   diagonals, k counting its corners and every boundary node where another structural tube
   joins. A node that only carries a suspension bracket (a pickup put mid-tube) doesn't
-  count. The main hoop brace's lower support path (foot -> rs_bot -> main hoop bottom) is
-  a bent member supported at the bend by the same-size rear vertical (F.6.6.2.c, F.5.2.3).
+  count. The main hoop brace's lower support path (foot -> the rear upper pickup's node ->
+  rs_bot -> main hoop bottom, rev 2) is a bent member supported at the bends by same-size
+  tubes (F.6.6.2.c, F.5.2.3); the support rails' bends at the rocker and pickup stations
+  are supported by size-C cross tubes.
 - **T.1.1 cockpit opening.** "Until it meets the two of" is read as: the template goes down
   to the lower of (25 mm below the lowest SIS top, 320 mm above the cockpit floor). Every
   tube whose centre is above that height is an obstacle in plan view; the template may
@@ -54,6 +57,19 @@ matter):
 - **F.11.1.3 "below the shoulder belt mount"**: the bar's centreline height.
 - **F.11.4.2 pack clearance** ignores the floor tubes the pack sits on (its mounts need no
   clearance, and the rule names front, side and rear structure).
+- **F.11.2 pack side protection** is the side impact structure when the pack sits between
+  the hoops (rev 2: behind the seat), else the rear bay's rails (rev 1); either way size B
+  upper, lower and diagonals to min(upper SIS top, pack top).
+- **F.11.2.4 / F.5.16**: TS parts below 350 mm other than the pack pass when they sit inside
+  the rear box and its side bays are triangulated size-C tube (the inverters and the HV box
+  in rev 2); otherwise review.
+- **T.1.8 stepped firewall** (pack behind the seat): a panel between the seat back and the
+  pack up to a lid 15 mm over the pack, the lid back to the main hoop, the main hoop panel
+  above. A sight line is blocked when it passes through any panel; the pack container
+  must not touch a panel.
+- **Non-primary tubes** (role `non_primary`, 1.0 x 0.035): floor and box-top diagonals and
+  crosses not named by a rule, the damper nodes' tubes, the X over the pack and the main
+  hoop's plane diagonal. Not sized by F.3.2.1 and left out of the Primary Structure hull.
 - **IN.11.2.2 tilt** is checked rigid: atan(half track / CG height) > 60 deg, the half track
   weighted front/rear by the weight split. Tire and spring compliance aren't modelled.
 - **DT.2.4.2.a** (driverless sensors) has only a figure: read as the convex hull of the frame
@@ -62,10 +78,12 @@ matter):
 - **V.1.1.c keep-out zones** are checked for the frame and the packaged parts; the
   suspension links belong to #495.
 - **Suspension pickups** (not a rule; the SES asks for harness and suspension loads at
-  triangulated nodes) are reviewed: a pickup on a node passes, one put mid-tube is listed
-  with its tube (bracket, bending), one farther than 60 mm from any tube gets a node and two
-  placeholder stub tubes and is listed as needing structure. Stubs don't count toward
-  triangulation.
+  triangulated nodes) are reviewed: a pickup within 40 mm of a node (its clevis tab: the
+  lower wishbones' stand on their tube, the upper ones' and the toe links' on the side, the
+  rockers 25 mm above the top rail, the dampers' inner eyes beside the centreline node)
+  passes, one put mid-tube is listed with its tube (bracket, bending), one farther than
+  60 mm from any tube gets a node and two placeholder stub tubes and is listed as needing
+  structure. Stubs don't count toward triangulation.
 - **SES guidance used as checks**: the 25 mm TS-to-driver air gap (T.1.6), size B behind the
   main hoop when the pack is there (F.11.2), the rear bulkhead top edge in the 290-345 mm
   zone, braces for bent tubes at least as big as the tube and within 30 deg (F.5.2.3).

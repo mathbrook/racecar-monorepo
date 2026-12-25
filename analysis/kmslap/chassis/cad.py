@@ -28,7 +28,7 @@ GROUP_COLOR = {
     "side_impact": (0.15, 0.35, 0.85), "front_bulkhead": (0.10, 0.60, 0.30), "front_bulkhead_brace": (0.10, 0.60, 0.30),
     "front_bulkhead_support": (0.30, 0.70, 0.45), "harness_attachment": (0.55, 0.20, 0.75),
     "battery_protection": (0.20, 0.55, 0.85), "main_hoop_bracing_support": (0.45, 0.65, 0.90),
-    "rear_impact": (0.10, 0.45, 0.65), "structural": (0.55, 0.57, 0.60),
+    "rear_impact": (0.10, 0.45, 0.65), "structural": (0.55, 0.57, 0.60), "non_primary": (0.68, 0.70, 0.73),
 }
 KIND_COLOR = {"ts": (0.95, 0.45, 0.05), "glv": (0.10, 0.55, 0.25), "cooling": (0.30, 0.65, 0.90),
               "dv": (0.65, 0.10, 0.75), "control": (0.25, 0.25, 0.28), "driver_kit": (0.15, 0.15, 0.15),
@@ -89,12 +89,25 @@ def _component(c: pk.Component) -> bd.Solid:
     return bd.Solid.make_box(*(float(v) for v in size), bd.Plane(origin=tuple(float(v) for v in lo)))
 
 
-def build(d: pk.Design) -> bd.Compound:
+def _suspension(hardpoints, motor: str):
+    """The suspension's CAD (kmslap.suspension.cad: links, uprights, rockers, dampers, hub
+    motors, wheels) from the same hardpoints file."""
+    from kmslap.suspension import cad as scad
+    from kmslap.suspension import hardpoints as shp
+    from kmslap.suspension import packaging as spk
+    return scad.build(shp.load(hardpoints or shp.PATH), spk.Wheel(), spk.hub_drive(motor))
+
+
+def build(d: pk.Design, suspension: bool = True, motor: str = "dti", hardpoints=None) -> bd.Compound:
+    """The frame, the driver, the packaged parts and (`suspension`) the suspension with its
+    wheels in place of the wheel envelopes."""
     f = d.frame
     tubes = []
     for m in f.members:
         tubes.append(_tag(_tube(f.p(m.a), f.p(m.b), m.tube), m.name, GROUP_COLOR.get(m.roles[0], (0.5, 0.5, 0.5))))
-    comps = [_tag(_component(c), c.name, KIND_COLOR[c.kind]) for c in d.components if c.name not in pk.POINT_MASS]
+    comps = [_tag(_component(c), c.name, KIND_COLOR[c.kind]) for c in d.components
+             if c.name not in pk.POINT_MASS and not (suspension and c.kind == "wheel")]
+    sus = [_suspension(hardpoints, motor)] if suspension else []
     t = d.template
     tpl = []
     for name, (x, z), dia in (("template_hips", t.hip, drv.HIP_D), ("template_shoulders", t.shoulder, drv.SHOULDER_D),
@@ -104,10 +117,10 @@ def build(d: pk.Design) -> bd.Compound:
     body = [_tag(_capsule(c.a, c.b, c.r), f"driver_{c.name}", SKIN, 0.45) for c in d.body.parts]
     return bd.Compound(children=[bd.Compound(children=tubes, label="frame"),
                                  bd.Compound(children=tpl + body, label="driver_95th"),
-                                 bd.Compound(children=comps, label="packaging")], label="chassis")
+                                 bd.Compound(children=comps, label="packaging")] + sus, label="chassis")
 
 
-def render(asm: bd.Compound, d: pk.Design, path: Path, view=(22, -125), title=""):
+def render(asm: bd.Compound, d: pk.Design, path: Path, view=(22, -125), title="", hide=(), zoom=1.5):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -119,6 +132,8 @@ def render(asm: bd.Compound, d: pk.Design, path: Path, view=(22, -125), title=""
         if kids:
             for c in kids:
                 walk(c)
+            return
+        if any((node.label or "").startswith(h) for h in hide):
             return
         verts, tris = node.tessellate(3.0, 0.8)
         col = tuple(node.color) if node.color is not None else (0.6, 0.6, 0.6, 1)
@@ -134,7 +149,7 @@ def render(asm: bd.Compound, d: pk.Design, path: Path, view=(22, -125), title=""
     ax.set_xlim(x0, x1)
     ax.set_ylim(-800, 800)
     ax.set_zlim(0, 1300)
-    ax.set_box_aspect((x1 - x0, 1600, 1300), zoom=1.5)
+    ax.set_box_aspect((x1 - x0, 1600, 1300), zoom=zoom)
     ax.view_init(*view)
     ax.set_axis_off()
     ax.set_title(title, fontsize=9)
@@ -191,10 +206,10 @@ def side_view(d: pk.Design, path: Path):
     plt.close(fig)
 
 
-def export(d: pk.Design, out: Path, png: bool = True) -> list[Path]:
+def export(d: pk.Design, out: Path, png: bool = True, motor: str = "dti", hardpoints=None) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     stem = "chassis_spaceframe"
-    asm = build(d)
+    asm = build(d, motor=motor, hardpoints=hardpoints)
     paths = [out / f"{stem}.step", out / f"{stem}.stl", out / f"{stem}.glb"]
     bd.export_step(asm, paths[0])
     bd.export_stl(asm, paths[1], tolerance=0.3, angular_tolerance=0.4)
@@ -208,10 +223,16 @@ def export(d: pk.Design, out: Path, png: bool = True) -> list[Path]:
         title = (f"Steel spaceframe, wheelbase {d.params.wheelbase:.0f} mm, frame {d.frame.mass:.1f} kg; car "
                  f"{mp['mass']:.0f} kg with driver, CG height {mp['cg'][2]:.0f} mm")
         p = out / f"{stem}_iso.png"
-        render(asm, d, p, title=title)
+        render(asm, d, p, title=title, zoom=1.2)
         paths.append(p)
         p = out / f"{stem}_side.png"
         side_view(d, p)
+        paths.append(p)
+        # from behind and to the left, above: the angle of HyTech's rear-bay shop photo
+        # (refs/teams/hytech/photos), without the driver
+        p = out / f"{stem}_rear34.png"
+        render(asm, d, p, view=(30, 150), title=title + " (rear 3/4, driver hidden)",
+               hide=("driver_", "template_", "zed_x"), zoom=1.15)
         paths.append(p)
     return paths
 
@@ -224,7 +245,7 @@ def main(argv=None):
     ap.add_argument("--no-png", action="store_true")
     a = ap.parse_args(argv)
     d = pk.design(hardpoints=a.hardpoints, motor=a.motor)
-    for p in export(d, Path(a.out), png=not a.no_png):
+    for p in export(d, Path(a.out), png=not a.no_png, motor=a.motor, hardpoints=a.hardpoints):
         print(p)
 
 

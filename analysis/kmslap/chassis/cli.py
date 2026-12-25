@@ -56,6 +56,24 @@ def stiffness(hardpoints: Hardpoints = None, torque: Annotated[float, typer.Opti
 
 
 @app.command()
+def packs(hardpoints: Hardpoints = None):
+    """Where the accumulator goes: behind the seat / behind the main hoop / beside the driver,
+    each refitted with the COSMX and the P50B pack and built into the car (markdown table)."""
+    from kmslap.chassis import packs as pks
+    print(pks.table(pks.options(hardpoints)))
+
+
+@app.command()
+def compare(motor: Motor = "dti"):
+    """The bottom-up car against kmslap's ng_4wd_dti (car/nextgen.py) and what nextgen.py would change."""
+    from kmslap.chassis import compare as cmp
+    c = cmp.comparison(_design(None, motor), motor)
+    print(cmp.report(c))
+    print()
+    print(cmp.nextgen_changes(c))
+
+
+@app.command()
 def cad(hardpoints: Hardpoints = None, motor: Motor = "dti",
         out: Annotated[Optional[str], typer.Option(help="where to write (default: out/chassis)")] = None,
         png: Annotated[bool, typer.Option(help="also render PNGs")] = True):
