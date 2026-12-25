@@ -1,4 +1,4 @@
-# zenoh-c 1.10.1, copied from nixpkgs (this flake's pin has 1.4.0, whose zenoh-cpp has a broken
+# zenoh-cpp 1.10.1, copied from nixpkgs (this flake's pin has 1.4.0, whose zenoh-cpp has a broken
 # CMake config). Drop it when the pin moves past 1.10.
 {
   lib,

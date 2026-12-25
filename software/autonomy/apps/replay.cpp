@@ -18,8 +18,8 @@ constexpr const char* kUsage =
 
   --rate R       R times as fast as recorded (default 1); 0 as fast as possible,
                   when a slow subscriber may miss some
-  --wait SEC      wait this long before the first message, so subscribers can connect
-                  (default 0.5)
+  --wait SEC      wait up to this long for a subscriber before the first message
+                  (default 5)
 )";
 
 }  // namespace
@@ -28,7 +28,7 @@ int main(int argc, char** argv) {
   using namespace ksu_autonomy;
   std::string file;
   SessionOptions options;
-  double rate = 1, wait = 0.5;
+  double rate = 1, wait = 5;
   try {
     Args args(argc, argv, {"rate", "wait"}, {"help"});
     if (args.has("help")) {
@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
     file = args.positional()[0];
     options = session_options(args);
     rate = args.get_number("rate", 1);
-    wait = args.get_number("wait", 0.5);
+    wait = args.get_number("wait", 5);
     if (rate < 0 || wait < 0) throw std::invalid_argument("--rate and --wait can't be negative");
   } catch (const std::invalid_argument& e) {
     std::cerr << e.what() << "\n" << kUsage << kSessionUsage;
@@ -50,14 +50,21 @@ int main(int argc, char** argv) {
   Session session(options);
   Publisher publisher(session);
   spdlog::info("replaying {} under {}", file, session.prefix());
-  std::this_thread::sleep_for(std::chrono::duration<double>(wait));
 
   uint64_t sent = 0, first_ns = 0;
-  auto start = std::chrono::steady_clock::now();
+  auto start = std::chrono::steady_clock::now();  // reset once a subscriber has joined
   try {
     read_mcap(file, [&](const RecordedMessage& recorded) {
       if (g_stop) return false;
-      if (sent == 0) first_ns = recorded.log_ns;
+      if (sent == 0) {
+        first_ns = recorded.log_ns;
+        // Not before a reader has joined: a sample sent before its subscription arrives is lost
+        if (!publisher.wait_for_subscriber(recorded.envelope.topic,
+                                           std::chrono::milliseconds(static_cast<int64_t>(wait * 1000)))) {
+          spdlog::warn("no subscriber on {} after {} s: replaying anyway", recorded.envelope.topic, wait);
+        }
+        start = std::chrono::steady_clock::now();
+      }
       if (rate > 0) {
         auto offset = std::chrono::nanoseconds(static_cast<int64_t>((recorded.log_ns - first_ns) / rate));
         std::this_thread::sleep_until(start + offset);

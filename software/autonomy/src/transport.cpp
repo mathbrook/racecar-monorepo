@@ -4,6 +4,8 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <stdexcept>
+#include <thread>
 
 namespace ksu_autonomy {
 
@@ -34,22 +36,40 @@ zenoh::Session open_session(const SessionOptions& options) {
   if (!options.connect.empty()) {
     config.insert_json5("connect/endpoints", json_list(options.connect));
   }
-  if (!options.listen.empty()) {
-    config.insert_json5("listen/endpoints", json_list(options.listen));
-  }
+  // Loopback only unless told otherwise: no port open to the network by default. (Zenoh's own
+  // default, tcp/[::]:0, listens on every interface, and fails where there's no IPv6.)
+  config.insert_json5(
+      "listen/endpoints",
+      json_list(options.listen.empty() ? std::vector<std::string>{"tcp/127.0.0.1:0"} : options.listen));
   if (!options.scout) {
     config.insert_json5("scouting/multicast/enabled", "false");
   }
   return zenoh::Session::open(std::move(config));
 }
 
+void validate_key(const std::string& what, std::string_view key, bool allow_slash) {
+  auto bad = [&](const std::string& why) {
+    throw std::invalid_argument(what + " \"" + std::string(key) + "\": " + why);
+  };
+  if (key.empty()) bad("empty");
+  if (key.front() == '/' || key.back() == '/') bad("starts or ends with /");
+  if (key.find("//") != std::string_view::npos) bad("has an empty part (//)");
+  if (!allow_slash && key.find('/') != std::string_view::npos) bad("must not contain /");
+  if (key.find_first_of("*$?#") != std::string_view::npos) bad("must not contain any of * $ ? #");
+}
+
 }  // namespace
 
-Session::Session(const SessionOptions& options)
-    : session_(open_session(options)),
-      prefix_(options.run.empty() || options.run == "ksu" ? "ksu" : "ksu/" + options.run) {}
+void validate_run(const std::string& run) { validate_key("run name", run, false); }
+void validate_topic(std::string_view topic) { validate_key("topic", topic, true); }
 
-std::string Session::key(std::string_view topic) const { return prefix_ + "/" + std::string(topic); }
+Session::Session(const SessionOptions& options)
+    : session_((validate_run(options.run), open_session(options))), prefix_("ksu/" + options.run) {}
+
+std::string Session::key(std::string_view topic) const {
+  validate_topic(topic);
+  return prefix_ + "/" + std::string(topic);
+}
 
 void Publisher::publish(std::string_view topic, const google::protobuf::Message& message) {
   publish(Envelope{std::string(topic), std::string(message.GetDescriptor()->full_name()),
@@ -63,11 +83,22 @@ void Publisher::publish(const Envelope& envelope) {
                        std::move(options));
 }
 
+bool Publisher::wait_for_subscriber(std::string_view topic, std::chrono::milliseconds timeout) {
+  auto publisher = session_.zenoh().declare_publisher(zenoh::KeyExpr(session_.key(topic)));
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (!publisher.get_matching_status().matching) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return true;
+}
+
 Subscriber::Subscriber(const Session& session, const std::vector<std::string>& topics)
-    : queue_(std::make_unique<Queue>()) {
-  auto* queue = queue_.get();
+    : queue_(std::make_shared<Queue>()) {
   const std::string strip = session.prefix() + "/";
-  auto on_sample = [queue, strip](const zenoh::Sample& sample) {
+  auto on_sample = [queue = queue_, strip](const zenoh::Sample& sample) {
     std::string key(sample.get_keyexpr().as_string_view());
     if (key.compare(0, strip.size(), strip) != 0) {
       return;
@@ -89,7 +120,7 @@ Subscriber::Subscriber(const Session& session, const std::vector<std::string>& t
     keys.push_back(session.key(topic));
   }
   if (keys.empty()) {
-    keys.push_back(session.key("**"));
+    keys.push_back(session.prefix() + "/**");
   }
   for (const auto& key : keys) {
     subscribers_.push_back(

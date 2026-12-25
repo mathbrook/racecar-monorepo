@@ -140,3 +140,62 @@ TEST(Transport, DecodeRefusesUnknownTypesAndBadBytes) {
   EXPECT_FALSE(decode(Envelope{"t", "no.such.Type", ""}));
   EXPECT_FALSE(decode(Envelope{"t", "ksu.autonomy.v1.Heartbeat", "\xff\xff\xff"}));
 }
+
+TEST(Transport, TheDefaultRunAndANamedRunNeverSeeEachOther) {
+  // Two peers joined by a link, so only the prefix keeps them apart
+  SessionOptions named_options;
+  named_options.run = "named-" + std::to_string(::getpid());
+  named_options.scout = false;
+  named_options.listen = {"tcp/127.0.0.1:" + std::to_string(30000 + ::getpid() % 20000 + 1)};
+  auto default_options = named_options;
+  default_options.listen.clear();
+  default_options.connect = named_options.listen;
+  default_options.run = "default";
+  Session named(named_options);
+  Session standard(default_options);
+  Publisher named_pub(named), default_pub(standard);
+  Subscriber named_sub(named), default_sub(standard);
+
+  auto got = first_through(default_sub, [&] { default_pub.publish("heartbeat", heartbeat(1)); });
+  ASSERT_TRUE(got);
+  EXPECT_EQ(got->topic, "heartbeat");
+  std::optional<Envelope> mine;
+  for (int i = 0; i < 50 && !mine; ++i) {
+    named_pub.publish("heartbeat", heartbeat(2));
+    mine = named_sub.receive(20ms);
+  }
+  ASSERT_TRUE(mine);
+  EXPECT_EQ(dynamic_cast<ksu::autonomy::v1::Heartbeat&>(*decode(*mine)).header().seq(), 2u);
+  // The default run's reader has only its own traffic (seq 1), never the named run's
+  while (auto more = default_sub.receive(100ms)) {
+    EXPECT_EQ(more->topic, "heartbeat");
+    EXPECT_EQ(dynamic_cast<ksu::autonomy::v1::Heartbeat&>(*decode(*more)).header().seq(), 1u);
+  }
+  // And the named run's reader never has the default's
+  while (auto more = named_sub.receive(100ms)) {
+    EXPECT_EQ(dynamic_cast<ksu::autonomy::v1::Heartbeat&>(*decode(*more)).header().seq(), 2u);
+  }
+}
+
+TEST(Transport, RefusesBadRunNamesAndTopics) {
+  for (const char* run : {"", "a/b", "/a", "a/", "a*", "a$b", "a?", "a#"}) {
+    SessionOptions options;
+    options.run = run;
+    options.scout = false;
+    EXPECT_THROW(Session{options}, std::invalid_argument) << run;
+  }
+  Session session(isolated("valid"));
+  Publisher pub(session);
+  for (const char* topic : {"", "/a", "a/", "a//b", "a/*", "**", "a$", "a?", "a#"}) {
+    EXPECT_THROW(pub.publish(topic, heartbeat(0)), std::invalid_argument) << topic;
+    EXPECT_THROW(Subscriber(session, {topic}), std::invalid_argument) << topic;
+  }
+}
+
+TEST(Transport, ASubscriberIsWaitedFor) {
+  Session session(isolated("wait"));
+  Publisher pub(session);
+  EXPECT_FALSE(pub.wait_for_subscriber("heartbeat", 50ms));
+  Subscriber sub(session, {"heartbeat"});
+  EXPECT_TRUE(pub.wait_for_subscriber("heartbeat", 2000ms));
+}

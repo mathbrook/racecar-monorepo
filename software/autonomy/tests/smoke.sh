@@ -15,7 +15,7 @@ run=smoke-$$
 "$stack" --run "$run" --listen "tcp/127.0.0.1:$port" --no-scout --for 5 &
 "$record" -o "$dir/a.mcap" --run "$run" --connect "tcp/127.0.0.1:$port" --no-scout --count 10 --for 6
 
-"$replay" "$dir/a.mcap" --run "$run" --listen "tcp/127.0.0.1:$((port + 1))" --no-scout --wait 1.5 &
+"$replay" "$dir/a.mcap" --run "$run" --listen "tcp/127.0.0.1:$((port + 1))" --no-scout --wait 10 &
 "$record" -o "$dir/b.mcap" --run "$run" --connect "tcp/127.0.0.1:$((port + 1))" --no-scout --count 10 --for 6
 wait
 

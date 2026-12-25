@@ -35,11 +35,16 @@ struct Envelope {
 };
 
 struct SessionOptions {
-  std::string run = "ksu";           // the key prefix is ksu/<run>; plain "ksu" for the default
+  std::string run = "default";       // the key prefix is ksu/<run>: runs never nest
   std::vector<std::string> connect;  // locators to connect to: "tcp/192.168.1.5:7447"
   std::vector<std::string> listen;   // locators to listen on: "tcp/0.0.0.0:7447"
   bool scout = true;                 // multicast scouting; off for isolated runs and sandboxes
 };
+
+// Throws std::invalid_argument if a run name or a topic is not a plain key: no empty or leading,
+// trailing or doubled "/", none of * $ ? # (run names: no "/" either).
+void validate_run(const std::string& run);
+void validate_topic(std::string_view topic);
 
 class Session {
  public:
@@ -47,7 +52,7 @@ class Session {
 
   const std::string& prefix() const { return prefix_; }
   const zenoh::Session& zenoh() const { return session_; }
-  // The key a topic goes on
+  // The key a topic goes on: ksu/<run>/<topic>
   std::string key(std::string_view topic) const;
 
  private:
@@ -61,6 +66,10 @@ class Publisher {
 
   void publish(std::string_view topic, const google::protobuf::Message& message);
   void publish(const Envelope& envelope);
+
+  // Waits until a subscriber matches the topic, up to the timeout: true if one does. For a
+  // publisher that must not send before its readers have joined (a replay).
+  bool wait_for_subscriber(std::string_view topic, std::chrono::milliseconds timeout);
 
  private:
   const Session& session_;
@@ -89,7 +98,7 @@ class Subscriber {
   };
   std::optional<Envelope> receive_now();  // without waiting
 
-  std::unique_ptr<Queue> queue_;
+  std::shared_ptr<Queue> queue_;  // shared with the callbacks, which may outlive an undeclare
   std::vector<zenoh::Subscriber<void>> subscribers_;  // after queue_: gone before it
 };
 

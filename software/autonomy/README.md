@@ -29,8 +29,8 @@ machine they find each other; across machines add `--connect tcp/HOST:7447` and
 
 ## The transport
 
-Zenoh pub/sub (`zenoh-cpp`). A message is a sample on the key `ksu/<run>/<topic>` (`ksu/<topic>`
-for the default run) with its protobuf type's full name in the encoding
+Zenoh pub/sub (`zenoh-cpp`). A message is a sample on the key `ksu/<run>/<topic>` (run `default`
+if none is given) with its protobuf type's full name in the encoding
 (`application/protobuf;ksu.autonomy.v1.Heartbeat`) and the serialized message as payload:
 HyTech drivebrain's `[type, bytes]` frame, with the topic as the key. One `Session` per
 program; subscribers keep a short queue (100 messages), and `Subscriber::receive_latest` keeps

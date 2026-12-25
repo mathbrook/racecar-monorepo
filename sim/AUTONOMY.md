@@ -171,8 +171,8 @@ The receiver looks the type up in the descriptor pool, logs it to MCAP and hands
 recorded pace. So a log from the car replays into the stack exactly as the sim feeds it.
 We keep that frame shape, on Zenoh (`zenoh-cpp` over `zenoh-c`, 1.10.1) instead of ZeroMQ:
 
-- The frame is a sample: the **topic** is the key expression `ksu/<run>/<topic>` (plain
-  `ksu/<topic>` for the default run), the **type** is the sample's encoding
+- The frame is a sample: the **topic** is the key expression `ksu/<run>/<topic>` (the default
+  run is named `default`, so prefixes never nest), the **type** is the sample's encoding
   (`application/protobuf;ksu.autonomy.v1.ConeArray`) and the **bytes** are the payload.
   The topic still picks the stream, so two streams of one type (the left and right cameras)
   stay apart, and the type still lets the recorder, replay and Foxglove read the bytes.
@@ -199,12 +199,18 @@ Runs are kept apart by the key prefix: `--run NAME` (or `$KSU_RUN`) gives `ksu/N
 and peers that do see each other exchange nothing outside their prefix. Where multicast
 doesn't work (the Nix sandbox, the VM test) tests and big-sim pass `--no-scout` and explicit
 loopback locators: big-sim gives every run a unique run name and a free port the stack
-listens on, which the plant and the recorder connect to.
+listens on, which the plant and the recorder connect to. Run names and topics are validated
+at startup (no empty or doubled `/`, none of `* $ ? #`). A session listens on loopback only
+(`tcp/127.0.0.1:0`) unless `--listen` says otherwise, so nothing is open to the network by
+default; across machines give `--listen tcp/0.0.0.0:7447` on one side and `--connect` on the
+other. big-sim's recorder takes everything under the run's prefix, so its `stack_*.mcap` now
+holds the plant's `perception/*` cones as well as `state/estimate`. A replay waits for a
+matching subscriber before its first message (`--wait`, default 5 s) so none are lost.
 
 Where we differ from drivebrain:
 
-- Pub/sub with short queues (100, oldest dropped) instead of PUSH/PULL with a 10000-deep
-  queue, and a receive that keeps only the newest message per topic
+- Pub/sub with short queues instead of PUSH/PULL with a 10000-deep queue: `receive()` is a
+  bounded, 100-deep drop-oldest queue (as ZeroMQ's high-water mark was), and a receive that keeps only the newest message per topic
   (`Subscriber::receive_latest`): a late camera frame is worth less than the next one.
 - No singletons; one `Session` per program, from its command line.
 - drivebrain has no license file, so we read it for ideas and copy no code.

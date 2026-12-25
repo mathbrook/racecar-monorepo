@@ -161,7 +161,7 @@ void usage(const char* program, std::ostream& out) {
       << "      --smoke               with --mission: stop once the VCU's Driverless System Status goes\n"
       << "                            Ready, then Driving: exit 0 if it did within 20 s\n"
       << "      --sensors FILE        with --mission: the cone sensors' numbers (default sensors/cone_sensors.toml)\n"
-      << "      --run NAME            with --mission: the stack's run name, keys ksu/NAME/... (default $KSU_RUN, else ksu)\n"
+      << "      --run NAME            with --mission: the stack's run name, keys ksu/NAME/... (default $KSU_RUN, else default)\n"
       << "      --connect LOC, --listen LOC  with --mission: Zenoh locators (tcp/host:port) to reach the stack; repeat\n"
       << "      --no-scout            with --mission: no multicast discovery, only the locators given\n"
       << "      --fault NAME[@SEC]    with --mission, inject a fault SEC into Driving (brake-released: into\n"

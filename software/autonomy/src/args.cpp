@@ -58,7 +58,7 @@ const std::vector<std::string>& Args::all(const std::string& name) const {
 }
 
 const char* const kSessionUsage =
-    R"(  --run NAME      this run's name: the keys are ksu/NAME/... (default $KSU_RUN, else ksu)
+    R"(  --run NAME      this run's name: the keys are ksu/NAME/... (default $KSU_RUN, else default)
   --connect LOC   connect to a Zenoh locator, e.g. tcp/192.168.1.5:7447; repeat for more
   --listen LOC    listen on a locator, e.g. tcp/0.0.0.0:7447; repeat for more
   --no-scout      no multicast discovery: only the locators given
@@ -70,6 +70,7 @@ SessionOptions session_options(const Args& args) {
     options.run = run;
   }
   options.run = args.get("run", options.run);
+  validate_run(options.run);  // throws std::invalid_argument: the program's usage error
   options.connect = args.all("connect");
   options.listen = args.all("listen");
   options.scout = !args.has("no-scout");
