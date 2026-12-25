@@ -1,0 +1,71 @@
+{
+  "meta": {
+    "filename": "vehicle-computer.kicad_pro",
+    "version": 1
+  },
+  "schematic": {
+    "legacy_lib_dir": "",
+    "legacy_lib_list": []
+  },
+  "sheets": [
+    [
+      "dd1bafc0-384f-5a6b-b749-03df54b6fb1e",
+      "Root"
+    ],
+    [
+      "e019d9bc-9a4c-539e-81b2-5540daedf548",
+      "Power"
+    ],
+    [
+      "49418f2e-1322-5b26-bf4e-06b90e1735eb",
+      "MCU domain"
+    ],
+    [
+      "4c234454-f73e-51c1-9bb7-753010b904ad",
+      "CM5"
+    ],
+    [
+      "2217fca6-daf5-5ebd-85f9-6fa11dd8e926",
+      "Orin NX"
+    ],
+    [
+      "e8999179-da7d-5ed9-83ad-51eae86444e1",
+      "Ethernet switch"
+    ],
+    [
+      "b9b0d1e5-e0d3-57ab-a5b7-e3f8768c3d1a",
+      "GMSL2 deserializer"
+    ],
+    [
+      "eb39dde4-e083-5541-8bc2-287f0d66859c",
+      "CAN transceivers"
+    ],
+    [
+      "6bc7a627-fbb3-59e1-8812-4af14b1fb8ce",
+      "Analog and pedal inputs"
+    ],
+    [
+      "3b3989ad-19db-5301-a988-cbbcb0809951",
+      "IMU"
+    ],
+    [
+      "bde5bfea-35a4-54cd-b8d5-59e50ad3b3e4",
+      "Storage"
+    ],
+    [
+      "edd9a654-69d2-5627-97df-1b599634ec47",
+      "Connectors"
+    ]
+  ],
+  "erc": {
+    "rule_severities": {
+      "label_dangling": "warning"
+    }
+  },
+  "boards": [],
+  "libraries": {
+    "pinned_footprint_libs": [],
+    "pinned_symbol_libs": []
+  },
+  "text_variables": {}
+}

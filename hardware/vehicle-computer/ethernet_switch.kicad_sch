@@ -1,0 +1,13 @@
+(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0")
+(uuid "8ebdc6b7-4f0b-5c4a-a5af-24fabc6a8654")
+(paper "A3")
+(title_block (title "Ethernet switch") (company "KSU Motorsports") (comment 1 "Vehicle computer: empty block, interfaces only (DESIGN.md)"))
+(lib_symbols
+)
+(hierarchical_label "3V3_NET" (shape input) (at 25.40 30.48 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "f976775f-869c-5c0e-9da9-e48187beedf9"))
+(hierarchical_label "1V1_NET" (shape input) (at 25.40 33.02 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "a5e73917-2fb6-537f-acc4-3d28e0be154a"))
+(hierarchical_label "CM5_ETH" (shape bidirectional) (at 127.00 30.48 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "207bd992-413e-54c9-a837-fef305c93b7a"))
+(hierarchical_label "ORIN_ETH" (shape bidirectional) (at 127.00 33.02 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "9d71afad-44cd-5b3a-a2d3-69ffd6b3f3f3"))
+(hierarchical_label "ETH_LIDAR" (shape bidirectional) (at 127.00 35.56 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "ba805f04-d58d-51fc-8344-e5d6691d6d35"))
+(hierarchical_label "ETH_DEBUG" (shape bidirectional) (at 127.00 38.10 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "d8592772-5522-5f32-bb14-9d8e48df7e23"))
+)
