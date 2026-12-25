@@ -22,6 +22,10 @@ own 1.5 p psi_fw Iq to four places (2024 log), so Iq above 230 N m is that line,
 no pull has the shaft torque past 230 (the dyno's own torque, from wheel power, tops out near
 210 N m: above ~2400 rpm the 200-250 V bus limits the torque, below it the pulls start at
 870 rpm), so the feedback's 244 N m is the inverter's estimate, not a measured shaft torque.
+The datasheet's "few seconds" above peak has no thermal data behind it. The plant models it as a
+time cap (CM_PEAK_BUDGET_S, an ESTIMATE): the KS6e log commands over 230 N m in three stretches of
+2.0, 2.8 and 3.5 s (8.3 s in 179 s), which the cap must let through; the 5 s default does, and
+is otherwise conservative.
 The errors are mostly timing: the logs are 2-4 samples a second per signal and the plant lags the
 command by torque_tau. The 2023 (228MV, ~200 V bus) pull's over-230 pairs are voltage-limited,
 where the map is 10-30% over the dyno's torque (kmslap dyno: "dyno torque / model max torque"
@@ -43,6 +47,9 @@ CM_TORQUE_LIMIT_NM = 240.0
 # peaks at 454.3 A against 453)
 CM_FIRMWARE = {"228HV": (0.051, 339.0), "228MV": (0.03737, 453.0)}
 
+# The time cap (ESTIMATE, NOT DATA: no thermal data): CascadiaCmParams::peak_hold_nm / peak_budget_s
+CM_PEAK_HOLD_NM = 230.0
+CM_PEAK_BUDGET_S = 5.0
 OLD_PEAK_NM = 230.0
 PAIR_S = 0.3          # a sample of each signal must be this close to the command's
 RPM_STALE_S = 0.4     # motor speed and bus voltage are sampled more slowly
@@ -55,6 +62,26 @@ def cm_torque(command, motor: str = "228HV"):
     psi, iq_limit = CM_FIRMWARE[motor]
     cap = min(CM_TORQUE_LIMIT_NM, iq_limit * 1.5 * CM_POLE_PAIRS * psi)
     return np.clip(command, -cap, cap)
+
+
+def stretches_over(run: dyno.Run | str, over: float = CM_PEAK_HOLD_NM) -> list[float]:
+    """How long (s) each unbroken stretch of the inverter commanding more than `over` N m lasts.
+    The commanded-torque samples are about 0.1 s apart; a stretch runs from its first sample over
+    to its last, so it is a lower bound by up to a sample at each end. The KS6e log: 2.0, 2.8 and
+    3.5 s, which is what the time cap's budget (CM_PEAK_BUDGET_S) must let through."""
+    run = dyno.RUNS[run] if isinstance(run, str) else run
+    t, cmd = dyno.signal(dyno.load_inverter(dyno.DYNO / run.inverter_file), "D1_Commanded_Torque")
+    out, start, prev = [], None, None
+    for ti, on in zip(t, cmd > over):
+        if on and start is None:
+            start = ti
+        elif not on and start is not None:
+            out.append(float(prev - start))
+            start = None
+        prev = ti
+    if start is not None:
+        out.append(float(prev - start))
+    return out
 
 
 def cm_iq(torque, motor: str = "228HV"):

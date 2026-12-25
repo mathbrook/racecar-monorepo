@@ -24,3 +24,12 @@ def test_the_2024_logs_feedback_is_the_firmwares_line():
     d = overpeak.pair("228hv_2024-03-03").df
     k = (d.feedback / d.iq)[d.iq > 20].median()
     assert k == pytest.approx(1.5 * 10 * 0.051, rel=0.005)
+
+
+def test_the_time_cap_lets_the_logs_longest_stretch_through():
+    f = dyno.DYNO / "ks6e_2023-04-26_inverter.csv"
+    if f.stat().st_size < 10_000:
+        pytest.skip("the dyno log is a Git LFS pointer here")
+    s = overpeak.stretches_over("ks6e_2023-04-26")
+    assert len(s) == 3 and max(s) == pytest.approx(3.46, abs=0.1)
+    assert overpeak.CM_PEAK_BUDGET_S > max(s)   # the estimate stays above what the car did

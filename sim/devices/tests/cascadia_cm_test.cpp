@@ -319,6 +319,30 @@ TEST(CascadiaCm, TorqueAboveTheEmraxPeak) {
   EXPECT_NEAR(big.cm.out().torque_nm, p.iq_limit_a * 0.765, 1e-9);
 }
 
+// The above-peak time cap (an ESTIMATE, no thermal data): 5 s over 230, then held to 230 until
+// the budget has refilled to half. The KS6e log's longest stretch over 230 is 3.46 s, so it passes.
+TEST(CascadiaCm, AbovePeakTimeCap) {
+  Rig r;
+  r.ready();
+  r.run(cmd(240, true), 3.5);
+  EXPECT_EQ(r.cm.out().torque_nm, 240);  // the log's longest stretch is let through
+  r.run(cmd(240, true), 2.0);
+  EXPECT_EQ(r.cm.out().torque_nm, 230);  // budget spent: held to the hold torque
+  r.run(cmd(200, true), 5.0);            // refills 1 s of 5: under half
+  r.run(cmd(240, true), 0.05);
+  EXPECT_EQ(r.cm.out().torque_nm, 230);
+  r.run(cmd(200, true), 10.0);           // past half
+  r.run(cmd(240, true), 0.05);
+  EXPECT_EQ(r.cm.out().torque_nm, 240);
+
+  CascadiaCmParams p;
+  p.peak_budget_s = -1;  // off
+  Rig off(p);
+  off.ready();
+  off.run(cmd(240, true), 20.0);
+  EXPECT_EQ(off.cm.out().torque_nm, 240);
+}
+
 // Losing HV while running: back to the start state, nothing delivered
 TEST(CascadiaCm, HvLossStopsTorque) {
   Rig r;

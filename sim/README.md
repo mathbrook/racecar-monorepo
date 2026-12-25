@@ -302,6 +302,31 @@ step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
   skidpad, autocross, ebs-test and inspection, `--fault remote-stop`, and one ac18 lap in
   59.59 s (as before), 0 cones.
 
+### 2026-12-23: the EMRAX past 230 N m (tq #222)
+
+The VCU commands up to 240 N m (`MAX_TORQUE_LIMIT_NM`); the EMRAX datasheet's peak is 240 "for a
+few seconds" (the 230 was an older figure). The plant now takes 240 end to end:
+
+- kmslap: `PEAK_TORQUE["228HV"]` 240, the plant's motor map re-exported (`rwd_emrax.json` etc.,
+  `car_step_*.c`). Those exports carry the stamp of the commit they were made on; re-export from
+  a clean commit.
+- CM model (`sim/devices` `CascadiaCm`): default torque limit 240, and an Iq cap
+  (`iq_limit_a` 339 A, kmslap's `I_qmax` for the 228HV; 259.5 N m at psi_fw, so it binds only if
+  the limit is raised). Iq stays linear in torque.
+- The VCU: `motors::EMRAX_228_HV` peak 240 (`firmware/vcu/include/motors.hpp`). Its readers:
+  `Drivetrain::wheel_cap` (the per-motor cap from the torque curve, was 230 below 4150 rpm, now
+  240 below 3980 rpm), and nothing else on the EMRAX: the torque limit sent to the Cascadia and
+  the pedal scale were already `MAX_TORQUE_LIMIT_NM` 240, the DTI frames use the hub motor's own
+  spec. So it removes a 230 clip the Drivetrain put on what the car already commanded.
+- **ESTIMATE, not data.** "A few seconds" above the datasheet peak is a time cap in the CM model
+  (`peak_budget_s` 5 s over `peak_hold_nm` 230, then held to 230 until the budget has refilled to
+  half, at 0.2 s per s). There is no motor thermal data. Calibrated only against the KS6e dyno log
+  (`cardata/dyno/ks6e_2023-04-26_inverter.csv`): commands to 239.9 N m in three stretches over
+  230 of 2.0, 2.8 and 3.5 s (8.3 s in 179 s), torque feedback to 244 N m (the inverter's own
+  estimate; the dyno's shaft torque stays near 210), Iq to 454 A (the 228MV's cap, 453). The cap
+  must let those through, and a test (`test_overpeak.py`) holds it to that. `kmslap overpeak`
+  prints the model against the log.
+
 ### Found along the way
 
 - **One pack (was two).** The plant had its own pack model (605 V, SOC 1.000 at the start)
@@ -315,7 +340,7 @@ step (`firmware/vcu/src/pi_supervisor.cpp`), with a unit test for it.
   m/s, 77.9 kW electrical; tq #26). Below that the torque is what the pedal asks. kmslap's
   lap solver holds the same 72 kW at the shaft, but its ac18 plan reaches 35.9 m/s where the
   sim tops out at 33.2: the gap is the follower or the plant, not the plan (not traced yet).
-  The plans' pedal scale is the VCU's 240 N m; the EMRAX's peak is 230 (tq #94).
+  The plans' pedal scale is the VCU's 240 N m, now also the plant's (2026-12-23, above).
 - **Steering** goes to the VCU at the middle (2048 counts): the VCU only reports it, and it
   isn't calibrated.
 - **Same car.** big-sim builds the SIL and daq from one vehicle (`big-sim-<vehicle>`), and
