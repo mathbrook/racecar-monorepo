@@ -17,9 +17,9 @@
 
 namespace {
 
-constexpr const char* kUsage = R"(Usage: ksu_autonomy [--pub ENDPOINT] [--for SEC]
+constexpr const char* kUsage =
+    R"(Usage: ksu_autonomy [--for SEC] [--run NAME] [--connect LOC] [--listen LOC] [--no-scout]
 
-  --pub ENDPOINT  where the stack publishes (binds), default ipc:///tmp/ksu_autonomy
   --for SEC       stop after SEC seconds
 )";
 
@@ -27,25 +27,25 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy [--pub ENDPOINT] [--for SE
 
 int main(int argc, char** argv) {
   using namespace ksu_autonomy;
-  std::string endpoint;
+  SessionOptions options;
   double duration = 0;
   try {
-    Args args(argc, argv, {"pub", "for"}, {"help"});
+    Args args(argc, argv, {"for"}, {"help"});
     if (args.has("help") || !args.positional().empty()) {
-      std::cerr << kUsage;
+      std::cerr << kUsage << kSessionUsage;
       return args.has("help") ? 0 : 1;
     }
-    endpoint = args.get("pub", "ipc:///tmp/ksu_autonomy");
+    options = session_options(args);
     duration = args.get_number("for", 0);
   } catch (const std::invalid_argument& e) {
-    std::cerr << e.what() << "\n" << kUsage;
+    std::cerr << e.what() << "\n" << kUsage << kSessionUsage;
     return 1;
   }
 
   install_stop_handlers();
-  zmq::context_t context;
-  Publisher publisher(context, endpoint);
-  spdlog::info("ksu_autonomy {} publishing on {}", KSU_AUTONOMY_REV, endpoint);
+  Session session(options);
+  Publisher publisher(session);
+  spdlog::info("ksu_autonomy {} publishing under {}", KSU_AUTONOMY_REV, session.prefix());
 
   ksu::autonomy::v1::Heartbeat heartbeat;
   heartbeat.set_node("stack");

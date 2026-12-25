@@ -10,7 +10,8 @@ set(KSU_AUTONOMY_REV "unknown" CACHE STRING "This build's revision, in heartbeat
 option(KSU_AUTONOMY_WERROR "Warnings are errors" OFF)
 
 find_package(Protobuf CONFIG REQUIRED)
-find_package(cppzmq CONFIG REQUIRED)
+find_package(zenohc CONFIG REQUIRED)
+find_package(zenohcxx CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LZ4 REQUIRED IMPORTED_TARGET liblz4)
@@ -39,7 +40,7 @@ target_compile_options(ksu_autonomy_msgs PRIVATE -w)
 add_library(ksu_autonomy_core STATIC src/transport.cpp src/mcap_log.cpp src/args.cpp src/clock.cpp)
 target_include_directories(ksu_autonomy_core PUBLIC include)
 target_include_directories(ksu_autonomy_core SYSTEM PRIVATE ${MCAP_INCLUDE_DIR})
-target_link_libraries(ksu_autonomy_core PUBLIC ksu_autonomy_msgs cppzmq protobuf::libprotobuf spdlog::spdlog
+target_link_libraries(ksu_autonomy_core PUBLIC ksu_autonomy_msgs zenohcxx::zenohc protobuf::libprotobuf spdlog::spdlog
   PRIVATE PkgConfig::LZ4 PkgConfig::ZSTD)
 target_compile_definitions(ksu_autonomy_core PRIVATE KSU_AUTONOMY_REV="${KSU_AUTONOMY_REV}")
 

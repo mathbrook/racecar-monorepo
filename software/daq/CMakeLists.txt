@@ -101,7 +101,8 @@ set(KSU_AUTONOMY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../autonomy" CACHE PATH
   "software/autonomy: the stack's transport")
 set(KSU_AUTONOMY_PROTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../protocols/autonomy" CACHE PATH
   "protocols/autonomy: the stack's .proto files")
-find_package(cppzmq CONFIG REQUIRED)
+find_package(zenohc CONFIG REQUIRED)
+find_package(zenohcxx CONFIG REQUIRED)
 file(GLOB_RECURSE KSU_AUTONOMY_PROTOS CONFIGURE_DEPENDS ${KSU_AUTONOMY_PROTO_DIR}/*.proto)
 add_library(ksu_autonomy_msgs OBJECT ${KSU_AUTONOMY_PROTOS})
 target_link_libraries(ksu_autonomy_msgs PUBLIC protobuf::libprotobuf)
@@ -113,7 +114,7 @@ protobuf_generate(TARGET ksu_autonomy_msgs LANGUAGE cpp IMPORT_DIRS ${KSU_AUTONO
 target_compile_options(ksu_autonomy_msgs PRIVATE -w)
 add_library(ksu_autonomy_transport STATIC ${KSU_AUTONOMY_DIR}/src/transport.cpp)
 target_include_directories(ksu_autonomy_transport PUBLIC ${KSU_AUTONOMY_DIR}/include)
-target_link_libraries(ksu_autonomy_transport PUBLIC ksu_autonomy_msgs cppzmq protobuf::libprotobuf spdlog::spdlog)
+target_link_libraries(ksu_autonomy_transport PUBLIC ksu_autonomy_msgs zenohcxx::zenohc protobuf::libprotobuf spdlog::spdlog)
 
 add_executable(ksu_daq_plant ksu_daq_plant_app/main.cpp)
 target_link_libraries(ksu_daq_plant PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_models ksu_daq_sim ksu_can foxglove_cpp

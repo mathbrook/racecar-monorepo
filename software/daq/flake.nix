@@ -62,6 +62,9 @@
       my_overlays = [
         (final: prev: {
           foxglove-sdk = final.callPackage ./nix/foxglove-sdk.nix { };
+          # zenoh 1.10.1 for the stack's transport: nixpkgs' pin here has an older one
+          zenoh-c = final.callPackage "${autonomy_src}/nix/zenoh-c.nix" { };
+          zenoh-cpp = final.callPackage "${autonomy_src}/nix/zenoh-cpp.nix" { };
           ksu_can = perVehicle (vehicle: final.callPackage ./nix/vehicle-can.nix { inherit vehicle; });
           ksu_can_default_vehicle = defaultVehicle;
           ksu_daq = perVehicle (vehicle: final.callPackage ./nix/ksu-daq-cpp.nix {

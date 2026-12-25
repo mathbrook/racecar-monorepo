@@ -7,11 +7,16 @@ stack=$1 record=$2 replay=$3
 dir=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$dir"' EXIT
 
-"$stack" --pub "ipc://$dir/stack" --for 5 &
-"$record" -o "$dir/a.mcap" --sub "ipc://$dir/stack" --count 10 --for 4
+# Explicit loopback locators and no multicast: the sandbox may have none, and parallel runs
+# mustn't find each other. A run name of its own as well
+port=$((20000 + RANDOM % 20000))
+run=smoke-$$
 
-"$replay" "$dir/a.mcap" --pub "ipc://$dir/replay" --wait 0.5 &
-"$record" -o "$dir/b.mcap" --sub "ipc://$dir/replay" --count 10 --for 4
+"$stack" --run "$run" --listen "tcp/127.0.0.1:$port" --no-scout --for 5 &
+"$record" -o "$dir/a.mcap" --run "$run" --connect "tcp/127.0.0.1:$port" --no-scout --count 10 --for 6
+
+"$replay" "$dir/a.mcap" --run "$run" --listen "tcp/127.0.0.1:$((port + 1))" --no-scout --wait 1.5 &
+"$record" -o "$dir/b.mcap" --run "$run" --connect "tcp/127.0.0.1:$((port + 1))" --no-scout --count 10 --for 6
 wait
 
 # The messages, without the times they were logged: those differ between the recordings

@@ -1,6 +1,6 @@
 # The autonomy stack. The build runs the unit tests and the smoke test (the stack's
 # heartbeats recorded, replayed and recorded again, the two recordings the same).
-{ lib, stdenv, cmake, pkg-config, protobuf, cppzmq, zeromq, libsodium, spdlog, gtest, lz4, zstd, mcap-cpp, mcap-cli, jq
+{ lib, stdenv, cmake, pkg-config, protobuf, zenoh-c, zenoh-cpp, spdlog, gtest, lz4, zstd, mcap-cpp, mcap-cli, jq
 , eigen, kalman
 , nlohmann_json, tomlplusplus, ksu_can_codec
 , protos, daq, devices, revision ? "unknown" }:
@@ -21,9 +21,7 @@ stdenv.mkDerivation {
   };
 
   nativeBuildInputs = [ cmake pkg-config protobuf mcap-cli jq ];
-  # libsodium: zeromq's CMake config links it into the programs, and without it here its
-  # directory never reaches their RUNPATH
-  buildInputs = [ protobuf cppzmq zeromq libsodium spdlog gtest lz4 zstd mcap-cpp nlohmann_json tomlplusplus eigen kalman ];
+  buildInputs = [ protobuf zenoh-c zenoh-cpp spdlog gtest lz4 zstd mcap-cpp nlohmann_json tomlplusplus eigen kalman ];
 
   cmakeFlags = [
     "-DKSU_AUTONOMY_PROTO_DIR=${protos}"

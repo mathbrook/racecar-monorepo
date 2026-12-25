@@ -39,13 +39,12 @@ namespace {
 
 constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track FILE] [--plan FILE]
                            [--params FILE] [--laps N] [--for SEC] [--inspection]
-                           [--pub ENDPOINT] [--raw-pose] [--map [--perception ENDPOINT]]
+                           [--raw-pose] [--map] [--run NAME] [--connect LOC] [--listen LOC] [--no-scout]
 
   --can IF       the DAQ bus (default vcan_daq)
   --map          drive a track it hasn't been given: map the cones the sensors report, plan the
                  line as it goes, stop past the finish line it maps (autocross). --plan then
                  gives only the follower's gains
-  --perception ENDPOINT  where the cone sensors publish (default ipc:///tmp/ksu_plant_perception)
   --inspection   the inspection mission (DO.1.3): sweep the steering and turn the drivetrain
                  slowly; no track, plan or parameters
   --track FILE   the track (default ac18): where its frame sits on the earth
@@ -178,17 +177,15 @@ int main(int argc, char** argv) {
   int laps = 1;
   double duration = 0;
   bool inspection = false;
-  std::string pub_endpoint;
+  SessionOptions session_opts;
   bool raw_pose = false, map = false;
-  std::string perception_endpoint;
   try {
-    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for", "pub", "perception"},
+    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for"},
               {"help", "inspection", "raw-pose", "map"});
     map = args.has("map");
-    perception_endpoint = args.get("perception", "ipc:///tmp/ksu_plant_perception");
     inspection = args.has("inspection");
     if (args.has("help") || !args.positional().empty()) {
-      std::cerr << kUsage;
+      std::cerr << kUsage << kSessionUsage;
       return args.has("help") ? 0 : 1;
     }
     can_if = args.get("can", "vcan_daq");
@@ -197,13 +194,13 @@ int main(int argc, char** argv) {
     params_path = args.get("params", data + "/vehicle_params/" KSU_VEHICLE ".toml");
     laps = int(args.get_number("laps", 1));
     duration = args.get_number("for", 0);
-    pub_endpoint = args.get("pub", "ipc:///tmp/ksu_autonomy_state");
+    session_opts = session_options(args);
     raw_pose = args.has("raw-pose");
     if (map && raw_pose) {
       throw std::invalid_argument("--map maps from the stack's own estimate: not with --raw-pose");
     }
   } catch (const std::invalid_argument& e) {
-    std::cerr << e.what() << "\n" << kUsage;
+    std::cerr << e.what() << "\n" << kUsage << kSessionUsage;
     return 1;
   }
 
@@ -302,20 +299,20 @@ int main(int argc, char** argv) {
   if (inspection) {
     spdlog::info("ksu_autonomy_driver on {}: the inspection's sweep", can_if);
   } else {
-    spdlog::info("ksu_autonomy_driver on {}: {}, {}; the car's pose from {}, the estimate on {}", can_if,
-                 map ? "mapping the cones from " + perception_endpoint + " and planning as it goes"
+    spdlog::info("ksu_autonomy_driver on {}: {}, {}; the car's pose from {}, the estimate under run {}",
+                 can_if,
+                 map ? std::string("mapping the cones the sensors report and planning as it goes")
                      : plan_path + " (" + std::to_string(laps) + " laps)",
-                 track->name, raw_pose ? "the VectorNav as it is" : "its own estimate", pub_endpoint);
+                 track->name, raw_pose ? "the VectorNav as it is" : "its own estimate", session_opts.run);
   }
 
   static constexpr const char* kStatus[] = {"off",      "ready", "driving", "emergency",
                                             "finished", "?",     "?",       "?"};
-  zmq::context_t zmq_context;
-  Publisher publisher(zmq_context, pub_endpoint);
+  Session session(session_opts);
+  Publisher publisher(session);
   std::optional<Subscriber> perception;
   if (mapped) {
-    perception.emplace(zmq_context, std::vector<std::string>{perception_endpoint},
-                       std::vector<std::string>(std::begin(kConeTopics), std::end(kConeTopics)));
+    perception.emplace(session, std::vector<std::string>(std::begin(kConeTopics), std::end(kConeTopics)));
   }
   PoseHistory history;
   auto next_map_at = Clock::now();

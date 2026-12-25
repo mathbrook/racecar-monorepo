@@ -123,7 +123,7 @@ struct Options {
   bool smoke = false;   // stop once the VCU goes Ready, then Driving
   // With --mission: the cone sensors (sim/AUTONOMY.md step 3), their numbers and where they publish
   std::string sensors = std::string(KSU_DAQ_SHARE_DIR) + "/sensors/cone_sensors.toml";
-  std::string perception = "ipc:///tmp/ksu_plant_perception";
+  ksu_autonomy::SessionOptions transport;  // the stack's Zenoh session: --run, --connect, --listen, --no-scout
   std::optional<dv::FaultSpec> fault;  // inject it, and check the VCU ends in Emergency for it
   int stack_pid = 0;    // the stack, for the fault stack-silent
   // Noise and bias on the VectorNav and the wheel speeds, from this file (none: they go out exact)
@@ -161,8 +161,9 @@ void usage(const char* program, std::ostream& out) {
       << "      --smoke               with --mission: stop once the VCU's Driverless System Status goes\n"
       << "                            Ready, then Driving: exit 0 if it did within 20 s\n"
       << "      --sensors FILE        with --mission: the cone sensors' numbers (default sensors/cone_sensors.toml)\n"
-      << "      --perception ENDPOINT with --mission: where the cone sensors publish, for the stack\n"
-      << "                            (default ipc:///tmp/ksu_plant_perception)\n"
+      << "      --run NAME            with --mission: the stack's run name, keys ksu/NAME/... (default $KSU_RUN, else ksu)\n"
+      << "      --connect LOC, --listen LOC  with --mission: Zenoh locators (tcp/host:port) to reach the stack; repeat\n"
+      << "      --no-scout            with --mission: no multicast discovery, only the locators given\n"
       << "      --fault NAME[@SEC]    with --mission, inject a fault SEC into Driving (brake-released: into\n"
       << "                            Ready) and check the VCU ends in Emergency with the reason for it, the\n"
       << "                            EBS braking within 200 ms (DT.3.2): exit 0 if so. NAME: remote-stop,\n"
@@ -192,7 +193,7 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
-            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, PerceptionOpt,
+            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, RunOpt, ConnectOpt, ListenOpt, NoScoutOpt,
             FaultOpt, StackPid, StateNoise, TireScale };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
@@ -224,7 +225,10 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"check", no_argument, nullptr, Check},
     {"smoke", no_argument, nullptr, Smoke},
     {"sensors", required_argument, nullptr, SensorsOpt},
-    {"perception", required_argument, nullptr, PerceptionOpt},
+    {"run", required_argument, nullptr, RunOpt},
+    {"connect", required_argument, nullptr, ConnectOpt},
+    {"listen", required_argument, nullptr, ListenOpt},
+    {"no-scout", no_argument, nullptr, NoScoutOpt},
     {"fault", required_argument, nullptr, FaultOpt},
     {"stack-pid", required_argument, nullptr, StackPid},
     {"state-noise", required_argument, nullptr, StateNoise},
@@ -234,6 +238,9 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {nullptr, 0, nullptr, 0},
   };
   Options o;
+  if (const char* run = std::getenv("KSU_RUN"); run != nullptr && *run != '\0') {
+    o.transport.run = run;
+  }
   int opt = 0;
   while ((opt = getopt_long(argc, argv, "p:h", options, nullptr)) != -1) {
     bool ok = true;
@@ -276,7 +283,10 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case Check: o.check = true; break;
       case Smoke: o.smoke = true; break;
       case SensorsOpt: o.sensors = optarg; break;
-      case PerceptionOpt: o.perception = optarg; break;
+      case RunOpt: o.transport.run = optarg; break;
+      case ConnectOpt: o.transport.connect.push_back(optarg); break;
+      case ListenOpt: o.transport.listen.push_back(optarg); break;
+      case NoScoutOpt: o.transport.scout = false; break;
       case FaultOpt:
         o.fault = dv::parse_fault(optarg);
         ok = o.fault.has_value();
@@ -863,15 +873,17 @@ int main(int argc, char** argv) {
   }
   // With --mission: the cone sensors, on the stack's transport. The stack is told only what a
   // detector would say; a failure here costs the stack its eyes, not the run its checks
+  std::unique_ptr<ksu_autonomy::Session> stack_session;
   std::unique_ptr<ksu_daq::plant::ConePublisher> cone_sensors;
   if (o.mission) {
     std::string sensors_error;
     if (const auto configs = ksu_daq::sim::load_cone_sensors(o.sensors, sensors_error)) {
       try {
-        cone_sensors = std::make_unique<ksu_daq::plant::ConePublisher>(o.perception, *configs, 1);
-        spdlog::info("cone sensors: {} on {}", cone_sensors->sensors(), o.perception);
+        stack_session = std::make_unique<ksu_autonomy::Session>(o.transport);
+        cone_sensors = std::make_unique<ksu_daq::plant::ConePublisher>(*stack_session, *configs, 1);
+        spdlog::info("cone sensors: {} under {}", cone_sensors->sensors(), stack_session->prefix());
       } catch (const std::exception& e) {
-        spdlog::error("cone sensors: can't publish on {}: {}", o.perception, e.what());
+        spdlog::error("cone sensors: can't publish under run {}: {}", o.transport.run, e.what());
       }
     } else {
       spdlog::error("cone sensors: {}", sensors_error);

@@ -4,31 +4,52 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
-#include <array>
-#include <cerrno>
-#include <zmq_addon.hpp>
 
 namespace ksu_autonomy {
 
 namespace {
 
-void attach(zmq::socket_t& socket, const std::string& endpoint, Role role) {
-  if (role == Role::kBind) {
-    socket.bind(endpoint);
-  } else {
-    socket.connect(endpoint);
+constexpr size_t kDepth = 100;  // past this, a slow reader loses the oldest
+constexpr std::string_view kEncodingPrefix = "application/protobuf;";
+
+std::string json_list(const std::vector<std::string>& items) {
+  std::string out = "[";
+  for (size_t i = 0; i < items.size(); ++i) {
+    out += (i ? ",\"" : "\"") + items[i] + "\"";
   }
+  return out + "]";
+}
+
+std::string type_of(const std::string& encoding) {
+  if (encoding.compare(0, kEncodingPrefix.size(), kEncodingPrefix) == 0) {
+    return encoding.substr(kEncodingPrefix.size());
+  }
+  return {};
+}
+
+zenoh::Session open_session(const SessionOptions& options) {
+  static const bool logging = (zenoh::init_log_from_env_or("error"), true);
+  (void)logging;
+  auto config = zenoh::Config::create_default();
+  if (!options.connect.empty()) {
+    config.insert_json5("connect/endpoints", json_list(options.connect));
+  }
+  if (!options.listen.empty()) {
+    config.insert_json5("listen/endpoints", json_list(options.listen));
+  }
+  if (!options.scout) {
+    config.insert_json5("scouting/multicast/enabled", "false");
+  }
+  return zenoh::Session::open(std::move(config));
 }
 
 }  // namespace
 
-Publisher::Publisher(zmq::context_t& context, const std::string& endpoint, Role role)
-    : socket_(context, zmq::socket_type::pub) {
-  // Don't let a slow subscriber queue without bound: past this, PUB drops for it
-  socket_.set(zmq::sockopt::sndhwm, 100);
-  socket_.set(zmq::sockopt::linger, 0);
-  attach(socket_, endpoint, role);
-}
+Session::Session(const SessionOptions& options)
+    : session_(open_session(options)),
+      prefix_(options.run.empty() || options.run == "ksu" ? "ksu" : "ksu/" + options.run) {}
+
+std::string Session::key(std::string_view topic) const { return prefix_ + "/" + std::string(topic); }
 
 void Publisher::publish(std::string_view topic, const google::protobuf::Message& message) {
   publish(Envelope{std::string(topic), std::string(message.GetDescriptor()->full_name()),
@@ -36,79 +57,71 @@ void Publisher::publish(std::string_view topic, const google::protobuf::Message&
 }
 
 void Publisher::publish(const Envelope& envelope) {
-  std::array<zmq::const_buffer, 3> parts{zmq::buffer(envelope.topic), zmq::buffer(envelope.type),
-                                         zmq::buffer(envelope.bytes)};
-  zmq::send_multipart(socket_, parts, zmq::send_flags::dontwait);
+  zenoh::Session::PutOptions options;
+  options.encoding = zenoh::Encoding(std::string(kEncodingPrefix) + envelope.type);
+  session_.zenoh().put(zenoh::KeyExpr(session_.key(envelope.topic)), zenoh::Bytes(envelope.bytes),
+                       std::move(options));
 }
 
-Subscriber::Subscriber(zmq::context_t& context, const std::vector<std::string>& endpoints,
-                       const std::vector<std::string>& topics, Role role)
-    : socket_(context, zmq::socket_type::sub), topics_(topics) {
-  socket_.set(zmq::sockopt::rcvhwm, 100);
-  socket_.set(zmq::sockopt::linger, 0);
-  if (topics.empty()) {
-    socket_.set(zmq::sockopt::subscribe, "");
-  }
-  // ZeroMQ filters by prefix: "cones" lets "cones_truth" through too, so wanted() checks
+Subscriber::Subscriber(const Session& session, const std::vector<std::string>& topics)
+    : queue_(std::make_unique<Queue>()) {
+  auto* queue = queue_.get();
+  const std::string strip = session.prefix() + "/";
+  auto on_sample = [queue, strip](const zenoh::Sample& sample) {
+    std::string key(sample.get_keyexpr().as_string_view());
+    if (key.compare(0, strip.size(), strip) != 0) {
+      return;
+    }
+    Envelope envelope{key.substr(strip.size()), type_of(sample.get_encoding().as_string()),
+                      sample.get_payload().as_string()};
+    {
+      std::lock_guard lock(queue->mutex);
+      queue->messages.push_back(std::move(envelope));
+      if (queue->messages.size() > kDepth) {
+        queue->messages.pop_front();
+      }
+    }
+    queue->ready.notify_one();
+  };
+  // One subscriber per topic, each an exact key
+  std::vector<std::string> keys;
   for (const auto& topic : topics) {
-    socket_.set(zmq::sockopt::subscribe, topic);
+    keys.push_back(session.key(topic));
   }
-  for (const auto& endpoint : endpoints) {
-    attach(socket_, endpoint, role);
+  if (keys.empty()) {
+    keys.push_back(session.key("**"));
+  }
+  for (const auto& key : keys) {
+    subscribers_.push_back(
+        session.zenoh().declare_subscriber(zenoh::KeyExpr(key), on_sample, zenoh::closures::none));
   }
 }
 
-bool Subscriber::wanted(const std::string& topic) const {
-  return topics_.empty() || std::find(topics_.begin(), topics_.end(), topic) != topics_.end();
+Subscriber::~Subscriber() {
+  subscribers_.clear();  // undeclared first: no callback runs once they're gone
 }
 
 std::optional<Envelope> Subscriber::receive_now() {
-  while (true) {
-    std::vector<zmq::message_t> parts;
-    auto got = zmq::recv_multipart(socket_, std::back_inserter(parts), zmq::recv_flags::dontwait);
-    if (!got) {
-      return std::nullopt;
-    }
-    if (parts.size() != 3) {
-      spdlog::warn("dropped a message of {} frames, not [topic, type, bytes]", parts.size());
-      continue;
-    }
-    Envelope envelope{parts[0].to_string(), parts[1].to_string(), parts[2].to_string()};
-    if (wanted(envelope.topic)) {
-      return envelope;
-    }
+  std::lock_guard lock(queue_->mutex);
+  if (queue_->messages.empty()) {
+    return std::nullopt;
   }
+  Envelope envelope = std::move(queue_->messages.front());
+  queue_->messages.pop_front();
+  return envelope;
 }
 
 std::optional<Envelope> Subscriber::receive(std::chrono::milliseconds timeout) {
-  zmq::pollitem_t item{socket_.handle(), 0, ZMQ_POLLIN, 0};
-  auto deadline = std::chrono::steady_clock::now() + timeout;
-  while (true) {
-    auto left = timeout.count() < 0 ? std::chrono::milliseconds(-1)
-                                    : std::max(std::chrono::milliseconds(0),
-                                               std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                   deadline - std::chrono::steady_clock::now()));
-    int ready = 0;
-    try {
-      ready = zmq::poll(&item, 1, left);
-    } catch (const zmq::error_t& e) {
-      // A signal (Ctrl-C, SIGTERM) interrupted the wait: the caller's loop sees its stop flag
-      if (e.num() == EINTR) {
-        return std::nullopt;
-      }
-      throw;
-    }
-    if (ready == 0) {
-      return std::nullopt;
-    }
-    // Something arrived, but maybe only topics the prefix filter let past
-    if (auto envelope = receive_now()) {
-      return envelope;
-    }
-    if (left.count() == 0) {
-      return std::nullopt;
-    }
+  std::unique_lock lock(queue_->mutex);
+  auto has = [&] { return !queue_->messages.empty(); };
+  if (timeout.count() < 0) {
+    queue_->ready.wait(lock, has);
+  } else if (!queue_->ready.wait_for(lock, timeout, has)) {
+    return std::nullopt;
   }
+  Envelope envelope = std::move(queue_->messages.front());
+  queue_->messages.pop_front();
+  return envelope;
 }
 
 std::vector<Envelope> Subscriber::receive_latest(std::chrono::milliseconds timeout) {

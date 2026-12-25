@@ -87,7 +87,7 @@ flowchart LR
     kmslap -- "plans/dv_*_rwd_emrax.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver"]
     plant -- "VectorNav, wheel speeds<br/>(CAN, exact or with noise)" --> stack
     stack -- "state/estimate<br/>(its own pose and speed)" --> rec["stack_TIME.mcap"]
-    plant -- "cones in view, as a sensor<br/>would report them (ZeroMQ,<br/>perception/NAME/cones)" --> stack
+    plant -- "cones in view, as a sensor<br/>would report them (Zenoh,<br/>perception/NAME/cones)" --> stack
     stack -- "--map: map/cones, planner/path<br/>(the line it laid itself)" --> rec
     stack -- dv_drive_command --> vcu[VCU]
     vcu -- vcu_dv_status --> stack
@@ -99,16 +99,16 @@ With `--mission` the plant also runs two cone sensors (the ZED 2i and the OS1), 
 over the track's cones, not a renderer: the cones in each one's field of view and range, in
 the car's frame, with position noise growing with range, missed cones, colour mistakes and
 strays. Their numbers are all in `software/daq/sensors/cone_sensors.toml`. They publish
-`ksu.autonomy.v1.ConeArray` on `ipc:///tmp/ksu_plant_perception` (`--perception`; big-sim gives each run its own) at each
+`ksu.autonomy.v1.ConeArray` on `perception/NAME/cones` (Zenoh, key `ksu/<run>/...`) at each
 sensor's rate. With `--map` (autocross only) the stack reads them and is not given the track
-(below); otherwise it still knows the track. Each run has its own endpoints for these and for the
-state estimate, in a temporary directory, so two runs at once don't share them.
+(below); otherwise it still knows the track. Each big-sim run has its own run name and loopback port (`--run`, `--listen`/`--connect`) for these and for the
+state estimate, so two runs at once never meet.
 
 The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ
 bus. It knows the track and its plan, but not where the car is: it estimates that itself
 (an extended Kalman filter) from the VectorNav and the wheel speeds on the bus, and drives on
 the estimate. The estimate goes out as `ksu.autonomy.v1.StateEstimate` on `state/estimate`
-(`ipc:///tmp/ksu-big-sim.*/state`, this run's own directory, printed at the start) and into `stack_<time>.mcap` in the recordings.
+(key `ksu/big-sim-.../state/estimate`, this run's name printed at the start) and into `stack_<time>.mcap` in the recordings.
 `--raw-pose` drives on the VectorNav's pose as it is instead. The plant sends the VectorNav
 and the wheel speeds exact; `--sensor-noise` adds the noise and bias of
 `software/daq/sensors/state_sensors.toml` to them, so the estimator has something to do.

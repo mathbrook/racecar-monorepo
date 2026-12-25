@@ -19,15 +19,15 @@ CI runs:
   missions' logic (natively, as `firmware/vcu` is tested now), the stack's stages on
   canned inputs;
 - linting: clang-format, and `buf lint` on the protos;
-- smoke tests that take seconds: the stack starts, a message round-trips through ZeroMQ
+- smoke tests that take seconds: the stack starts, a message round-trips through Zenoh
   into an MCAP and back out through replay, and the sim reaches Ready, then Driving.
 
 ## Use tools that exist
 
 We don't write a 3D renderer, a physics engine or a sensor simulator. If a tool doesn't
-work, we find a way to run it (a container, another machine over `tcp://`, another
+work, we find a way to run it (a container, another machine over Zenoh's `tcp/`, another
 packaging) or we pick another existing tool. We don't replace it with our own. The glue
-that's ours: the plant's pose going into the renderer, the ZeroMQ bridge, the scorer.
+that's ours: the plant's pose going into the renderer, the Zenoh bridge, the scorer.
 
 ## The rules: FSAE Driverless 2026
 
@@ -162,32 +162,51 @@ Each stage picks its implementation from the configuration (`cuda` or `cpu`), an
 interfaces between stages don't change. The Orin is the likely car computer: whether the
 Pi keeps up gets measured in step 4.
 
-## Transport: ZeroMQ and protobuf, after drivebrain
+## Transport: Zenoh and protobuf, after drivebrain
 
 HyTech's drivebrain (`hytech-racing/drivebrain`, `drivebrain_comms/src/SimComms.cpp`) sends
 every message as a two-part ZeroMQ frame: the protobuf type's full name, then its bytes.
 The receiver looks the type up in the descriptor pool, logs it to MCAP and hands it on. Its
 `tests/replay/mcap_replay.py` pushes a recorded MCAP back through the same socket at the
 recorded pace. So a log from the car replays into the stack exactly as the sim feeds it.
-We take that shape:
+We keep that frame shape, on Zenoh (`zenoh-cpp` over `zenoh-c`, 1.10.1) instead of ZeroMQ:
 
-- `[topic, type name, bytes]` frames: we add the topic in front, so a subscriber's filter
-  picks topics, and two streams of one type (the left and right cameras) stay apart.
-  `ipc://` on one machine, `tcp://` between machines (the sensor sim on a laptop's GPU,
-  the stack in a VM or on the Jetson).
+- The frame is a sample: the **topic** is the key expression `ksu/<run>/<topic>` (plain
+  `ksu/<topic>` for the default run), the **type** is the sample's encoding
+  (`application/protobuf;ksu.autonomy.v1.ConeArray`) and the **bytes** are the payload.
+  The topic still picks the stream, so two streams of one type (the left and right cameras)
+  stay apart, and the type still lets the recorder, replay and Foxglove read the bytes.
+  `Envelope`, `decode()` and the MCAP files are as they were.
 - The protos live in `protocols/autonomy`, beside the CAN spec, compiled by the stack's
   build and checked by `buf lint`. Images and point clouds use Foxglove's schemas
   (`foxglove.CompressedImage`, `foxglove.PointCloud`), so Foxglove shows them as they are.
 - Every message goes into the MCAP with its schema, as the logger does for CAN today.
   Replay is one tool for the sim's recordings and the car's.
 
+Why Zenoh over ZeroMQ:
+
+- **Shared memory** for the big payloads (camera images, point clouds, step 4) between
+  programs on one machine: Zenoh has it built in, ZeroMQ copies through a socket. Not wired
+  yet: today's messages are small, and `Envelope` owns a `std::string`. zenoh-c is built
+  with SHM, so it is a follow-up for step 4.
+- **Discovery.** Peers on a machine find each other by multicast scouting, with no
+  endpoint to agree on, no bind/connect roles and no socket files to clean up.
+- **Cross machine to the Orin** is the same API: `--connect tcp/ORIN:7447` on the laptop
+  (the sensor sim on its GPU) and `--listen tcp/0.0.0.0:7447` on the Orin. Locators are
+  explicit, so nothing relies on multicast across a network.
+
+Runs are kept apart by the key prefix: `--run NAME` (or `$KSU_RUN`) gives `ksu/NAME/...`,
+and peers that do see each other exchange nothing outside their prefix. Where multicast
+doesn't work (the Nix sandbox, the VM test) tests and big-sim pass `--no-scout` and explicit
+loopback locators: big-sim gives every run a unique run name and a free port the stack
+listens on, which the plant and the recorder connect to.
+
 Where we differ from drivebrain:
 
-- PUB/SUB with short queues (100) instead of PUSH/PULL with a 10000-deep queue, and a
-  receive that keeps only the newest message per topic: a late camera frame is worth less
-  than the next one. `ZMQ_CONFLATE` would do that, but it doesn't work with multipart
-  messages.
-- No singletons; endpoints come from configuration.
+- Pub/sub with short queues (100, oldest dropped) instead of PUSH/PULL with a 10000-deep
+  queue, and a receive that keeps only the newest message per topic
+  (`Subscriber::receive_latest`): a late camera frame is worth less than the next one.
+- No singletons; one `Session` per program, from its command line.
 - drivebrain has no license file, so we read it for ideas and copy no code.
 
 Gazebo's own messages (gz-msgs) are protobuf too, so its bridge only repackages them.
@@ -243,8 +262,8 @@ only slower. Rendered runs never go into CI, so this is for laptops only.
    `nix-ros-overlay` packages it as the ROS jazzy vendor packages (`gz-sim-vendor` and
    the rest). It needs to render a camera image and a LiDAR scan of a track's cones
    headless, with EGL, on a laptop. If Nix can't run it, Gazebo runs from OSRF's own
-   packages in a container and reaches the sim over `tcp://`; the stack never knows which.
-1. **The stack's skeleton** (`software/autonomy`, C++ like `software/daq`): the ZeroMQ
+   packages in a container and reaches the sim over Zenoh's `tcp/`; the stack never knows which.
+1. **The stack's skeleton** (`software/autonomy`, C++ like `software/daq`): the Zenoh
    transport, the protos, MCAP logging and replay, building for x86, the Pi and the Orin.
    Check: unit tests, and a smoke test where a replay round-trips.
 2. **The Driverless System, with perfect knowledge.**
@@ -270,7 +289,7 @@ only slower. Rendered runs never go into CI, so this is for laptops only.
      cones, off course, the stop. Plus the other missions.
 4. **Rendered sensors, in Gazebo.**
    - Gazebo, posed from the plant every step, with the world generated from the track,
-     renders the ZED 2i pair and the OS1 (its `gpu_lidar`), bridged to ZeroMQ.
+     renders the ZED 2i pair and the OS1 (its `gpu_lidar`), bridged to Zenoh.
    - The lockstep clock, if the laptop can't render in real time.
    - LiDAR cones: ground removal and clustering with PCL, not our own.
    - Camera cones: an FSOCO-trained detector, ONNX on the CPU in the sim, TensorRT on

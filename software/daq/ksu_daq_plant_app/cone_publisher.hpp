@@ -15,16 +15,15 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include <zmq.hpp>
 
 namespace ksu_daq::plant {
 
 class ConePublisher {
  public:
-  // Binds `endpoint`. A failure to (a stale socket we can't take over) is the caller's to
+  // Publishes on `session`. A failure to open it (no locator it can reach) is the caller's to
   // report: the plant's mission doesn't depend on its sensors being heard.
-  ConePublisher(const std::string& endpoint, const std::vector<sim::ConeSensorConfig>& configs, uint64_t seed)
-      : publisher_(context_, endpoint) {
+  ConePublisher(const ksu_autonomy::Session& session, const std::vector<sim::ConeSensorConfig>& configs, uint64_t seed)
+      : publisher_(session) {
     for (const auto& c : configs) {
       if (c.enabled) {
         sensors_.emplace_back(c, seed + sensors_.size());
@@ -67,7 +66,6 @@ class ConePublisher {
     return ksu::autonomy::v1::CONE_COLOR_UNSPECIFIED;
   }
 
-  zmq::context_t context_;
   ksu_autonomy::Publisher publisher_;
   std::vector<sim::ConeSensor> sensors_;
   std::map<std::string, uint32_t> seq_;

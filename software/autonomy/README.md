@@ -13,24 +13,31 @@ stages come next.
 
 | Program | Does |
 |---|---|
-| `ksu_autonomy --pub ENDPOINT` | the stack; for now only its heartbeat, 10 Hz on `heartbeat` |
-| `ksu_autonomy_record -o FILE --sub ENDPOINT...` | everything on the endpoints into an MCAP file |
-| `ksu_autonomy_replay FILE --pub ENDPOINT` | a recording back onto an endpoint, at its recorded pace (`--rate`) |
-| `ksu_autonomy_driver [--can IF] [--pub ENDPOINT] [--raw-pose]` | the driver, on the DAQ bus: estimates the car's state from the VectorNav and the wheel speeds (`state/estimate`, `StateEstimate`) and drives the lap plan on it (sim/README.md) |
+| `ksu_autonomy` | the stack; for now only its heartbeat, 10 Hz on `heartbeat` |
+| `ksu_autonomy_record -o FILE` | everything under the run's prefix into an MCAP file |
+| `ksu_autonomy_replay FILE` | a recording back onto the transport, at its recorded pace (`--rate`) |
+| `ksu_autonomy_driver [--can IF] [--raw-pose]` | the driver, on the DAQ bus: estimates the car's state from the VectorNav and the wheel speeds (`state/estimate`, `StateEstimate`) and drives the lap plan on it (sim/README.md) |
 
-For example, to record the stack and play it back:
+Every program takes the transport's flags: `--run NAME`, `--connect LOCATOR`, `--listen LOCATOR`
+(repeatable) and `--no-scout`. For example, to record the stack and play it back (on one
+machine they find each other; across machines add `--connect tcp/HOST:7447` and
+`--listen tcp/0.0.0.0:7447`):
 
-    ksu_autonomy --pub ipc:///tmp/stack &
-    ksu_autonomy_record -o run.mcap --sub ipc:///tmp/stack --for 10
-    ksu_autonomy_replay run.mcap --pub ipc:///tmp/replay
+    ksu_autonomy &
+    ksu_autonomy_record -o run.mcap --for 10
+    ksu_autonomy_replay run.mcap
 
 ## The transport
 
-ZeroMQ PUB/SUB, each message three frames: `[topic, type, bytes]` (the topic, the protobuf
-type's full name, the serialized message). The shape is HyTech drivebrain's
-(`[type, bytes]`), with the topic in front so subscribers filter by topic. Queues are short
-(100 messages), and `Subscriber::receive_latest` keeps only the newest message per topic,
-for sensor streams where a late frame is worth less than the next.
+Zenoh pub/sub (`zenoh-cpp`). A message is a sample on the key `ksu/<run>/<topic>` (`ksu/<topic>`
+for the default run) with its protobuf type's full name in the encoding
+(`application/protobuf;ksu.autonomy.v1.Heartbeat`) and the serialized message as payload:
+HyTech drivebrain's `[type, bytes]` frame, with the topic as the key. One `Session` per
+program; subscribers keep a short queue (100 messages), and `Subscriber::receive_latest` keeps
+only the newest message per topic, for sensor streams where a late frame is worth less than
+the next. Runs are kept apart by the prefix; tests pass `--no-scout` and loopback locators,
+as multicast scouting may not work in a sandbox. Shared memory for large payloads is a
+follow-up (sim/AUTONOMY.md, "Transport").
 
 The messages are in [protocols/autonomy](../../protocols/autonomy). A recording has a
 channel per topic and the protobuf schema of each type, so Foxglove and the `mcap` CLI read

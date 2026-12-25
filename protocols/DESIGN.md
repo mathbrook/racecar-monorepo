@@ -348,7 +348,7 @@ can be added later if a message needs one.
   old logs keep working.
 - **The logger's protobuf schema**, from the spec rather than from the DBC
   (`dbc_to_proto.py` today). It keeps today's names and fields so old logs still decode,
-  and gains real enums. The car computer's Ethernet messages (ZeroMQ + protobuf) are
+  and gains real enums. The car computer's Ethernet messages (Zenoh + protobuf) are
   declared in the same spec when they arrive, so a value has one definition whichever
   link carries it.
 - **Docs**: a page per bus and per node listing what's sent, how often and with what

@@ -1,4 +1,5 @@
 #include <csignal>
+#include <cstdlib>
 #include <stdexcept>
 
 #include "ksu_autonomy/app.hpp"
@@ -16,9 +17,9 @@ Args::Args(int argc, char** argv, const std::set<std::string>& options,
       continue;
     }
     auto name = arg.substr(2);
-    if (switches.count(name)) {
+    if (switches.count(name) || name == "no-scout") {
       values_[name].push_back("");
-    } else if (options.count(name)) {
+    } else if (options.count(name) || name == "run" || name == "connect" || name == "listen") {
       if (i + 1 >= argc) {
         throw std::invalid_argument(arg + " needs a value");
       }
@@ -54,6 +55,25 @@ const std::vector<std::string>& Args::all(const std::string& name) const {
   static const std::vector<std::string> none;
   auto it = values_.find(name);
   return it == values_.end() ? none : it->second;
+}
+
+const char* const kSessionUsage =
+    R"(  --run NAME      this run's name: the keys are ksu/NAME/... (default $KSU_RUN, else ksu)
+  --connect LOC   connect to a Zenoh locator, e.g. tcp/192.168.1.5:7447; repeat for more
+  --listen LOC    listen on a locator, e.g. tcp/0.0.0.0:7447; repeat for more
+  --no-scout      no multicast discovery: only the locators given
+)";
+
+SessionOptions session_options(const Args& args) {
+  SessionOptions options;
+  if (const char* run = std::getenv("KSU_RUN"); run != nullptr && *run != '\0') {
+    options.run = run;
+  }
+  options.run = args.get("run", options.run);
+  options.connect = args.all("connect");
+  options.listen = args.all("listen");
+  options.scout = !args.has("no-scout");
+  return options;
 }
 
 void install_stop_handlers() {

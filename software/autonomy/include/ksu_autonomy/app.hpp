@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "ksu_autonomy/transport.hpp"
+
 namespace ksu_autonomy {
 
 // --name VALUE options (each may repeat), --name switches, and positional arguments.
@@ -28,6 +30,12 @@ class Args {
   std::map<std::string, std::vector<std::string>> values_;
   std::vector<std::string> positional_;
 };
+
+// The transport's command line, the same in every program: --run NAME (default $KSU_RUN, else
+// "ksu"; the key prefix is ksu/NAME), --connect LOCATOR and --listen LOCATOR (each may repeat),
+// --no-scout (no multicast discovery). Every Args accepts them.
+extern const char* const kSessionUsage;  // the lines to put in a program's usage text
+SessionOptions session_options(const Args& args);
 
 // Set by SIGINT and SIGTERM once install_stop_handlers() has run.
 extern std::atomic<bool> g_stop;

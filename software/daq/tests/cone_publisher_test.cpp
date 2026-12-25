@@ -23,9 +23,11 @@ TEST(ConePublisher, AScanArrivesAsAConeArray) {
   c.range_max_m = 20;
   c.range_sigma_m = c.range_sigma_per_m = c.bearing_sigma_deg = 0;
 
-  const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("cone_publisher_test." + std::to_string(getpid()));
-  std::filesystem::create_directories(dir);
-  const std::string endpoint = "ipc://" + (dir / "perception").string();
+  // One session for both ends, with a run of its own and no multicast: nothing else can hear it
+  ksu_autonomy::SessionOptions options;
+  options.run = "cone-publisher-test-" + std::to_string(getpid());
+  options.scout = false;
+  ksu_autonomy::Session session(options);
 
   Cone ahead;
   ahead.x = 10;
@@ -36,12 +38,11 @@ TEST(ConePublisher, AScanArrivesAsAConeArray) {
   behind.x = -10;
   behind.color = "blue";
 
-  ksu_daq::plant::ConePublisher publisher(endpoint, {c}, 1);
+  ksu_daq::plant::ConePublisher publisher(session, {c}, 1);
   ASSERT_EQ(publisher.sensors(), 1u);
-  zmq::context_t context;
-  ksu_autonomy::Subscriber subscriber(context, {endpoint}, {"perception/front/cones"});
+  ksu_autonomy::Subscriber subscriber(session, {"perception/front/cones"});
 
-  // A subscriber that has just connected misses what's sent before it's joined: scan until heard
+  // A subscription takes a moment to reach the publisher: scan until heard
   std::optional<ksu_autonomy::Envelope> heard;
   for (uint64_t t = 1'000'000'000; t < 4'000'000'000 && !heard; t += 100'000'000) {
     publisher.step(t, {ahead, behind}, {0, 0, 0});
@@ -57,6 +58,4 @@ TEST(ConePublisher, AScanArrivesAsAConeArray) {
   EXPECT_NEAR(array.cones(0).x(), 10, 1e-9);
   EXPECT_NEAR(array.cones(0).y(), 2, 1e-9);
   EXPECT_EQ(array.cones(0).color(), ksu::autonomy::v1::CONE_COLOR_YELLOW);
-
-  std::filesystem::remove_all(dir);
 }

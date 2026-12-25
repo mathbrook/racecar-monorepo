@@ -2,7 +2,7 @@
 # the sandbox, which can't create vcan interfaces) and the smoke test, which writes an MCAP
 # with one channel per message of the vehicle's schema and checks it with the mcap CLI.
 { lib, stdenv, cmake, protobuf, foxglove-sdk, spdlog, gtest, tomlplusplus, nlohmann_json, mcap-cli, ksu_can, vehicle
-, cppzmq, zeromq, libsodium, autonomySrc, autonomyProtos, vcuControlSrc, devicesSrc
+, zenoh-c, zenoh-cpp, autonomySrc, autonomyProtos, vcuControlSrc, devicesSrc
 , daqRev ? "unknown", dbcRev ? "unknown" }:
 
 let
@@ -35,9 +35,7 @@ stdenv.mkDerivation {
   };
 
   nativeBuildInputs = [ cmake mcap-cli ];
-  # libsodium: zeromq's CMake config links it, and without it here its directory never reaches the
-  # plant's RUNPATH
-  buildInputs = [ protobuf foxglove-sdk spdlog gtest tomlplusplus nlohmann_json cppzmq zeromq libsodium ];
+  buildInputs = [ protobuf foxglove-sdk spdlog gtest tomlplusplus nlohmann_json zenoh-c zenoh-cpp ];
 
   cmakeFlags = [
     "-DKSU_CAN_DIR=${can}"

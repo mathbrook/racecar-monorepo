@@ -12,10 +12,11 @@
 
 namespace {
 
-constexpr const char* kUsage = R"(Usage: ksu_autonomy_replay FILE [--pub ENDPOINT] [--rate R] [--wait SEC]
+constexpr const char* kUsage =
+    R"(Usage: ksu_autonomy_replay FILE [--rate R] [--wait SEC] [--run NAME] [--connect LOC] [--listen LOC]
+                           [--no-scout]
 
-  --pub ENDPOINT  where to publish (binds), default ipc:///tmp/ksu_autonomy
-  --rate R        R times as fast as recorded (default 1); 0 as fast as possible,
+  --rate R       R times as fast as recorded (default 1); 0 as fast as possible,
                   when a slow subscriber may miss some
   --wait SEC      wait this long before the first message, so subscribers can connect
                   (default 0.5)
@@ -25,29 +26,30 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy_replay FILE [--pub ENDPOIN
 
 int main(int argc, char** argv) {
   using namespace ksu_autonomy;
-  std::string file, endpoint;
+  std::string file;
+  SessionOptions options;
   double rate = 1, wait = 0.5;
   try {
-    Args args(argc, argv, {"pub", "rate", "wait"}, {"help"});
+    Args args(argc, argv, {"rate", "wait"}, {"help"});
     if (args.has("help")) {
-      std::cerr << kUsage;
+      std::cerr << kUsage << kSessionUsage;
       return 0;
     }
     if (args.positional().size() != 1) throw std::invalid_argument("needs one FILE");
     file = args.positional()[0];
-    endpoint = args.get("pub", "ipc:///tmp/ksu_autonomy");
+    options = session_options(args);
     rate = args.get_number("rate", 1);
     wait = args.get_number("wait", 0.5);
     if (rate < 0 || wait < 0) throw std::invalid_argument("--rate and --wait can't be negative");
   } catch (const std::invalid_argument& e) {
-    std::cerr << e.what() << "\n" << kUsage;
+    std::cerr << e.what() << "\n" << kUsage << kSessionUsage;
     return 1;
   }
 
   install_stop_handlers();
-  zmq::context_t context;
-  Publisher publisher(context, endpoint);
-  spdlog::info("replaying {} on {}", file, endpoint);
+  Session session(options);
+  Publisher publisher(session);
+  spdlog::info("replaying {} under {}", file, session.prefix());
   std::this_thread::sleep_for(std::chrono::duration<double>(wait));
 
   uint64_t sent = 0, first_ns = 0;

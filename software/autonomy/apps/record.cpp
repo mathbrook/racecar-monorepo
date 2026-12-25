@@ -14,11 +14,11 @@
 namespace {
 
 constexpr const char* kUsage =
-    R"(Usage: ksu_autonomy_record -o FILE --sub ENDPOINT... [--topic T...] [--count N] [--for SEC]
+    R"(Usage: ksu_autonomy_record -o FILE [--topic T...] [--count N] [--for SEC] [--run NAME]
+                            [--connect LOC] [--listen LOC] [--no-scout]
 
   -o, --out FILE  the MCAP file to write
-  --sub ENDPOINT  an endpoint to record (connects); repeat for more
-  --topic T       only these topics; repeat for more (default: all)
+  --topic T      only these topics; repeat for more (default: all)
   --count N       stop after N messages
   --for SEC       stop after SEC seconds
 )";
@@ -27,7 +27,8 @@ constexpr const char* kUsage =
 
 int main(int argc, char** argv) {
   using namespace ksu_autonomy;
-  std::vector<std::string> endpoints, topics;
+  std::vector<std::string> topics;
+  SessionOptions options;
   std::string out;
   double count = 0, duration = 0;
   try {
@@ -37,34 +38,29 @@ int main(int argc, char** argv) {
     for (auto& a : argv2) {
       if (std::string(a) == "-o") a = out_flag.data();
     }
-    Args args(static_cast<int>(argv2.size()), argv2.data(), {"out", "sub", "topic", "count", "for"},
-              {"help"});
+    Args args(static_cast<int>(argv2.size()), argv2.data(), {"out", "topic", "count", "for"}, {"help"});
     if (args.has("help")) {
-      std::cerr << kUsage;
+      std::cerr << kUsage << kSessionUsage;
       return 0;
     }
-    endpoints = args.all("sub");
+    options = session_options(args);
     topics = args.all("topic");
     out = args.get("out");
     count = args.get_number("count", 0);
     duration = args.get_number("for", 0);
-    if (out.empty() || endpoints.empty() || !args.positional().empty()) {
-      throw std::invalid_argument("needs -o FILE and at least one --sub ENDPOINT");
+    if (out.empty() || !args.positional().empty()) {
+      throw std::invalid_argument("needs -o FILE");
     }
   } catch (const std::invalid_argument& e) {
-    std::cerr << e.what() << "\n" << kUsage;
+    std::cerr << e.what() << "\n" << kUsage << kSessionUsage;
     return 1;
   }
 
   install_stop_handlers();
-  zmq::context_t context;
-  Subscriber subscriber(context, endpoints, topics);
-  McapRecorder recorder(out, {{"endpoints", [&] {
-                                 std::string all;
-                                 for (const auto& e : endpoints) all += (all.empty() ? "" : " ") + e;
-                                 return all;
-                               }()}});
-  spdlog::info("recording {} endpoint(s) to {}", endpoints.size(), out);
+  Session session(options);
+  Subscriber subscriber(session, topics);
+  McapRecorder recorder(out, {{"prefix", session.prefix()}});
+  spdlog::info("recording {} to {}", session.prefix(), out);
 
   std::set<std::string> unknown;
   auto start = std::chrono::steady_clock::now();

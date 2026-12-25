@@ -38,6 +38,8 @@
       overlay = final: prev: {
         mcap-cpp = final.callPackage ./nix/mcap-cpp.nix { };
         kalman = final.callPackage ./nix/kalman.nix { };
+        zenoh-c = final.callPackage ./nix/zenoh-c.nix { };
+        zenoh-cpp = final.callPackage ./nix/zenoh-cpp.nix { };
         ksu_autonomy = final.callPackage ./nix/ksu-autonomy.nix {
           inherit protos daq devices;
           revision = self.shortRev or self.dirtyShortRev or "unknown";

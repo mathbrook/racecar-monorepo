@@ -1,6 +1,7 @@
 #include "ksu_autonomy/transport.hpp"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <thread>
@@ -20,7 +21,15 @@ ksu::autonomy::v1::Heartbeat heartbeat(uint32_t seq) {
   return h;
 }
 
-// PUB drops what it sends before a subscriber has joined; send until one gets through
+// No multicast (the sandbox may have none), and a run name of its own: tests never meet
+SessionOptions isolated(const std::string& name) {
+  SessionOptions options;
+  options.run = name + "-" + std::to_string(::getpid());
+  options.scout = false;
+  return options;
+}
+
+// A subscription takes a moment to reach the publisher: send until one gets through
 template <typename Send>
 std::optional<Envelope> first_through(Subscriber& sub, Send send) {
   for (int i = 0; i < 50; ++i) {
@@ -33,9 +42,9 @@ std::optional<Envelope> first_through(Subscriber& sub, Send send) {
 }  // namespace
 
 TEST(Transport, RoundTripsAMessageWithItsTopicAndType) {
-  zmq::context_t context;
-  Publisher pub(context, "inproc://round-trip");
-  Subscriber sub(context, {"inproc://round-trip"});
+  Session session(isolated("round-trip"));
+  Publisher pub(session);
+  Subscriber sub(session);
   auto got = first_through(sub, [&] { pub.publish("heartbeat", heartbeat(7)); });
   ASSERT_TRUE(got);
   EXPECT_EQ(got->topic, "heartbeat");
@@ -48,10 +57,30 @@ TEST(Transport, RoundTripsAMessageWithItsTopicAndType) {
   EXPECT_EQ(h->node(), "test");
 }
 
+TEST(Transport, TwoPeersOverTcpAndOnlyTheirOwnRun) {
+  // The cross-machine shape: one listens, the other connects, on explicit locators
+  auto listening = isolated("peers");
+  listening.listen = {"tcp/127.0.0.1:" + std::to_string(30000 + ::getpid() % 20000)};
+  auto connecting = isolated("peers");
+  connecting.connect = listening.listen;
+  auto stranger = connecting;
+  stranger.run = "another-run";
+
+  Session a(listening);
+  Session b(connecting);
+  Session c(stranger);
+  Publisher pub(a);
+  Subscriber sub(b), outsider(c);
+  auto got = first_through(sub, [&] { pub.publish("heartbeat", heartbeat(3)); });
+  ASSERT_TRUE(got);
+  EXPECT_EQ(got->type, "ksu.autonomy.v1.Heartbeat");
+  EXPECT_FALSE(outsider.receive(100ms));
+}
+
 TEST(Transport, TopicsMatchExactlyNotByPrefix) {
-  zmq::context_t context;
-  Publisher pub(context, "inproc://topics");
-  Subscriber sub(context, {"inproc://topics"}, {"cones"});
+  Session session(isolated("topics"));
+  Publisher pub(session);
+  Subscriber sub(session, {"cones"});
   ksu::autonomy::v1::ConeArray cones;
   auto got = first_through(sub, [&] {
     pub.publish("cones_truth", cones);
@@ -64,10 +93,21 @@ TEST(Transport, TopicsMatchExactlyNotByPrefix) {
   }
 }
 
+TEST(Transport, TopicsWithSlashesComeThrough) {
+  Session session(isolated("slashes"));
+  Publisher pub(session);
+  Subscriber sub(session, {"perception/front/cones"});
+  ksu::autonomy::v1::ConeArray cones;
+  auto got = first_through(sub, [&] { pub.publish("perception/front/cones", cones); });
+  ASSERT_TRUE(got);
+  EXPECT_EQ(got->topic, "perception/front/cones");
+  EXPECT_EQ(got->type, "ksu.autonomy.v1.ConeArray");
+}
+
 TEST(Transport, ReceiveLatestKeepsTheNewestPerTopic) {
-  zmq::context_t context;
-  Publisher pub(context, "inproc://latest");
-  Subscriber sub(context, {"inproc://latest"});
+  Session session(isolated("latest"));
+  Publisher pub(session);
+  Subscriber sub(session);
   ASSERT_TRUE(first_through(sub, [&] { pub.publish("warmup", heartbeat(0)); }));
   while (sub.receive(20ms)) {
   }
@@ -88,8 +128,8 @@ TEST(Transport, ReceiveLatestKeepsTheNewestPerTopic) {
 }
 
 TEST(Transport, ReceiveTimesOut) {
-  zmq::context_t context;
-  Subscriber sub(context, {"inproc://nobody"}, {}, Role::kBind);
+  Session session(isolated("timeout"));
+  Subscriber sub(session);
   auto start = std::chrono::steady_clock::now();
   EXPECT_FALSE(sub.receive(50ms));
   EXPECT_GE(std::chrono::steady_clock::now() - start, 45ms);

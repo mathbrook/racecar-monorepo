@@ -173,6 +173,8 @@ writeShellApplication {
       exec env BIG_SIM_IN_NS=1 unshare --user --map-root-user --net "$0" "''${args[@]}"
     fi
     if [[ -n ''${BIG_SIM_IN_NS-} ]]; then
+      # A new namespace's loopback is down: the stack's transport (tcp on 127.0.0.1) needs it
+      ip link set lo up
       for bus in "''${buses[@]}"; do
         ip link add dev "$bus" type vcan
         ip link set "$bus" txqueuelen 1000
@@ -195,19 +197,27 @@ writeShellApplication {
     dir=''${KSU_BIG_SIM_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/ksu-big-sim}
     mkdir -p "$dir/recordings"
 
-    # This run's own endpoints on the stack's transport, so two runs side by side (CI, a second
-    # terminal) don't share a socket
-    ipc=$(mktemp -d /tmp/ksu-big-sim.XXXXXX)
-    state_endpoint=ipc://$ipc/state
-    perception_endpoint=ipc://$ipc/perception
-    echo "big-sim: the stack's state on $state_endpoint"
+    # This run's own place on the stack's transport (Zenoh), so two runs side by side (CI, a
+    # second terminal) don't meet: a run name in the keys (ksu/<run>/...), and a loopback port the
+    # stack listens on, that the plant and the recorder connect to. No multicast discovery
+    run_name=big-sim-$$-$RANDOM
+    port=0
+    for _ in $(seq 200); do
+      p=$((20000 + RANDOM % 40000))
+      # Free if nothing answers on it
+      if ! (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then port=$p; break; fi
+    done
+    (( port )) || { echo "big-sim: no free port for the stack's transport" >&2; exit 1; }
+    transport_stack=(--run "$run_name" --no-scout --listen "tcp/127.0.0.1:$port")
+    transport_peer=(--run "$run_name" --no-scout --connect "tcp/127.0.0.1:$port")
+    echo "big-sim: the stack's transport: run $run_name on tcp/127.0.0.1:$port"
 
     plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim "''${tire_scale[@]}")
     if [[ -n $pad ]]; then
       plant_args+=(--gamepad "$pad")
     fi
     if [[ -n $mission ]]; then
-      plant_args+=(--perception "$perception_endpoint")
+      plant_args+=("''${transport_peer[@]}")
       plant_args+=(--mission "$mission" --track "$share/tracks/$track.json" "''${dv_args[@]}")
     elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)
@@ -229,7 +239,7 @@ writeShellApplication {
     # process group can hold whatever called this (a CI runner's step, a script). Ctrl-C
     # reaches them all anyway, from the terminal
     # Then a moment for them to go, the recorders to finish their files (up to 2 s)
-    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done; rm -rf "$ipc"' EXIT
+    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done' EXIT
     run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
@@ -241,15 +251,15 @@ writeShellApplication {
         stack_args=(--inspection)
       else
         stack_args=(--track "$share/tracks/$track.json" --plan "$share/plans/''${track}_${vehicle}.json" --laps "$stack_laps")
-        (( ! map )) || stack_args+=(--map --perception "$perception_endpoint")
+        (( ! map )) || stack_args+=(--map)
       fi
-      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq --pub "$state_endpoint" "''${stack_args[@]}" "''${raw_pose[@]}" \
+      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${transport_stack[@]}" "''${stack_args[@]}" "''${raw_pose[@]}" \
         > >(sed -u "s/^/[stack] /") 2>&1 &
       [[ $fault != stack-silent* ]] || plant_args+=(--stack-pid $!)
       # The stack's state estimate, on state/estimate, recorded beside the plant's truth
       # (not through run's sed: the file only closes if it outlives it)
       ${ksu_autonomy}/bin/ksu_autonomy_record -o "$dir/recordings/stack_$(date +%Y-%m-%d_%H-%M-%S).mcap" \
-        --sub "$state_endpoint" >/dev/null 2>&1 &
+        "''${transport_peer[@]}" >/dev/null 2>&1 &
     fi
 
     cat >&2 <<EOF
