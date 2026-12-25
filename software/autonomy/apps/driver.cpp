@@ -199,6 +199,9 @@ int main(int argc, char** argv) {
     duration = args.get_number("for", 0);
     pub_endpoint = args.get("pub", "ipc:///tmp/ksu_autonomy_state");
     raw_pose = args.has("raw-pose");
+    if (map && raw_pose) {
+      throw std::invalid_argument("--map maps from the stack's own estimate: not with --raw-pose");
+    }
   } catch (const std::invalid_argument& e) {
     std::cerr << e.what() << "\n" << kUsage;
     return 1;
@@ -402,7 +405,7 @@ int main(int argc, char** argv) {
         spdlog::info("past the finish and stopped: the mission's done");
         was_finished = true;
       }
-      if (drives && ++status_ticks % 200 == 0) {
+      if (drives && ++status_ticks % 200 == 0 && !mapped->follower().plan().v.empty()) {
         const auto& f = mapped->follower();
         const auto& line = mapped->line();
         spdlog::info(

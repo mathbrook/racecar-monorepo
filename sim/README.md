@@ -108,7 +108,7 @@ The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs o
 bus. It knows the track and its plan, but not where the car is: it estimates that itself
 (an extended Kalman filter) from the VectorNav and the wheel speeds on the bus, and drives on
 the estimate. The estimate goes out as `ksu.autonomy.v1.StateEstimate` on `state/estimate`
-(`ipc:///tmp/ksu_autonomy_state`) and into `stack_<time>.mcap` in the recordings.
+(`ipc:///tmp/ksu-big-sim.*/state`, this run's own directory, printed at the start) and into `stack_<time>.mcap` in the recordings.
 `--raw-pose` drives on the VectorNav's pose as it is instead. The plant sends the VectorNav
 and the wheel speeds exact; `--sensor-noise` adds the noise and bias of
 `software/daq/sensors/state_sensors.toml` to them, so the estimator has something to do.

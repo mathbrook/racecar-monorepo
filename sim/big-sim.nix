@@ -200,6 +200,7 @@ writeShellApplication {
     ipc=$(mktemp -d /tmp/ksu-big-sim.XXXXXX)
     state_endpoint=ipc://$ipc/state
     perception_endpoint=ipc://$ipc/perception
+    echo "big-sim: the stack's state on $state_endpoint"
 
     plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim "''${tire_scale[@]}")
     if [[ -n $pad ]]; then
