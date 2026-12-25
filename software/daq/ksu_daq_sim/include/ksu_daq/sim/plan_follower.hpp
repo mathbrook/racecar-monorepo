@@ -37,8 +37,9 @@ struct Plan {
   std::vector<double> lqr_speeds, lqr_fracs, ay_peak_speeds, ay_peak;
   std::vector<std::vector<std::array<double, 4>>> lqr;
 
-  // json_path is the plan's .json; the .csv beside it has the line
-  static std::optional<Plan> load(const std::string& json_path, std::string& error);
+  // json_path is the plan's .json; the .csv beside it has the line. with_line false: only the
+  // follower's gains from the .json, the line left empty (for a stack that plans its own)
+  static std::optional<Plan> load(const std::string& json_path, std::string& error, bool with_line = true);
 };
 
 struct DriverObs {
@@ -59,6 +60,12 @@ class PlanFollower {
 
   DriverCommand operator()(double t, const DriverObs& obs);
 
+  // Follows a new line from here on (a stack planning as it goes): the integrals carry over,
+  // the nearest point is searched again from the line's start
+  void set_plan(Plan plan) {
+    plan_ = std::move(plan);
+    i_ = 0;
+  }
   const Plan& plan() const { return plan_; }
   size_t index() const { return i_; }
   double lateral_error() const { return e_lat_; }

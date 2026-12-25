@@ -52,3 +52,43 @@ rate and the gyro's bias; the accelerometer drives the prediction and each Vecto
 NED velocity, heading, gyro) and the wheel speed corrects it as it arrives. `tests/state_estimator_test.cpp`
 runs it on a synthetic run with known truth and the plant's sensor noise, and holds its errors
 to bounds. `tools/estimate_error.py` scores a sim run's `state/estimate` recording against the plant's.
+
+## The map and the line (step 3)
+
+With `--map`, `ksu_autonomy_driver` isn't given the track. It maps the cones the sensors report,
+plans the line down the middle of them as it goes, and follows that line with the same path
+follower, on its own state estimate (`MappedDriver`, `driver.hpp`).
+
+```mermaid
+flowchart LR
+    sensors["ZED 2i, OS1<br/>(perception/NAME/cones,<br/>ConeArray, car frame)"] --> mapper
+    est["StateEstimator<br/>(VectorNav + wheel speeds)"] -- "pose history,<br/>by the scan's stamp" --> mapper
+    mapper["ConeMapper<br/>gated nearest-neighbour association,<br/>Kalman landmark per cone,<br/>colour votes"] -- "map/cones<br/>(ConeMap, 2 Hz)" --> out1[recording, Foxglove]
+    mapper -- "cones seen 3+ scans" --> planner["Planner<br/>blue/yellow gates, smoothed middle line,<br/>speed from curvature, start line,<br/>finish and stop"]
+    planner -- "planner/path<br/>(PlannedPath, at each replan)" --> out1
+    planner -- "line every 0.1 s" --> follower["PlanFollower<br/>(software/daq)"]
+    est -- pose --> follower
+    follower -- dv_drive_command --> vcu[VCU]
+```
+
+- `ConeMapper` (`cone_mapper.hpp`): a detection is put in the map's frame from the estimate at
+  the scan's time, associated to the nearest landmark inside a gate (Mahalanobis, and metres),
+  one detection to a landmark per scan, and merged by a Kalman update. What matches nothing is a
+  tentative landmark: it is in the map after 3 scans and dropped after 1.5 s if it never gets
+  them, so a detection of nothing never makes a cone. Each landmark votes on its colour,
+  weighted by the detector's confidence. Cones the sensors miss stay in the map.
+- `Planner` (`planner.hpp`): the track's blue cones are its left and yellow its right (DD.1.1),
+  so a blue and a yellow cone a track's width apart are a gate. It walks from the car through the
+  nearest gate ahead that the car can turn to, smooths the middles, and takes the speed from the
+  line's curvature (lateral acceleration, accelerating, braking), stopping where the line ends so
+  the car can always stop in what it sees. The first gate of large orange cones is the start
+  line; once the car has crossed it, the next time it is on the walk it is the finish, and the line
+  stops 18 m past it (DD.4.4).
+- Stray markings and spare cones (DD.1.2.1) are not a cone type of their own (decided 2026-12-23):
+  they are obstacles, ordinary map cones. The planner makes gates only of blue and yellow pairs a
+  track's width apart and the start line only of large orange, so a stray of another colour is
+  never planned through; a stray that looks blue or yellow could still make a false gate (open).
+- `tests/mapping_test.cpp` has the mapper and planner on synthetic scenes with known truth;
+  `tests/mapped_driver_test.cpp` drives dv_autocross_1 with a kinematic car and a perfect sensor
+  with a field of view and range, given no track.
+- In the big sim: `big-sim --private --mission autocross --map --check` (sim/README.md).

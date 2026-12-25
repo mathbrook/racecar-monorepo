@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package ksu.autonomy.v1;
+
+import "ksu/autonomy/v1/header.proto";
+
+message PathPoint {
+  // In header.frame_id, m
+  double x = 1;
+  double y = 2;
+  // The line's heading, rad counter-clockwise from the x axis
+  double heading = 3;
+  // 1/m, positive to the left
+  double curvature = 4;
+  // The planned speed, m/s
+  double speed = 5;
+}
+
+// The line the planner has laid down the middle of the track, from the map's blue and yellow
+// cones to where it stops the car. Published on planner/path, in the map's frame.
+message PlannedPath {
+  Header header = 1;
+  repeated PathPoint points = 2;
+  // Metres along the line to the finish, or -1 while the finish line isn't mapped yet
+  double s_finish = 3;
+  // And to where the plan stops the car
+  double s_stop = 4;
+}

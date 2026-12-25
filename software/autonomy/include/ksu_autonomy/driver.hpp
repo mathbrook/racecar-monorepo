@@ -12,7 +12,13 @@
 // the stop), the plan itself brakes to a stop in the event's stop zone; once past the finish
 // and stopped, it says the mission is finished, and the VCU finishes it.
 
+#include <optional>
+#include <string>
+
+#include "ksu_autonomy/cone_mapper.hpp"
+#include "ksu_autonomy/planner.hpp"
 #include "ksu_autonomy/state_estimator.hpp"
+#include "ksu_daq/models/vehicle_params.hpp"
 #include "ksu_daq/sim/plan_follower.hpp"
 
 namespace ksu_autonomy {
@@ -65,6 +71,55 @@ class Driver {
   double steer_ratio_;
   int laps_;
   bool finished_ = false;
+};
+
+// The stack's own driver on a track it has not been given (sim/AUTONOMY.md, step 3): it maps the
+// cones the sensors report (cone_mapper.hpp), plans the line down the middle of them as it goes
+// (planner.hpp), and follows that line with the same path follower, on its own state estimate.
+// It stops past the finish line it maps, which is where the autocross lap starts, and says the
+// mission is finished once it is stopped there. Only the follower's gains come from a plan file.
+class MappedDriver {
+ public:
+  // gains: a plan with the follower's gains and no line (Plan::load(path, error, false)).
+  // params: the car's (wheelbase, weight distribution, steering ratio)
+  static std::optional<MappedDriver> create(ksu_daq::sim::Plan gains,
+                                            const ksu_daq::models::VehicleParams& params, std::string& error,
+                                            PlannerConfig planner = {}, MapperConfig mapper = {});
+
+  ConeMapper& mapper() { return mapper_; }
+  const ConeMapper& mapper() const { return mapper_; }
+  const Planner& planner() const { return planner_; }
+
+  // Every 10 ms, as Driver::step. Lays the line again from the map every kReplanS
+  DriveCommand step(double t, bool driving, const ksu_daq::sim::DriverObs& obs);
+
+  bool finished() const { return finished_; }
+  // The line as laid last, and whether the last step laid a new one
+  const PlannedLine& line() const { return line_; }
+  bool replanned() const { return replanned_; }
+  const ksu_daq::sim::PlanFollower& follower() const { return follower_; }
+
+  static constexpr double kReplanS = 0.1;
+
+ private:
+  MappedDriver(ksu_daq::sim::PlanFollower follower, ksu_daq::sim::Plan gains, double wheelbase, double lr,
+               double steer_ratio, PlannerConfig planner, MapperConfig mapper)
+      : follower_(std::move(follower)),
+        gains_(std::move(gains)),
+        wheelbase_(wheelbase),
+        lr_(lr),
+        steer_ratio_(steer_ratio),
+        planner_(planner),
+        mapper_(mapper) {}
+
+  ksu_daq::sim::PlanFollower follower_;
+  ksu_daq::sim::Plan gains_;
+  double wheelbase_, lr_, steer_ratio_;
+  Planner planner_;
+  ConeMapper mapper_;
+  PlannedLine line_;
+  bool have_line_ = false, replanned_ = false, finished_ = false;
+  double replanned_at_ = -1e9;
 };
 
 // The inspection mission (DO.1.3): the car's on stands, the drivetrain turns slowly and the

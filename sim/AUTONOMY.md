@@ -433,3 +433,10 @@ Worked as a wave of agents on tq tasks, merged one at a time and run again toget
 - Run together on the merged branch: the smoke test, acceleration, skidpad, autocross, EBS
   test and inspection `--check`, two faults, and autodrive's ac18 lap (58-61 s): all pass.
 - Next (on tq): #15, then #51-#53 (the stack's own state, a map, autocross on it).
+- Step 3, the map and the plan (#52): `ksu_autonomy_driver --map` maps the plant's cone reports
+  (`ConeMapper`: gated association, a Kalman landmark per cone, colour votes, a cone after 3 scans)
+  and plans the line down the middle of the blue and yellow gates as it goes (`Planner`: smoothed
+  middles, speed from curvature, the start line of large orange cones, the finish and the stop),
+  driven by the same path follower on the stack's own estimate. `big-sim --mission autocross --map`.
+  Stray markings are not a cone type of their own; they are obstacles (decided 2026-12-23).
+  Diagram: `software/autonomy/README.md`. Scoring autocross on this is #53.
