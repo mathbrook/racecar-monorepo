@@ -2,18 +2,18 @@
  "schema": 1,
  "track": "michigan2026",
  "drivetrain": "rwd_emrax",
- "generated_by": "kmslap export-plan, python-data-analysis a982a6f-dirty",
+ "generated_by": "kmslap export-plan, python-data-analysis f41d922",
  "plan": {
   "grip": 0.85,
-  "margin_m": 0.15,
-  "node_step_m": 2.0,
+  "margin_m": 0.25,
+  "node_step_m": 1.0,
   "regen": false,
   "soc": 1.0,
-  "lap_time_s": 58.96988513201374,
+  "lap_time_s": 60.71210186530162,
   "converged": true,
   "solver": "models/mintime_dt (double-track min-time OCP)",
   "closed": true,
-  "line_length_m": 1192.1279902924155
+  "line_length_m": 1195.2671231801037
  },
  "columns": {
   "s": "m, arc length along the line",
@@ -45,7 +45,7 @@
     0.12217304763960307,
     0.20943951023931956
    ],
-   "lateral": "lqr",
+   "lateral": "pid",
    "regen_travel": 0.0,
    "regen_wheel_torque": 0.0,
    "regen_power": 0.0
