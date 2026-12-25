@@ -11,23 +11,36 @@
 //
 // Other repos take it from the flake instead: nix build .#sil (or
 // .#sil-4wd_dti), bin/vcu-sil, built without PlatformIO (nix/sil.nix).
+//
+// With --clock-fds IN OUT it runs on the big sim's clock in lockstep
+// instead of the wall clock (the racecar repo's sim/AUTONOMY.md, "The
+// clock"): a millisecond per tick read from IN, as fast as the sim goes.
+// Only this harness steps differently; the firmware's logic is the same.
+// Each tick says how many frames are on each bus so far, and the SIL reads
+// exactly those before it ticks the VCU, in a canonical order (by ID), so
+// a run is the same run each time. It answers on OUT when it's done.
 #include <sim_car.hpp>
 #include <sim_inputs.hpp>
 
+#include <algorithm>
 #include <cerrno>
+#include <cinttypes>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <fcntl.h>
 #include <linux/can.h>
 #include <linux/can/raw.h>
 #include <net/if.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -60,17 +73,22 @@ public:
 
   // Everything waiting on the interface, into the VCU's RX queue
   void receive_into(sim::Bus &bus) {
-    can_message m;
-    while (receive(&m))
+    for (const auto &m : collect())
       bus.inject(m);
   }
 
   // ...or to the simulated driver and sensors
   void receive_into(sim::SimInputs &inputs, uint32_t now_ms) {
-    can_message m;
-    while (receive(&m))
+    for (const auto &m : collect())
       inputs.on_frame(m, now_ms);
   }
+
+  // Lockstep: the next receive takes exactly the frames that make
+  // `on_bus` on the interface (everyone's, less this socket's own), and
+  // waits for them
+  void expect(uint64_t on_bus) { expected = on_bus - sent; }
+  uint64_t frames_sent() const { return sent; }
+  const std::string &interface() const { return name; }
 
   // One frame of the SIL's own (sim_inputs.hpp's SIM_VCU_OUTPUTS): dropped
   // if the interface is busy, the next one's 10 ms behind
@@ -79,8 +97,9 @@ public:
     f.can_id = id;
     f.can_dlc = 8;
     memcpy(f.data, data, 8);
-    if (write(fd, &f, sizeof(f)) != sizeof(f) && errno != EAGAIN &&
-        errno != ENOBUFS)
+    if (write(fd, &f, sizeof(f)) == sizeof(f))
+      sent++;
+    else if (errno != EAGAIN && errno != ENOBUFS)
       die("write");
   }
 
@@ -101,6 +120,7 @@ public:
           break; // queue full, try again next loop
         die("write");
       }
+      sent++;
       pending.pop_front();
     }
     // Like a real controller, drop the oldest if we're hopelessly behind
@@ -112,11 +132,46 @@ private:
   std::string name;
   int fd;
   std::deque<can_message> pending;
+  uint64_t sent = 0, received = 0;
+  int64_t expected = -1; // lockstep: frames to have received by the next collect
+
+  // What's come in: everything waiting, or in lockstep exactly what's
+  // expected, by ID (each ID's frames in their order)
+  std::vector<can_message> collect() {
+    std::vector<can_message> out;
+    can_message m;
+    if (expected < 0) {
+      while (receive(&m))
+        out.push_back(m);
+      return out;
+    }
+    int waited_ms = 0;
+    while (int64_t(received) < expected) {
+      if (receive(&m)) {
+        out.push_back(m);
+        continue;
+      }
+      pollfd p{fd, POLLIN, 0};
+      if (poll(&p, 1, 100) == 0 && (waited_ms += 100) >= 10000) {
+        fprintf(stderr, "%s: %" PRIu64 " of %" PRId64 " frames in 10 s\n",
+                name.c_str(), received, expected);
+        break;
+      }
+    }
+    expected = -1;
+    std::stable_sort(out.begin(), out.end(),
+                     [](const can_message &a, const can_message &b) {
+                       return std::pair(a.is_extended, a.id) <
+                              std::pair(b.is_extended, b.id);
+                     });
+    return out;
+  }
 
   bool receive(can_message *m) {
     can_frame f;
     if (read(fd, &f, sizeof(f)) != sizeof(f))
       return false;
+    received++;
     m->is_extended = f.can_id & CAN_EFF_FLAG;
     m->id = f.can_id & (m->is_extended ? CAN_EFF_MASK : CAN_SFF_MASK);
     m->length = f.can_dlc;
@@ -152,6 +207,7 @@ void usage(const char *argv0) {
   fprintf(stderr,
           "usage: %s [--acc IF] [--inv IF] [--daq IF] [--driver IF]\n"
           "          [--healthy-ts] [--version HEX] [--verbose]\n"
+          "          [--clock-fds IN OUT]\n"
           "\n"
           "  --acc/--inv/--daq  interfaces for the three buses\n"
           "                     (default vcan_acc, vcan_inv, vcan_daq)\n"
@@ -163,7 +219,14 @@ void usage(const char *argv0) {
           "                     it the SIL fakes nothing on CAN: every other\n"
           "                     board comes from the buses, as on the car\n"
           "  --version HEX      firmware version to report before any update\n"
-          "  --verbose          echo the firmware's own log output\n",
+          "  --verbose          echo the firmware's own log output\n"
+          "  --clock-fds IN OUT step on the big sim's clock in lockstep, not\n"
+          "                     the wall clock: says \"ready\" on OUT once its\n"
+          "                     buses are open, then for each tick line on\n"
+          "                     IN (STEP T_NS IF=N ...: the frames on each\n"
+          "                     bus so far) reads those frames, steps a\n"
+          "                     millisecond and answers STEP NEXT_NS IF=SENT\n"
+          "                     (ksu_autonomy_clock_pipe runs it so)\n",
           argv0);
 }
 
@@ -174,6 +237,7 @@ int main(int argc, char **argv) {
   std::string driver_if;
   bool healthy_ts = false, verbose = false;
   uint32_t version = 0x00000001;
+  int clock_in = -1, clock_out = -1;
 
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -191,6 +255,10 @@ int main(int argc, char **argv) {
     else if (a == "--healthy-ts") healthy_ts = true;
     else if (a == "--version") version = strtoul(next(), nullptr, 16);
     else if (a == "--verbose") verbose = true;
+    else if (a == "--clock-fds") {
+      clock_in = atoi(next());
+      clock_out = atoi(next());
+    }
     else {
       usage(argv[0]);
       return 2;
@@ -207,6 +275,22 @@ int main(int argc, char **argv) {
     driver = std::make_unique<SocketCan>(driver_if);
   sim::SimInputs inputs;
 
+  // Lockstep: the ticks in and the acks out, and the sim's time at the
+  // first tick, its 0 ms
+  FILE *ticks = nullptr, *acks = nullptr;
+  if (clock_in >= 0) {
+    ticks = fdopen(clock_in, "r");
+    acks = fdopen(clock_out, "w");
+    if (ticks == nullptr || acks == nullptr) {
+      fprintf(stderr, "--clock-fds %d %d: %s\n", clock_in, clock_out,
+              strerror(errno));
+      return 2;
+    }
+  }
+  uint64_t first_tick_ns = 0;
+  bool ticked = false;
+  SocketCan *const sockets[] = {&acc, &inv, &daq, driver.get()};
+
   const uint32_t start = monotonic_ms();
   auto car = std::make_unique<sim::Car>();
   car->board.install(boot::SLOT_A, std::vector<uint8_t>(1000, 0x5A), version);
@@ -221,8 +305,43 @@ int main(int argc, char **argv) {
   bool driver_fresh = false;
   uint32_t last_outputs = 0;
 
+  if (acks != nullptr) {
+    fprintf(acks, "ready\n");
+    fflush(acks);
+  }
+
+  uint64_t tick_step = 0, tick_ns = 0;
   while (!stop) {
-    const uint32_t now = monotonic_ms() - start;
+    uint32_t now = monotonic_ms() - start;
+    if (ticks != nullptr) {
+      // The next tick: its step, its time, and the frames on each bus so
+      // far, each socket to read its share before the VCU ticks
+      char *line = nullptr;
+      size_t size = 0;
+      const ssize_t n = getline(&line, &size, ticks);
+      if (n < 0) {
+        free(line);
+        break; // the clock's gone
+      }
+      char *rest = line;
+      tick_step = strtoull(rest, &rest, 10);
+      tick_ns = strtoull(rest, &rest, 10);
+      std::map<std::string, uint64_t> on_bus;
+      for (char *word = strtok(rest, " \n"); word != nullptr;
+           word = strtok(nullptr, " \n")) {
+        if (char *eq = strrchr(word, '='))
+          on_bus[std::string(word, eq)] = strtoull(eq + 1, nullptr, 10);
+      }
+      free(line);
+      for (SocketCan *s : sockets)
+        if (s != nullptr)
+          s->expect(on_bus[s->interface()]);
+      if (!ticked) {
+        first_tick_ns = tick_ns;
+        ticked = true;
+      }
+      now = uint32_t((tick_ns - first_tick_ns) / 1000000);
+    }
     sim::set_now(now);
 
     if (healthy_ts && now - last_fake >= 100) {
@@ -282,6 +401,18 @@ int main(int argc, char **argv) {
       car->board.trial = trial;
       sim::set_echo_log(verbose);
       transitions_seen = 0;
+    }
+
+    // Lockstep: done with the tick; the next one a millisecond on
+    if (acks != nullptr) {
+      fprintf(acks, "%" PRIu64 " %" PRIu64, tick_step, tick_ns + 1000000);
+      for (SocketCan *s : sockets)
+        if (s != nullptr)
+          fprintf(acks, " %s=%" PRIu64, s->interface().c_str(),
+                  s->frames_sent());
+      fprintf(acks, "\n");
+      fflush(acks);
+      continue;
     }
 
     // Sleep to the next millisecond

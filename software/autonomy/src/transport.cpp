@@ -64,7 +64,9 @@ void validate_run(const std::string& run) { validate_key("run name", run, false)
 void validate_topic(std::string_view topic) { validate_key("topic", topic, true); }
 
 Session::Session(const SessionOptions& options)
-    : session_((validate_run(options.run), open_session(options))), prefix_("ksu/" + options.run) {}
+    : session_((validate_run(options.run), open_session(options))),
+      prefix_("ksu/" + options.run),
+      lossless_(options.lossless) {}
 
 std::string Session::key(std::string_view topic) const {
   validate_topic(topic);
@@ -79,6 +81,9 @@ void Publisher::publish(std::string_view topic, const google::protobuf::Message&
 void Publisher::publish(const Envelope& envelope) {
   zenoh::Session::PutOptions options;
   options.encoding = zenoh::Encoding(std::string(kEncodingPrefix) + envelope.type);
+  if (session_.lossless()) {
+    options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
+  }
   session_.zenoh().put(zenoh::KeyExpr(session_.key(envelope.topic)), zenoh::Bytes(envelope.bytes),
                        std::move(options));
 }

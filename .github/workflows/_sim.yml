@@ -1,8 +1,9 @@
 name: sim
 
 # sim/: the big sim. Autodrive laps ac18 through the VCU's firmware (the SIL), with the car
-# computer's logger and controller, and the lap has to be clean. Called by ci.yml, not run on
-# its own.
+# computer's logger and controller, and the lap has to be clean. Then every driverless mission
+# start to end on the sim's clock (--fast, sim/AUTONOMY.md "The clock"), scored, and one run twice
+# to show it's the same run. Called by ci.yml, not run on its own.
 on:
   workflow_call:
 
@@ -43,6 +44,31 @@ jobs:
         env:
           KSU_BIG_SIM_DIR: ${{ runner.temp }}/big-sim
         run: ./result/bin/big-sim --mission acceleration --smoke
+
+      # Whole missions, on the sim's clock in lockstep: as fast as the processes step, the same
+      # run each time. Each mission from staging to Finished, scored as the officials would
+      # (--check); autocross also on the stack's own map; the remote stop and a killed stack each
+      # to Emergency (--fault). About a minute in all on a laptop (2026-12-25)
+      - name: Driverless missions, scored, on the sim's clock
+        timeout-minutes: 20
+        env:
+          KSU_BIG_SIM_DIR: ${{ runner.temp }}/big-sim
+        run: |
+          for mission in acceleration skidpad autocross ebs-test inspection; do
+            ./result/bin/big-sim --fast --mission "$mission" --check
+          done
+          ./result/bin/big-sim --fast --mission autocross --map --check
+          for fault in remote-stop stack-silent; do
+            ./result/bin/big-sim --fast --mission acceleration --fault "$fault"
+          done
+
+      # The same run twice on the sim's clock is the same run: every event the plant logs and the
+      # score, to the printed precision
+      - name: The sim's clock gives the same run twice
+        timeout-minutes: 10
+        env:
+          BIG_SIM: ./result/bin/big-sim
+        run: sim/determinism.sh --mission autocross --map --check
 
       # The logger's MCAP (the DAQ bus) and the plant's (the 3D scene, the map, its state):
       # open both in Foxglove with sim/big-sim.layout.json to watch the lap

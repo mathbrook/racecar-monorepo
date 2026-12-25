@@ -39,6 +39,9 @@ struct SessionOptions {
   std::vector<std::string> connect;  // locators to connect to: "tcp/192.168.1.5:7447"
   std::vector<std::string> listen;   // locators to listen on: "tcp/0.0.0.0:7447"
   bool scout = true;                 // multicast scouting; off for isolated runs and sandboxes
+  // Publish with congestion control Block: nothing is dropped, a publish may wait. For the sim's
+  // clock in lockstep (lockstep.hpp), where a lost message is a different run
+  bool lossless = false;
 };
 
 // Throws std::invalid_argument if a run name or a topic is not a plain key: no empty or leading,
@@ -52,12 +55,17 @@ class Session {
 
   const std::string& prefix() const { return prefix_; }
   const zenoh::Session& zenoh() const { return session_; }
+  zenoh::Session& zenoh() { return session_; }  // a liveliness token needs it
   // The key a topic goes on: ksu/<run>/<topic>
   std::string key(std::string_view topic) const;
 
  private:
   zenoh::Session session_;
   std::string prefix_;
+  bool lossless_ = false;
+
+ public:
+  bool lossless() const { return lossless_; }
 };
 
 class Publisher {

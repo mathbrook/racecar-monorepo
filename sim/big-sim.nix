@@ -7,6 +7,7 @@
 #   nix run .#big-sim -- --laps 1           # one lap, then pass or fail (CI runs this)
 #   nix run .#big-sim -- --private --mission skidpad --check   # a driverless run, scored
 #   nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
+#   nix run .#big-sim -- --private --fast --mission skidpad --check   # the same, on the sim's clock
 #
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
@@ -29,7 +30,7 @@ writeShellApplication {
 
     usage() {
       cat >&2 <<EOF
-    Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
+    Usage: big-sim [--gamepad [DEV]] [--private] [--fast] [--for SEC] [--laps N [--lap-window MIN:MAX]]
                    [--controller slip|fixed] [--tire-scale X]
                    [--mission NAME [--track NAME] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
                    [--sensor-noise] [--raw-pose | --map]]
@@ -40,7 +41,11 @@ writeShellApplication {
                      the start
       --private      make the buses in a private network namespace: no sudo, but nothing
                      outside it (Foxglove) can reach the sim
-      --for SEC      stop after SEC seconds
+      --fast         run on the sim's clock in lockstep, not the wall clock: the plant owns
+                     the clock, and the VCU, the BMS sim, the controller, the logger and the
+                     stack each step only when it ticks, so the run goes as fast as they can
+                     and is the same run each time (sim/AUTONOMY.md "The clock")
+      --for SEC      stop after SEC seconds (of the wall clock)
       --laps N       autodrive N laps, then stop: exit 0 if they were clean (the VCU ready
                      to drive and staying so, no cones, every lap inside --lap-window)
       --lap-window MIN:MAX  the lap times --laps accepts, s
@@ -88,6 +93,7 @@ writeShellApplication {
 
     pad=""
     private=0
+    fast=0
     duration=0
     laps=0
     lap_window=""
@@ -107,6 +113,7 @@ writeShellApplication {
         --gamepad)
           if [[ $# -ge 2 && $2 != --* ]]; then pad=$2; shift 2; else pad=auto; shift; fi ;;
         --private) private=1; shift ;;
+        --fast) fast=1; shift ;;
         --for) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage; duration=$2; shift 2 ;;
         --laps) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || usage; laps=$2; shift 2 ;;
         --lap-window) [[ $# -ge 2 ]] || usage; lap_window=$2; shift 2 ;;
@@ -123,6 +130,10 @@ writeShellApplication {
         *) usage ;;
       esac
     done
+    if (( fast )) && [[ -n $pad ]]; then
+      echo "--fast is the sim's own clock: not with --gamepad" >&2
+      exit 1
+    fi
     if (( laps )) && [[ -n $pad || -n $mission ]]; then
       echo "--laps is for autodrive, not with --gamepad or --mission" >&2
       exit 1
@@ -210,14 +221,42 @@ writeShellApplication {
     (( port )) || { echo "big-sim: no free port for the stack's transport" >&2; exit 1; }
     transport_stack=(--run "$run_name" --no-scout --listen "tcp/127.0.0.1:$port")
     transport_peer=(--run "$run_name" --no-scout --connect "tcp/127.0.0.1:$port")
+    transport_plant=("''${transport_peer[@]}")
     echo "big-sim: the stack's transport: run $run_name on tcp/127.0.0.1:$port"
+
+    # --fast: the plant owns the sim's clock, on the same transport (it listens, everyone else
+    # connects), and the rest are its members, each stepping when it ticks
+    clock_members=vcu,bms,control,logger
+    vcu_clock=()
+    vcu_args=()
+    bms_clock=()
+    control_clock=()
+    logger_clock=()
+    stack_clock=()
+    record_clock=()
+    if (( fast )); then
+      transport_plant=("''${transport_stack[@]}")
+      transport_stack=("''${transport_peer[@]}")
+      [[ -z $mission ]] || clock_members+=,stack
+      vcu_clock=(${ksu_autonomy}/bin/ksu_autonomy_clock_pipe --clock vcu "''${transport_peer[@]}" --)
+      vcu_args=(--clock-fds 3 4)
+      bms_clock=(--clock bms "''${transport_peer[@]}")
+      control_clock=(--clock control "''${transport_peer[@]}")
+      logger_clock=(--clock logger "''${transport_peer[@]}")
+      stack_clock=(--clock stack)
+      record_clock=(--sim-clock)
+      echo "big-sim: --fast: the sim's clock, the plant's, with $clock_members"
+    fi
 
     plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim "''${tire_scale[@]}")
     if [[ -n $pad ]]; then
       plant_args+=(--gamepad "$pad")
     fi
+    if (( fast )); then
+      plant_args+=("''${transport_plant[@]}" --clock "$clock_members")
+    fi
     if [[ -n $mission ]]; then
-      plant_args+=("''${transport_peer[@]}")
+      (( fast )) || plant_args+=("''${transport_plant[@]}")
       plant_args+=(--mission "$mission" --track "$share/tracks/$track.json" "''${dv_args[@]}")
     elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)
@@ -240,10 +279,10 @@ writeShellApplication {
     # reaches them all anyway, from the terminal
     # Then a moment for them to go, the recorders to finish their files (up to 2 s)
     trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done' EXIT
-    run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
-    run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
-    run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
-    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 "''${controller[@]}"
+    run vcu "''${vcu_clock[@]}" ${vcu-sil}/bin/vcu-sil --driver vcan_sim "''${vcu_args[@]}"
+    run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu "''${bms_clock[@]}"
+    run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0 "''${logger_clock[@]}"
+    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 "''${controller[@]}" "''${control_clock[@]}"
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
     if [[ -n $mission ]]; then
       # Its own pid, for --fault stack-silent to kill (the plant starts after)
@@ -254,12 +293,13 @@ writeShellApplication {
         (( ! map )) || stack_args+=(--map)
       fi
       ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${transport_stack[@]}" "''${stack_args[@]}" "''${raw_pose[@]}" \
+        "''${stack_clock[@]}" \
         > >(sed -u "s/^/[stack] /") 2>&1 &
       [[ $fault != stack-silent* ]] || plant_args+=(--stack-pid $!)
       # The stack's state estimate, on state/estimate, recorded beside the plant's truth
       # (not through run's sed: the file only closes if it outlives it)
       ${ksu_autonomy}/bin/ksu_autonomy_record -o "$dir/recordings/stack_$(date +%Y-%m-%d_%H-%M-%S).mcap" \
-        "''${transport_peer[@]}" >/dev/null 2>&1 &
+        "''${transport_peer[@]}" "''${record_clock[@]}" >/dev/null 2>&1 &
     fi
 
     cat >&2 <<EOF

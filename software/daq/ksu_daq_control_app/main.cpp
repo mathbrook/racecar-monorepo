@@ -15,6 +15,8 @@
 #include "ksu_daq/core/signals.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
 
+#include "ksu_autonomy/lockstep.hpp"
+
 #include <spdlog/spdlog.h>
 
 #include <getopt.h>
@@ -52,6 +54,10 @@ struct Options {
   unsigned rate_hz = 100;
   int rt_priority = 0;
   std::chrono::seconds stats_interval{60};
+  // With --clock NAME: a member of the sim's clock in lockstep (software/autonomy lockstep.hpp), on
+  // the stack's transport
+  std::string clock;
+  ksu_autonomy::SessionOptions transport;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -66,6 +72,9 @@ void usage(const char* program, std::ostream& out) {
       << "      --rate HZ              frames per second (default 100; the VCU falls back after 30 ms)\n"
       << "      --rt-priority N        run the control loop SCHED_FIFO at this priority (1-99)\n"
       << "  -s, --stats-interval SEC   seconds between log lines with counts (default 60, 0 = off)\n"
+      << "      --clock NAME           step on the sim's clock in lockstep as member NAME, not the wall clock\n"
+      << "                             (sim/AUTONOMY.md \"The clock\"); the clock's transport: --run NAME,\n"
+      << "                             --connect LOC, --listen LOC, --no-scout\n"
       << "  -h, --help                 show this help\n";
 }
 
@@ -76,7 +85,8 @@ bool parse(const char* text, T& out) {
   return err == std::errc() && end == view.data() + view.size();
 }
 
-enum Long { Ceiling = 1000, ControllerOpt, ParamsOpt, NoEngage, Rate, RtPriority };
+enum Long { Ceiling = 1000, ControllerOpt, ParamsOpt, NoEngage, Rate, RtPriority, ClockOpt, RunOpt, ConnectOpt,
+            ListenOpt, NoScoutOpt };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -88,6 +98,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"rate", required_argument, nullptr, Rate},
     {"rt-priority", required_argument, nullptr, RtPriority},
     {"stats-interval", required_argument, nullptr, 's'},
+    {"clock", required_argument, nullptr, ClockOpt},
+    {"run", required_argument, nullptr, RunOpt},
+    {"connect", required_argument, nullptr, ConnectOpt},
+    {"listen", required_argument, nullptr, ListenOpt},
+    {"no-scout", no_argument, nullptr, NoScoutOpt},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0},
   };
@@ -143,6 +158,21 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         o.stats_interval = std::chrono::seconds(seconds);
         break;
       }
+      case ClockOpt:
+        o.clock = optarg;
+        break;
+      case RunOpt:
+        o.transport.run = optarg;
+        break;
+      case ConnectOpt:
+        o.transport.connect.emplace_back(optarg);
+        break;
+      case ListenOpt:
+        o.transport.listen.emplace_back(optarg);
+        break;
+      case NoScoutOpt:
+        o.transport.scout = false;
+        break;
       case 'h':
         usage(argv[0], std::cout);
         exit_code = 0;
@@ -159,7 +189,13 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   return o;
 }
 
+// With --clock, the sim's time (its tick's) stands in for the monotonic clock: set by the control loop
+std::atomic<int64_t> g_sim_ns{-1};
+
 int64_t monotonic_ns() {
+  if (const int64_t sim = g_sim_ns.load(std::memory_order_relaxed); sim >= 0) {
+    return sim;
+  }
   timespec ts{};
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return int64_t{ts.tv_sec} * 1'000'000'000 + ts.tv_nsec;
@@ -233,6 +269,24 @@ int main(int argc, char** argv) {
   });
 
   SocketCanSender sender(o.interface);
+  // With --clock: a member of the sim's clock. The control loop takes every tick (the reader drained
+  // on it, at its time) and sends at its rate in the sim's time
+  std::unique_ptr<ksu_autonomy::Session> session;
+  std::unique_ptr<ksu_autonomy::lockstep::Member> member;
+  if (!o.clock.empty()) {
+    auto transport = o.transport;
+    transport.lossless = true;
+    try {
+      session = std::make_unique<ksu_autonomy::Session>(transport);
+      member = std::make_unique<ksu_autonomy::lockstep::Member>(*session, o.clock);
+    } catch (const std::exception& e) {
+      spdlog::critical("--clock {}: {}", o.clock, e.what());
+      return 1;
+    }
+    reader.open();
+    member->join();
+    spdlog::info("on the sim's clock under {}, as {}", session->prefix(), o.clock);
+  }
   std::atomic<int> sched_error{-1};  // -1 until the loop has set itself up
   std::atomic<int64_t> max_late_ns{0};
   std::atomic<uint64_t> overruns{0};
@@ -267,6 +321,33 @@ int main(int argc, char** argv) {
     };
 
     int64_t next = monotonic_ns();
+    // Lockstep: each tick acked once its step is done (the next wait), and the reader drained on
+    // each; back when the sim's time reaches the next period. False once stopped
+    std::optional<ksu_autonomy::lockstep::Tick> tick;
+    bool first = true;
+    const auto wait_for_tick = [&](std::stop_token& stop) {
+      for (;;) {
+        if (tick) {
+          member->ack(*tick, tick->t_ns + 1'000'000, {{o.interface, sender.sent()}});
+          tick.reset();
+        }
+        if (stop.stop_requested()) {
+          return false;
+        }
+        tick = member->next(std::chrono::milliseconds(100));
+        if (!tick) {
+          continue;
+        }
+        g_sim_ns.store(int64_t(tick->t_ns));
+        const auto it = tick->frames.find(o.interface);
+        reader.drain(it == tick->frames.end() ? 0 : it->second);
+        if (first || int64_t(tick->t_ns) >= next) {
+          next = (first ? int64_t(tick->t_ns) : next) + period;
+          first = false;
+          return true;
+        }
+      }
+    };
     const auto wait_for_period = [&] {
       next += period;
       const timespec wake = to_timespec(next);
@@ -284,7 +365,13 @@ int main(int argc, char** argv) {
     };
 
     while (!stop.stop_requested()) {
-      wait_for_period();
+      if (member) {
+        if (!wait_for_tick(stop)) {
+          return;  // the sim's over: no hand-back on a clock that's gone
+        }
+      } else {
+        wait_for_period();
+      }
       if (slip) {
         const SlipController::Result r = slip->step(now_us());
         reasons.store(r.reasons, std::memory_order_relaxed);
@@ -308,7 +395,9 @@ int main(int argc, char** argv) {
     }
   });
 
-  reader.start();
+  if (!member) {
+    reader.start();
+  }
 
   while (sched_error.load() < 0) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));

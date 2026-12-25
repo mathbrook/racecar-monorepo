@@ -4,15 +4,15 @@ The goal: `nix run .#big-sim -- --autonomous` runs a driverless mission with nob
 driving. An autonomy stack sees the track only through virtual sensors (a stereo camera,
 a LiDAR, the VectorNav, the wheel speeds), decides where to go, and drives the virtual
 car through the VCU's real firmware over CAN. The missions are checked on a laptop with
-one command each; CI only builds, lints and smoke-tests (below).
+one command each; CI builds, lints and runs every mission on the sim's clock (below).
 
 This is the plan, started 2026-11-30. Progress is at the end.
 
 ## What CI runs, and what it doesn't
 
-CI never runs a whole mission or anything rendered. Those run on a laptop:
-`nix run .#big-sim -- --mission NAME` exits with pass or fail, the same way `--laps` does.
-CI runs:
+CI never runs anything rendered: that runs on a laptop. `nix run .#big-sim -- --mission NAME`
+exits with pass or fail, the same way `--laps` does. Since #435 CI runs whole missions too, on
+the sim's clock (`--fast`, The clock below): each scored, in seconds. CI runs:
 
 - builds for x86 and aarch64 (the Pi and the Orin), with warnings as errors;
 - unit tests: the transport, the protos, the VCU's Driverless System Status and its
@@ -20,7 +20,11 @@ CI runs:
   canned inputs;
 - linting: clang-format, and `buf lint` on the protos;
 - smoke tests that take seconds: the stack starts, a message round-trips through Zenoh
-  into an MCAP and back out through replay, and the sim reaches Ready, then Driving.
+  into an MCAP and back out through replay, and the sim reaches Ready, then Driving;
+- the missions, `big-sim --fast --mission NAME --check` (acceleration, skidpad, autocross, the
+  EBS test, inspection, autocross on the stack's own map) and two faults to Emergency
+  (`remote-stop`, `stack-silent`), and one of them run twice to show it's the same run
+  (`sim/determinism.sh`). In `_sim.yml`; real time stays on the laptop.
 
 ## Use tools that exist
 
@@ -223,7 +227,8 @@ Zenoh has more than pub/sub: queries with replies, stored keys, liveliness token
 admin space. Streams (sensors, the estimate) stay pub/sub; the rest moves to what fits it.
 In this order, each on tq:
 
-1. **The sim's clock drives the stack (#435).** The plant owns the clock
+1. **The sim's clock drives the stack (#435, done 2026-12-25 but the course sweep: The clock,
+   below).** The plant owns the clock
    (`ksu/<run>/clock`); every node advances only when the clock does, and a node waiting
    on its inputs holds the clock back. On the car the clock is the wall clock and node code
    doesn't change. The VCU SIL gets a stepped mode (its harness only; the firmware logic is
@@ -281,12 +286,77 @@ are flags on these stubs, so the tests can check that each one ends in Emergency
 
 ## The clock
 
-Everything runs on the wall clock: the plant (`realtime_ns`), the SIL (`hal::millis`), the
-controller. The cone sensor keeps up with that easily. Gazebo's rendering may not, on a
-laptop without a good GPU. If it doesn't, the plant owns a sim clock and the SIL, the
-stack and Gazebo step on it (lockstep), so a run that renders slowly is the same run,
-only slower. Lockstep is now planned for every run, not only rendered ones (#435, Beyond
-pub/sub above): faster than real time without Gazebo, and the same run each time.
+On the car, and in the big sim by default, everything runs on the wall clock: the plant
+(`realtime_ns`), the SIL (`hal::millis`), the controller, the stack. `big-sim --fast` runs on
+the sim's clock instead (#435): the plant owns it and every other program steps only when it
+ticks, so a run goes as fast as the programs can step (5 to 7 times real time on a laptop,
+Progress below) and the same run is the same run each time. Gazebo's rendering (step 4) steps
+on the same clock, so a run that renders slowly is the same run, only slower.
+
+```mermaid
+sequenceDiagram
+    participant P as plant (the clock)
+    participant M as each member (vcu, bms, control, logger, stack)
+    Note over P,M: before step 0 each member opens its CAN sockets, then declares<br/>its liveliness token ksu/RUN/clock/member/NAME. The plant waits for all
+    loop every 1 ms of sim time, step k
+        P->>P: wait for the acks of step k-1 from the members due then (or their leaving)
+        P->>P: drain its CAN sockets to the counts, then step k (5 x 0.2 ms), send its frames
+        P->>M: ksu/RUN/clock "k T_k bus=N ..." (every frame on each bus so far)
+        M->>M: drain each CAN socket to N less its own, sorted by ID, at time T_k
+        M->>M: its step at T_k (the VCU's tick, the 100 Hz loop when due ...), send its frames
+        M->>P: ksu/RUN/clock/ack/NAME "k NEXT_NS bus=SENT ..."
+    end
+```
+
+- **One clock, the plant's.** Each tick is a millisecond of sim time, the plant's own loop (its
+  5 steps of 0.2 ms). The tick goes out on `ksu/<run>/clock` (Zenoh, the stack's transport, the
+  run's prefix): the step, its time T (ns since the Unix epoch: the wall clock at the plant's
+  start plus the steps, so the stamps read as dates) and, for each CAN interface, every frame
+  sent on it so far by anyone. Text, one line: `STEP T_NS vcan_daq=N vcan_inv=N ...`.
+- **The barrier is the acks.** After its step each member puts `STEP NEXT_NS IF=SENT ...` on
+  `ksu/<run>/clock/ack/<name>`: the frames it has sent so far on each interface, and when it
+  next wants to step. The plant starts the next tick once every member due at this one has
+  acked it; a member that isn't due (the BMS sim steps every 8 ms) isn't waited for. A member
+  still working holds the clock back. Ticks and acks are put lossless (congestion control
+  Block) and express, and with `--fast` every publish on the transport is lossless
+  (`SessionOptions::lossless`), so nothing a run depends on is dropped.
+- **The CAN frames still go over vcan, deterministically.** vcan delivers to every other socket
+  on the bus at once, but when it does relative to a reader is the kernel's affair. So the counts:
+  before its step a member reads each socket until it has the tick's count for that bus less the
+  frames that socket sent itself, waiting if the kernel hasn't delivered them yet. Those are
+  exactly the frames sent before the step: the plant's of this tick, the others' of the last.
+  Their order across senders is then made canonical: sorted by ID (standard before extended),
+  each ID's frames in their order (one sender's). The plant drains its sockets the same way at
+  the start of each tick. Frames from the members' step k reach the plant at its step k+1 and
+  each other at k+1, as about a millisecond's latency does in real time.
+- **Zenoh's own messages** (the cones the plant's sensors report, to the stack) are published
+  before the tick that follows them, on the same link, so the stack has them when the tick comes.
+- **Each member steps on the clock** (each with `--clock NAME` and the transport's flags):
+  - the VCU's SIL (`firmware/vcu` `sil/sil_main.cpp --clock-fds IN OUT`): only its harness
+    changes, the firmware's logic doesn't. It reads a tick line, drains its four buses to the
+    counts, sets `hal::millis` to the tick's time and ticks the VCU once, and answers. It doesn't
+    link Zenoh (a PlatformIO project, built for the Teensy too): `ksu_autonomy_clock_pipe` is its
+    Zenoh side and runs it with the ticks on fd 3 and the acks on fd 4;
+  - the BMS sim and the ACU (`ksu_daq_bms_sim --clock bms`): its 8 ms step;
+  - the Pi's controller (`ksu_daq_control --clock control`): its reader drained each tick, its
+    100 Hz loop on the sim's time;
+  - the logger (`ksu_daq --clock logger`): each tick's frames stamped with its time;
+  - the stack's driver (`ksu_autonomy_driver --clock stack`): its reader drained each tick, its
+    100 Hz loop and its estimator on the sim's time (`set_sim_now`: `now_ns()` is the tick's);
+  - the stack's recorder (`ksu_autonomy_record --sim-clock`) follows the clock without holding it
+    back, stamping with its latest tick.
+- **A dead member doesn't stop the clock.** Each member holds a liveliness token
+  (`ksu/<run>/clock/member/<name>`) while it runs; when its process dies its session closes and
+  the plant drops it from the barrier at once (`--fault stack-silent`: the stack is killed, the
+  plant goes on, the VCU sees the silence and goes to Emergency 70 ms later, 60 ms in real time). A
+  member that is alive but hasn't acked in `--clock-timeout` (10 s) is dropped too, with an error
+  that the run is no longer reproducible.
+- On the car nothing changes: without `--clock` every program reads the wall clock as before, and
+  the code paths are the old ones. The topology changes only with `--fast`: the plant listens
+  and every other program connects to it.
+- `sim/determinism.sh ARGS` runs `big-sim --fast ARGS` twice and diffs every line the plant logs
+  (each event at its sim time, the score). CI runs it on the mapped autocross.
+- Not done (#441): a command that scores N generated autocross courses on the clock.
 
 ## Steps
 
@@ -544,3 +614,31 @@ beside it is taken when none of the old width is there); gate width is the gate'
 car's yaw; the line's side at a stray is kept and nothing moves at the car; the creep counts only cones
 ahead within 0.9 m and a standing creep ends after 15 s; the orange line's on-track test also holds at
 the walk's ends.
+
+### 2026-12-25: the sim's clock in lockstep, `big-sim --fast` (#435)
+
+- Design as built: The clock, above. The plant ticks `ksu/<run>/clock` every millisecond of sim
+  time with every CAN frame counted so far per bus; the VCU's SIL (through
+  `ksu_autonomy_clock_pipe`), the BMS sim, the controller, the logger and the stack's driver each
+  drain their sockets to those counts, step, and ack; liveliness tokens let a killed member go at
+  once, and a 10 s timeout drops a hung one. The firmware's logic is untouched (`sil_main.cpp`'s
+  harness only); without `--fast` every program runs its old wall-clock path.
+- Every regression command passes both ways. Real time and `--fast` agree (wall time includes
+  about 1.5 s of start-up with `--fast`):
+
+  | run | real time | `--fast` | speed-up | score (`--fast`) |
+  |---|---|---|---|---|
+  | acceleration `--check` | 20.4 s | 4.2 s | 4.9x | 4.45 s, 0 cones, stopped 36.50 m past |
+  | skidpad `--check` | 39.2 s | 7.2 s | 5.5x | 5.75 s (laps 5.79, 5.79, 5.82, 5.71) |
+  | autocross `--check` | 46.6 s | 8.3 s | 5.6x | 31.20 s (31.19 real time) |
+  | autocross `--map --check` | 60.1 s | 10.7 s | 5.6x | 43.60 s (43.70 real time) |
+  | ebs-test `--check` | 13.8 s | 3.2 s | 4.3x | stopped 4.50 m after Stop (5.00 real time) |
+  | inspection `--check` | 37.1 s | 6.7 s | 5.5x | Finished 26.30 s after Go |
+  | `--fault stack-silent` | 11.8 s | 2.7 s | 4.4x | Emergency 70 ms after (60 real time) |
+  | `--laps 1` | 63.5 s | 8.8 s | 7.2x | 59.65 s, 0 cones (59.67 real time) |
+
+- `sim/determinism.sh` runs each twice: every plant line (each event at its sim time, the score)
+  the same, for every command above and `--sensor-noise` too. CI (`_sim.yml`) now runs every
+  mission scored with `--fast`, the two faults, and the determinism check on the mapped autocross.
+- A tick costs about 0.1 ms of wall time, nearly all of it the round trips over Zenoh.
+- Left: the course sweep (#441).

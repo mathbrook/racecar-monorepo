@@ -20,6 +20,8 @@
 //     scored as the officials would (ksu_daq/sim/dv_score.hpp), passing or failing; with
 //     --smoke, only that the VCU goes Ready, then Driving (CI); with --fault, one fault injected
 //     and the VCU checked to end in Emergency with its reason (ksu_daq/sim/dv_fault.hpp)
+//   - with --clock, the sim's clock in lockstep (software/autonomy lockstep.hpp, sim/AUTONOMY.md "The
+//     clock"): no sleeping, each millisecond as fast as its members (the VCU, the stack ...) step it
 // The model has no sensor models: what goes out is exact, with only the frames' resolution.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
@@ -36,6 +38,7 @@
 #include "ksu_daq/sim/track.hpp"
 
 #include "cone_publisher.hpp"
+#include "ksu_autonomy/lockstep.hpp"
 #include "ksu_can.hpp"  // the CAN codec (protocols/can)
 
 #include <foxglove/channel.hpp>
@@ -92,6 +95,7 @@ constexpr double kFullBrakeBar = 100;
 constexpr int64_t kVcuOutputsStaleNs = 100'000'000;
 constexpr int64_t kActuatorsStaleNs = int64_t(ksu::can::vcu_dv_actuators::kStaleAfterMs) * 1'000'000;
 constexpr int64_t kTickNs = 1'000'000;
+constexpr int64_t kSimMonoBaseNs = 1'000'000'000'000;  // --clock: the monotonic time at the first tick
 constexpr double kSmokeWithinS = 20;  // --smoke: Ready (under 1 s), Go 6 s later, Driving
 constexpr double kPedalMapNm = 240;     // the VCU's pedal map without TC: pedal x MAX_TORQUE_LIMIT_NM, the EMRAX datasheet's peak
 constexpr double kSteeringWheelMax = 2.0;  // rad of steering wheel at full stick
@@ -129,6 +133,10 @@ struct Options {
   // Noise and bias on the VectorNav and the wheel speeds, from this file (none: they go out exact)
   std::string state_noise;
   int go_button = 0, stop_button = 2;
+  // With --clock: the sim's clock in lockstep with these members, and how long one may not answer
+  bool lockstep = false;
+  std::vector<std::string> clock_members;
+  double clock_timeout_s = 10;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -170,6 +178,11 @@ void usage(const char* program, std::ostream& out) {
       << "                            stack-silent (needs --stack-pid), dsb-fault, steering-fault, dsms-off,\n"
       << "                            mission-changed, brake-released, ebs-triggered\n"
       << "      --stack-pid PID       the stack to kill for stack-silent\n"
+      << "      --clock NAMES         run on the sim's clock in lockstep (sim/AUTONOMY.md \"The clock\"): as fast as\n"
+      << "                            the members NAMES (comma separated: vcu,bms,... or none) step it, the\n"
+      << "                            clock on the stack's transport (--run, --connect, --listen, --no-scout)\n"
+      << "      --clock-timeout SEC   a member that hasn't answered a tick in SEC is dropped (default 10); one\n"
+      << "                            that exits leaves at once\n"
       << "      --state-noise FILE    add the VectorNav's and the wheel speeds' noise and bias, the numbers from\n"
       << "                            FILE (sensors/state_sensors.toml); without it they go out exact\n"
       << "      --go-button N         (default 0)   --stop-button N (default 2): the remote stop\n"
@@ -194,7 +207,7 @@ bool parse(const char* text, T& out) {
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
             Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, RunOpt, ConnectOpt, ListenOpt, NoScoutOpt,
-            FaultOpt, StackPid, StateNoise, TireScale };
+            FaultOpt, StackPid, StateNoise, TireScale, ClockOpt, ClockTimeout };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -232,6 +245,8 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"fault", required_argument, nullptr, FaultOpt},
     {"stack-pid", required_argument, nullptr, StackPid},
     {"state-noise", required_argument, nullptr, StateNoise},
+    {"clock", required_argument, nullptr, ClockOpt},
+    {"clock-timeout", required_argument, nullptr, ClockTimeout},
     {"go-button", required_argument, nullptr, GoButton},
     {"stop-button", required_argument, nullptr, StopButton},
     {"help", no_argument, nullptr, 'h'},
@@ -293,6 +308,21 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         break;
       case StackPid: ok = parse(optarg, o.stack_pid) && o.stack_pid > 0; break;
       case StateNoise: o.state_noise = optarg; break;
+      case ClockOpt: {
+        o.lockstep = true;
+        o.clock_members.clear();
+        std::string_view rest(optarg);
+        while (!rest.empty()) {
+          const size_t comma = rest.find(',');
+          const auto name = rest.substr(0, comma);
+          if (!name.empty() && name != "none") {
+            o.clock_members.emplace_back(name);
+          }
+          rest = comma == std::string_view::npos ? std::string_view() : rest.substr(comma + 1);
+        }
+        break;
+      }
+      case ClockTimeout: ok = parse(optarg, o.clock_timeout_s) && o.clock_timeout_s > 0; break;
       case GoButton: ok = parse(optarg, o.go_button); break;
       case StopButton: ok = parse(optarg, o.stop_button); break;
       case 'p': ok = parse(optarg, o.port); break;
@@ -518,6 +548,8 @@ class CanOut {
   }
 
   uint64_t failed() const { return inv_.failed() + daq_.failed(); }
+  const SocketCanSender& inv() const { return inv_; }
+  const SocketCanSender& daq() const { return daq_; }
 
  private:
   SocketCanSender inv_, daq_;
@@ -749,6 +781,23 @@ int main(int argc, char** argv) {
   // With --check, the run scored on the mission's own DV track; with --smoke, only watched.
   // Either from the VCU's status
   std::optional<ksu_daq::sim::DvScore> score;
+  // The time, for what the readers hear and what goes out: the wall clock, or with --clock the
+  // sim's, a millisecond a tick from the run's start (mono_ns from an offset, so nothing heard
+  // before the first tick looks fresh; wall_ns from the wall clock at the start, for the stamps)
+  std::atomic<int64_t> sim_mono_ns{kSimMonoBaseNs};
+  const uint64_t sim_epoch_ns = realtime_ns() / 1'000'000 * 1'000'000;
+  const auto mono_ns = [&]() -> int64_t { return o.lockstep ? sim_mono_ns.load() : monotonic_ns(); };
+  const auto wall_ns = [&]() -> uint64_t {
+    return o.lockstep ? sim_epoch_ns + uint64_t(sim_mono_ns.load() - kSimMonoBaseNs) : realtime_ns();
+  };
+  // A reader on its own thread, or with --clock drained by the loop on the clock's ticks
+  const auto start_reader = [&](SocketCanReader& r) {
+    if (o.lockstep) {
+      r.open();
+    } else {
+      r.start();
+    }
+  };
   std::atomic<int> dv_status{0}, dv_reason{0};
   std::unique_ptr<SocketCanReader> dv_status_reader;
   std::optional<ksu_daq::sim::dv::FaultCheck> fault_check;
@@ -773,7 +822,7 @@ int main(int argc, char** argv) {
         dv_reason.store(m.vcu_dv_reason);
       }
     });
-    dv_status_reader->start();
+    start_reader(*dv_status_reader);
   }
   // The pack is the BMS sim's: its voltage, charge and temperature as the Orion reports them on
   // the DAQ bus, in place of the plant's own pack until the BMS is heard
@@ -790,7 +839,7 @@ int main(int argc, char** argv) {
       pack_feed.on_soc(m3.Pack_SOC / 100.0);
     }
   });
-  pack_reader.start();
+  start_reader(pack_reader);
   spdlog::info("ksu_daq_plant: {} ({}) on {}, {} cones; CAN {} and {}; Foxglove {}:{}", plant->vehicle(),
                plant->generated_by(), track->name, track->cones.size(), o.inv, o.daq, o.host, o.port);
 
@@ -815,13 +864,13 @@ int main(int argc, char** argv) {
       vcu_state.store(m.vcu_statemachine_state);
     }
     if (!f.extended && f.id == ksu::can::vcu_dv_actuators::kId &&
-        actuators_rx.on_frame(f.data.data(), f.len, uint32_t(monotonic_ns() / 1'000'000)) ==
+        actuators_rx.on_frame(f.data.data(), f.len, uint32_t(mono_ns() / 1'000'000)) ==
             ksu::can::Rx<ksu::can::vcu_dv_actuators>::OK) {
       const auto& m = actuators_rx.msg;
       act_steer_enable.store(m.vcu_dv_steering_enable);
       act_steer_deg.store(m.vcu_dv_steering_target);
       act_brake_bar.store(m.vcu_dv_brake_target);
-      act_heard_ns.store(monotonic_ns());
+      act_heard_ns.store(mono_ns());
     }
 #ifdef KSU_CAN_HAS_M192_Command_Message
     if (ksu::can::M192_Command_Message m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
@@ -847,7 +896,7 @@ int main(int argc, char** argv) {
     (void)f;
 #endif
   });
-  reader.start();
+  start_reader(reader);
 
   // With --mission: the stub hardware, and what the VCU's pins tell it (SIM_VCU_OUTPUTS, from
   // its SIL on the --to-vcu interface)
@@ -863,10 +912,10 @@ int main(int argc, char** argv) {
       if (!f.extended && f.id == dv::kSimVcuOutputs && f.len == 8) {
         vcu_out0.store(f.data[0]);
         vcu_out1.store(f.data[1]);
-        vcu_out_heard_ns.store(monotonic_ns());
+        vcu_out_heard_ns.store(mono_ns());
       }
     });
-    vcu_out_reader->start();
+    start_reader(*vcu_out_reader);
     spdlog::info("driverless: {} selected, the DSMS on; Go {}{}", dv::mission_name(*o.mission),
                  o.go_after > 0 ? fmt::format("{:.0f} s after Ready", o.go_after) : "from the gamepad",
                  o.stop_at >= 0 ? fmt::format(", Stop at {:.0f} s", o.stop_at) : "");
@@ -875,11 +924,27 @@ int main(int argc, char** argv) {
   // detector would say; a failure here costs the stack its eyes, not the run its checks
   std::unique_ptr<ksu_autonomy::Session> stack_session;
   std::unique_ptr<ksu_daq::plant::ConePublisher> cone_sensors;
+  // With --clock: the sim's clock, on the same transport, nothing on it dropped
+  std::unique_ptr<ksu_autonomy::lockstep::Clock> sim_clock;
+  if (o.lockstep) {
+    auto transport = o.transport;
+    transport.lossless = true;
+    try {
+      stack_session = std::make_unique<ksu_autonomy::Session>(transport);
+      sim_clock = std::make_unique<ksu_autonomy::lockstep::Clock>(
+          *stack_session, o.clock_members, std::chrono::milliseconds(std::lround(o.clock_timeout_s * 1000)));
+    } catch (const std::exception& e) {
+      spdlog::critical("the sim's clock: can't run it under run {}: {}", o.transport.run, e.what());
+      return 1;
+    }
+  }
   if (o.mission) {
     std::string sensors_error;
     if (const auto configs = ksu_daq::sim::load_cone_sensors(o.sensors, sensors_error)) {
       try {
-        stack_session = std::make_unique<ksu_autonomy::Session>(o.transport);
+        if (!stack_session) {
+          stack_session = std::make_unique<ksu_autonomy::Session>(o.transport);
+        }
         cone_sensors = std::make_unique<ksu_daq::plant::ConePublisher>(*stack_session, *configs, 1);
         spdlog::info("cone sensors: {} under {}", cone_sensors->sensors(), stack_session->prefix());
       } catch (const std::exception& e) {
@@ -964,6 +1029,33 @@ int main(int argc, char** argv) {
   const auto track_update = track_scene(*track, plan ? &*plan : nullptr);
 
   const int substeps = std::max(1, int(std::lround(1e-3 / plant->dt())));
+  // With --clock: the readers the loop drains, every frame sent so far by the plant on each bus,
+  // and the members, all there before the first tick
+  std::vector<SocketCanReader*> readers{&pack_reader, &reader};
+  for (auto* r : {dv_status_reader.get(), vcu_out_reader.get()}) {
+    if (r != nullptr) {
+      readers.push_back(r);
+    }
+  }
+  const auto own_sent = [&] {
+    ksu_autonomy::lockstep::FrameCounts sent;
+    sent[can_out.inv().interface()] += can_out.inv().sent();
+    sent[can_out.daq().interface()] += can_out.daq().sent();
+    for (const auto* out : {vcu_inputs.get(), dash.get()}) {
+      if (out != nullptr) {
+        sent[out->interface()] += out->sent();
+      }
+    }
+    return sent;
+  };
+  if (sim_clock) {
+    spdlog::info("the sim's clock: lockstep under {}, with {}", stack_session->prefix(),
+                 o.clock_members.empty() ? std::string("no members") : fmt::format("{}", fmt::join(o.clock_members, ", ")));
+    if (const auto missing = sim_clock->wait_for_members(std::chrono::seconds(60)); !missing.empty()) {
+      spdlog::critical("the sim's clock: never joined in 60 s: {}", fmt::join(missing, ", "));
+      return 1;
+    }
+  }
   int64_t next = monotonic_ns();
   uint64_t tick = 0, late = 0;
   double sim_time = 0;
@@ -991,12 +1083,34 @@ int main(int argc, char** argv) {
   } rear_slip;
   int sig = 0;
   while (!finished && (sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
-    next += kTickNs;
-    const timespec wake{time_t(next / 1'000'000'000), long(next % 1'000'000'000)};
-    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
-    if (monotonic_ns() - next > 10 * kTickNs) {
-      ++late;
-      next = monotonic_ns();  // behind by more than 10 ms: don't try to catch up
+    if (sim_clock) {
+      // Lockstep: the members done with the last tick (or gone), then every frame sent before
+      // this one heard, at this tick's time
+      if (tick > 0) {
+        const auto waited = sim_clock->wait();
+        for (const auto& name : waited.left) {
+          spdlog::warn("t {:.3f} s: {} left the sim's clock", double(tick) * 1e-3, name);
+        }
+        for (const auto& name : waited.timed_out) {
+          spdlog::error("t {:.3f} s: {} didn't answer the sim's clock in {:.0f} s: dropped, so this run is no longer "
+                        "reproducible",
+                        double(tick) * 1e-3, name, o.clock_timeout_s);
+        }
+      }
+      sim_mono_ns.store(kSimMonoBaseNs + int64_t(tick) * kTickNs);
+      const auto frames = sim_clock->frames(own_sent());
+      for (auto* r : readers) {
+        const auto it = frames.find(r->interface());
+        r->drain(it == frames.end() ? 0 : it->second);
+      }
+    } else {
+      next += kTickNs;
+      const timespec wake{time_t(next / 1'000'000'000), long(next % 1'000'000'000)};
+      clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
+      if (monotonic_ns() - next > 10 * kTickNs) {
+        ++late;
+        next = monotonic_ns();  // behind by more than 10 ms: don't try to catch up
+      }
     }
 
     // The inverter, a millisecond on: the command that came in, the bus it sees
@@ -1092,7 +1206,7 @@ int main(int argc, char** argv) {
     // the car, so the steering is the actuator's (or straight ahead) and the brakes the DSB's
     // or the EBS's. (Ready to drive comes from the VCU on Go: no RTD button)
     if (dv_hw) {
-      const int64_t now_ns = monotonic_ns();
+      const int64_t now_ns = mono_ns();
       const double run_s = double(tick) * 1e-3;
       const uint8_t out[8] = {vcu_out0.load(), vcu_out1.load(), 0, 0, 0, 0, 0, 0};
       const dv::VcuOutputs pins =
@@ -1267,7 +1381,7 @@ int main(int argc, char** argv) {
         lap_start = crossed;
         cones_hit.clear();
       }
-      const uint64_t now = realtime_ns();
+      const uint64_t now = wall_ns();
       foxglove::messages::FrameTransform tf;
       tf.parent_frame_id = "world";
       tf.child_frame_id = "car";
@@ -1316,13 +1430,13 @@ int main(int argc, char** argv) {
       state_channel->log(reinterpret_cast<const std::byte*>(text.data()), text.size(), now);
     }
     if (cone_sensors) {
-      cone_sensors->step(realtime_ns(), track->cones, {x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)]});
+      cone_sensors->step(wall_ns(), track->cones, {x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)]});
     }
     if (tick % 33 == 0) {
-      car_channel->log(car_scene(*plant, *s, wheelbase, track_width), realtime_ns());
+      car_channel->log(car_scene(*plant, *s, wheelbase, track_width), wall_ns());
     }
     if (tick % 1000 == 0) {
-      track_channel->log(track_update, realtime_ns());
+      track_channel->log(track_update, wall_ns());
     }
     if (tick % 5000 == 0) {
       spdlog::info("t {:.0f} s: at ({:.1f}, {:.1f}) m, {:.1f} m/s, {:.0f} N m, {:.0f} V {:.0f} A, SOC {:.3f}{}{}{}",
@@ -1331,6 +1445,10 @@ int main(int argc, char** argv) {
                    !o.torque_from_gamepad && !driver && vcu_frames.load() == 0 ? "; no torque command from a VCU yet" : "",
                    late > 0 ? fmt::format("; {} times behind", late) : "",
                    can_out.failed() > 0 ? fmt::format("; {} frames not sent", can_out.failed()) : "");
+    }
+    // Lockstep: the members' turn at this tick, with every frame the plant has sent
+    if (sim_clock) {
+      sim_clock->tick(tick, sim_epoch_ns + tick * uint64_t(kTickNs), own_sent());
     }
     ++tick;
   }

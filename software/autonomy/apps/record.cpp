@@ -1,26 +1,30 @@
 // ksu_autonomy_record: everything on the given endpoints, into an MCAP file. A message of a
-// type this build doesn't know is skipped (and said once), since its schema can't be written.
+// type this build doesn't know is skipped (and said once), since its schema can't be written. The sim's
+// clock (lockstep.hpp) isn't recorded; with --sim-clock, messages are stamped with its time.
 #include <spdlog/spdlog.h>
 
 #include <chrono>
 #include <iostream>
+#include <optional>
 #include <set>
 
 #include "ksu_autonomy/app.hpp"
 #include "ksu_autonomy/clock.hpp"
+#include "ksu_autonomy/lockstep.hpp"
 #include "ksu_autonomy/mcap_log.hpp"
 #include "ksu_autonomy/transport.hpp"
 
 namespace {
 
 constexpr const char* kUsage =
-    R"(Usage: ksu_autonomy_record -o FILE [--topic T...] [--count N] [--for SEC] [--run NAME]
+    R"(Usage: ksu_autonomy_record -o FILE [--topic T...] [--count N] [--for SEC] [--sim-clock] [--run NAME]
                             [--connect LOC] [--listen LOC] [--no-scout]
 
   -o, --out FILE  the MCAP file to write
   --topic T      only these topics; repeat for more (default: all)
   --count N       stop after N messages
   --for SEC       stop after SEC seconds
+  --sim-clock     stamp with the sim's clock (ksu/<run>/clock, in lockstep), not the wall clock
 )";
 
 }  // namespace
@@ -31,6 +35,7 @@ int main(int argc, char** argv) {
   SessionOptions options;
   std::string out;
   double count = 0, duration = 0;
+  bool sim_clock = false;
   try {
     // -o as a short form of --out
     std::vector<char*> argv2(argv, argv + argc);
@@ -38,7 +43,8 @@ int main(int argc, char** argv) {
     for (auto& a : argv2) {
       if (std::string(a) == "-o") a = out_flag.data();
     }
-    Args args(static_cast<int>(argv2.size()), argv2.data(), {"out", "topic", "count", "for"}, {"help"});
+    Args args(static_cast<int>(argv2.size()), argv2.data(), {"out", "topic", "count", "for"},
+              {"help", "sim-clock"});
     if (args.has("help")) {
       std::cerr << kUsage << kSessionUsage;
       return 0;
@@ -48,6 +54,7 @@ int main(int argc, char** argv) {
     out = args.get("out");
     count = args.get_number("count", 0);
     duration = args.get_number("for", 0);
+    sim_clock = args.has("sim-clock");
     if (out.empty() || !args.positional().empty()) {
       throw std::invalid_argument("needs -o FILE");
     }
@@ -60,6 +67,10 @@ int main(int argc, char** argv) {
   Session session(options);
   Subscriber subscriber(session, topics);
   McapRecorder recorder(out, {{"prefix", session.prefix()}});
+  std::optional<lockstep::Follower> clock;
+  if (sim_clock) {
+    clock.emplace(session);
+  }
   spdlog::info("recording {} to {}", session.prefix(), out);
 
   std::set<std::string> unknown;
@@ -70,7 +81,9 @@ int main(int argc, char** argv) {
       break;
     auto envelope = subscriber.receive(std::chrono::milliseconds(100));
     if (!envelope) continue;
-    if (!recorder.write(*envelope, now_ns()) && unknown.insert(envelope->type).second) {
+    if (envelope->topic == "clock" || envelope->topic.rfind("clock/", 0) == 0) continue;
+    const uint64_t stamp = clock && clock->t_ns() != 0 ? clock->t_ns() : now_ns();
+    if (!recorder.write(*envelope, stamp) && unknown.insert(envelope->type).second) {
       spdlog::warn("not recording {} on {}: this build doesn't know the type", envelope->type,
                    envelope->topic);
     }

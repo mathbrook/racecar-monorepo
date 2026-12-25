@@ -52,20 +52,24 @@ set(KSU_DAQ_REV "unknown" CACHE STRING "ksu_daq revision, recorded in each MCAP 
 set(KSU_DBC_REV "unknown" CACHE STRING "protocols/can revision, recorded in each MCAP file")
 
 add_executable(ksu_daq ksu_daq_app/main.cpp)
-target_link_libraries(ksu_daq PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_logging ksu_can)
+# ksu_autonomy_transport (below): the sim's clock in lockstep (--clock), for the big sim
+target_link_libraries(ksu_daq PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_logging ksu_can ksu_autonomy_transport
+  ksu_autonomy_msgs)
 target_compile_definitions(ksu_daq PRIVATE KSU_VEHICLE="${KSU_VEHICLE}" KSU_DAQ_REV="${KSU_DAQ_REV}"
   KSU_DBC_REV="${KSU_DBC_REV}")
 install(TARGETS ksu_daq)
 
 add_executable(ksu_daq_control_app ksu_daq_control_app/main.cpp)
 set_target_properties(ksu_daq_control_app PROPERTIES OUTPUT_NAME ksu_daq_control)
-target_link_libraries(ksu_daq_control_app PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_control ksu_can spdlog::spdlog)
+target_link_libraries(ksu_daq_control_app PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_control ksu_can spdlog::spdlog
+  ksu_autonomy_transport ksu_autonomy_msgs)
 target_compile_definitions(ksu_daq_control_app PRIVATE KSU_VEHICLE="${KSU_VEHICLE}"
   KSU_DAQ_SHARE_DIR="${CMAKE_INSTALL_PREFIX}/share")
 install(TARGETS ksu_daq_control_app)
 
 add_executable(ksu_daq_bms_sim ksu_daq_bms_sim_app/main.cpp)
-target_link_libraries(ksu_daq_bms_sim PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_models ksu_can)
+target_link_libraries(ksu_daq_bms_sim PRIVATE ksu_daq_core ksu_daq_comms ksu_daq_models ksu_can ksu_autonomy_transport
+  ksu_autonomy_msgs)
 target_compile_definitions(ksu_daq_bms_sim PRIVATE KSU_VEHICLE="${KSU_VEHICLE}"
   KSU_DAQ_PARAMS_DIR="${CMAKE_INSTALL_PREFIX}/share/vehicle_params")
 install(TARGETS ksu_daq_bms_sim)
@@ -112,7 +116,8 @@ target_include_directories(ksu_autonomy_msgs SYSTEM PUBLIC ${KSU_AUTONOMY_GEN_DI
 protobuf_generate(TARGET ksu_autonomy_msgs LANGUAGE cpp IMPORT_DIRS ${KSU_AUTONOMY_PROTO_DIR}
   PROTOC_OUT_DIR ${KSU_AUTONOMY_GEN_DIR})
 target_compile_options(ksu_autonomy_msgs PRIVATE -w)
-add_library(ksu_autonomy_transport STATIC ${KSU_AUTONOMY_DIR}/src/transport.cpp)
+# ...and its lockstep clock (lockstep.hpp), which the big sim's programs step on with --clock
+add_library(ksu_autonomy_transport STATIC ${KSU_AUTONOMY_DIR}/src/transport.cpp ${KSU_AUTONOMY_DIR}/src/lockstep.cpp)
 target_include_directories(ksu_autonomy_transport PUBLIC ${KSU_AUTONOMY_DIR}/include)
 target_link_libraries(ksu_autonomy_transport PUBLIC ksu_autonomy_msgs zenohcxx::zenohc protobuf::libprotobuf spdlog::spdlog)
 

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -40,6 +41,17 @@ class SocketCanReader {
   void start();
   void stop();
 
+  // Lockstep instead (the sim's clock, software/autonomy's lockstep.hpp), with no thread of its
+  // own: open() binds the socket now, and drain(n) reads on the caller's thread until n frames
+  // have come since open(), then hands them to the handler in a canonical order: by identifier
+  // (standard before extended), each identifier's frames in the order they came. The kernel's
+  // interleaving of two senders' frames doesn't show. Each frame's rx_time_ns is stamp_ns (the sim's
+  // time), or the wall clock if that's 0. False if the interface can't be opened, or the frames don't
+  // all come within the timeout (they're handed over anyway).
+  bool open();
+  bool drain(uint64_t frames, std::chrono::milliseconds timeout = std::chrono::seconds(10), uint64_t stamp_ns = 0);
+  uint64_t received() const { return received_; }  // since open()
+
   const std::string& interface() const { return interface_; }
   SocketCanStats stats() const;
 
@@ -56,6 +68,8 @@ class SocketCanReader {
   std::atomic<uint64_t> kernel_drops_{0};
   std::atomic<uint64_t> reopens_{0};
   uint32_t last_overflow_ = 0;  // the open socket's drop count so far; reader thread only
+  int stepped_fd_ = -1;         // open(): lockstep
+  uint64_t received_ = 0;
 };
 
 }  // namespace ksu_daq::comms

@@ -14,9 +14,10 @@ stages come next.
 | Program | Does |
 |---|---|
 | `ksu_autonomy` | the stack; for now only its heartbeat, 10 Hz on `heartbeat` |
-| `ksu_autonomy_record -o FILE` | everything under the run's prefix into an MCAP file |
+| `ksu_autonomy_record -o FILE [--sim-clock]` | everything under the run's prefix into an MCAP file; with `--sim-clock`, stamped with the sim's clock |
 | `ksu_autonomy_replay FILE` | a recording back onto the transport, at its recorded pace (`--rate`) |
-| `ksu_autonomy_driver [--can IF] [--raw-pose]` | the driver, on the DAQ bus: estimates the car's state from the VectorNav and the wheel speeds (`state/estimate`, `StateEstimate`) and drives the lap plan on it (sim/README.md) |
+| `ksu_autonomy_driver [--can IF] [--raw-pose] [--clock NAME]` | the driver, on the DAQ bus: estimates the car's state from the VectorNav and the wheel speeds (`state/estimate`, `StateEstimate`) and drives the lap plan on it (sim/README.md); with `--clock`, on the sim's clock |
+| `ksu_autonomy_clock_pipe --clock NAME -- PROGRAM` | a program without Zenoh (the VCU's SIL) on the sim's clock: its ticks on fd 3, its acks on fd 4 |
 
 Every program takes the transport's flags: `--run NAME`, `--connect LOCATOR`, `--listen LOCATOR`
 (repeatable) and `--no-scout`. For example, to record the stack and play it back (on one
@@ -38,6 +39,12 @@ only the newest message per topic, for sensor streams where a late frame is wort
 the next. Runs are kept apart by the prefix; tests pass `--no-scout` and loopback locators,
 as multicast scouting may not work in a sandbox. Shared memory for large payloads is a
 follow-up (sim/AUTONOMY.md, "Transport").
+
+The sim's clock in lockstep (`lockstep.hpp`, sim/AUTONOMY.md "The clock") is on the same
+transport: the plant's `lockstep::Clock` ticks on `clock`, each program's `lockstep::Member` acks
+on `clock/ack/<name>` and holds a liveliness token on `clock/member/<name>` while it runs.
+`now_ns()` (`clock.hpp`) is the tick's time once `set_sim_now()` has been called, else the wall
+clock. With `SessionOptions::lossless` every publish blocks rather than drops (`--clock` runs).
 
 The messages are in [protocols/autonomy](../../protocols/autonomy). A recording has a
 channel per topic and the protobuf schema of each type, so Foxglove and the `mcap` CLI read

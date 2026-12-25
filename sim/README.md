@@ -9,6 +9,13 @@ computer's logger and controller on the DAQ bus, as on the car. No Teensy or car
 
     nix run .#big-sim -- --laps 1 --lap-window 58:61   # one lap, then PASS or FAIL
     nix run .#big-sim -- --private --for 70       # no sudo, no Foxglove: a headless run
+    nix run .#big-sim -- --private --fast --laps 1     # the same lap on the sim's clock: 8 s, not 70
+
+`--fast` runs on the sim's clock instead of the wall clock: the plant owns it and the VCU's SIL,
+the BMS sim, the controller, the logger and the stack each step only when it ticks, so a run
+goes as fast as they can step (5-7 times real time on a laptop) and the same run gives the same
+result every time. It takes every other flag but `--gamepad`. `sim/determinism.sh ARGS` runs a
+`--fast` run twice and checks the two agree. How it works: [AUTONOMY.md](AUTONOMY.md), "The clock".
 
 `--laps N` is the lap check: N autodrive laps, then the exit status says whether they were
 clean (the VCU ready to drive within 15 s and never dropping out, no cones, every lap inside
@@ -64,7 +71,8 @@ Ready) and checks the VCU ends in Emergency with that fault's `vcu_dv_reason`, q
 the EBS brakes within 200 ms of the shutdown circuit opening (DT.3.2): exit 0 if so
 (`ksu_daq/sim/dv_fault.hpp`). NAME is `remote-stop`, `stack-silent` (the stack is killed),
 `dsb-fault`, `steering-fault`, `dsms-off`, `mission-changed`, `brake-released` or
-`ebs-triggered`. Each run takes about 10 s of sim time; they are not in CI.
+`ebs-triggered`. Each run takes about 10 s of sim time; CI runs `remote-stop` and `stack-silent`
+with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.yml`).
 
 How they talk to the VCU: `firmware/vcu/docs/driverless.md`.
 
@@ -144,6 +152,10 @@ be watched the same way.
 | `ksu_daq_bms_sim --acu` | `software/daq` | the pack and its Orion BMS, and the ACU (always healthy) |
 | `ksu_daq_control --controller slip` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor, from the wheels' slip |
 | `ksu_daq` | `software/daq` | the logger |
+
+With `--fast` each takes `--clock NAME` (the VCU's SIL `--clock-fds 3 4`, under
+`ksu_autonomy_clock_pipe --clock vcu`, which is its side of the clock on Zenoh), and the plant
+`--clock vcu,bms,control,logger[,stack]`.
 
 The pedals go plant -> VCU on `vcan_sim` (`firmware/vcu/lib/vcu_sim/sim_inputs.hpp`'s
 0x700). The VCU's torque command (M192) comes back to the plant on `vcan_inv`. Until the VCU

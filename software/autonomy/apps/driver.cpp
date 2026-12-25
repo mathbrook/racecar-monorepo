@@ -2,11 +2,14 @@
 // Reads the VectorNav, the wheel speeds and the VCU's vcu_dv_status; estimates its own state from
 // the first two (sim/AUTONOMY.md, step 3) and publishes it on state/estimate; sends
 // dv_drive_command at 100 Hz, always, so the VCU knows the stack's alive; drives, on its
-// estimate, only while the VCU lets it (stack_drives).
+// estimate, only while the VCU lets it (stack_drives). With --clock NAME it runs on the sim's clock in
+// lockstep (lockstep.hpp, sim/AUTONOMY.md "The clock"): the bus read on each tick, at its time, and its
+// 100 Hz loop and its estimator on the sim's time, not the wall clock.
 #include "ksu_autonomy/driver.hpp"
 
 #include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -21,6 +24,7 @@
 #include "ksu/autonomy/v1/state.pb.h"
 #include "ksu_autonomy/app.hpp"
 #include "ksu_autonomy/clock.hpp"
+#include "ksu_autonomy/lockstep.hpp"
 #include "ksu_autonomy/state_estimator.hpp"
 #include "ksu_autonomy/transport.hpp"
 #include "ksu_can.hpp"  // the CAN codec (protocols/can)
@@ -39,7 +43,8 @@ namespace {
 
 constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track FILE] [--plan FILE]
                            [--params FILE] [--laps N] [--for SEC] [--inspection]
-                           [--raw-pose] [--map] [--run NAME] [--connect LOC] [--listen LOC] [--no-scout]
+                           [--raw-pose] [--map] [--clock NAME]
+                           [--run NAME] [--connect LOC] [--listen LOC] [--no-scout]
 
   --can IF       the DAQ bus (default vcan_daq)
   --map          drive a track it hasn't been given: map the cones the sensors report, plan the
@@ -52,6 +57,8 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track
   --params FILE  the car's parameters (default vehicle_params/)" KSU_VEHICLE R"(.toml)
   --laps N       laps before the mission's done (default 1)
   --for SEC      stop after SEC seconds
+  --clock NAME   step on the sim's clock in lockstep as member NAME (sim/AUTONOMY.md "The clock"),
+                 not the wall clock
 )";
 
 using Clock = std::chrono::steady_clock;
@@ -178,9 +185,10 @@ int main(int argc, char** argv) {
   double duration = 0;
   bool inspection = false;
   SessionOptions session_opts;
+  std::string clock_name;
   bool raw_pose = false, map = false;
   try {
-    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for"},
+    Args args(argc, argv, {"can", "track", "plan", "params", "laps", "for", "clock"},
               {"help", "inspection", "raw-pose", "map"});
     map = args.has("map");
     inspection = args.has("inspection");
@@ -195,6 +203,8 @@ int main(int argc, char** argv) {
     laps = int(args.get_number("laps", 1));
     duration = args.get_number("for", 0);
     session_opts = session_options(args);
+    clock_name = args.get("clock");
+    session_opts.lossless = !clock_name.empty();
     raw_pose = args.has("raw-pose");
     if (map && raw_pose) {
       throw std::invalid_argument("--map maps from the stack's own estimate: not with --raw-pose");
@@ -243,6 +253,12 @@ int main(int argc, char** argv) {
   }
 
   install_stop_handlers();
+  // The time: the wall clock, or with --clock the sim's, its tick's time
+  const bool stepped = !clock_name.empty();
+  std::atomic<int64_t> sim_ns{0};
+  const auto now_fn = [&]() -> Clock::time_point {
+    return stepped ? Clock::time_point(std::chrono::nanoseconds(sim_ns.load())) : Clock::now();
+  };
   Heard heard;
   heard.wheel_radius = tire_radius;
   heard.origin = Clock::now();
@@ -257,7 +273,7 @@ int main(int argc, char** argv) {
     if (f.extended) {
       return;
     }
-    const auto now = Clock::now();
+    const auto now = now_fn();
     std::lock_guard lock(heard.mutex);
     if (ksu::can::vectornav_position m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.vn.lat_deg = m.vn_latitude;
@@ -293,7 +309,11 @@ int main(int argc, char** argv) {
       heard.status_at = now;
     }
   });
-  reader.start();
+  if (stepped) {
+    reader.open();
+  } else {
+    reader.start();
+  }
   ksu_daq::comms::SocketCanSender sender(can_if);
   ksu::can::Tx<ksu::can::dv_drive_command> tx;
   if (inspection) {
@@ -310,6 +330,14 @@ int main(int argc, char** argv) {
                                             "finished", "?",     "?",       "?"};
   Session session(session_opts);
   Publisher publisher(session);
+  std::optional<lockstep::Member> member;
+  std::optional<lockstep::Tick> tick;
+  bool first_tick = true;
+  if (stepped) {
+    member.emplace(session, clock_name);
+    member->join();
+    spdlog::info("on the sim's clock under {}, as {}", session.prefix(), clock_name);
+  }
   std::optional<Subscriber> perception;
   if (mapped) {
     perception.emplace(session, std::vector<std::string>(std::begin(kConeTopics), std::end(kConeTopics)));
@@ -317,13 +345,39 @@ int main(int argc, char** argv) {
   PoseHistory history;
   auto next_map_at = Clock::now();
   uint32_t seq = 0, map_seq = 0, path_seq = 0;
-  const auto start = Clock::now();
+  auto start = Clock::now();
   auto next = start;
   int last_status = -1;
   bool was_finished = false;
   uint64_t status_ticks = 0;
   while (!g_stop) {
-    const auto now = Clock::now();
+    if (member) {
+      // Lockstep: the last tick done, then the next; the bus read to the frames sent before it, at
+      // its time; and on with the loop when its 10 ms are up
+      if (tick) {
+        member->ack(*tick, tick->t_ns + lockstep::kStepNs, {{can_if, sender.sent()}});
+        tick.reset();
+      }
+      tick = member->next(std::chrono::milliseconds(100));
+      if (!tick) {
+        continue;
+      }
+      sim_ns.store(int64_t(tick->t_ns));
+      set_sim_now(tick->t_ns);
+      if (first_tick) {
+        std::lock_guard lock(heard.mutex);
+        heard.origin = now_fn();
+      }
+      const auto it = tick->frames.find(can_if);
+      reader.drain(it == tick->frames.end() ? 0 : it->second);
+      if (first_tick) {
+        start = next = next_map_at = now_fn();
+        first_tick = false;
+      } else if (now_fn() < next) {
+        continue;
+      }
+    }
+    const auto now = now_fn();
     if (duration > 0 && now - start >= std::chrono::duration<double>(duration)) {
       break;
     }
@@ -450,7 +504,9 @@ int main(int argc, char** argv) {
     sender.send(ksu::can::dv_drive_command::kId, false, data_out, len);
 
     next += std::chrono::milliseconds(10);
-    std::this_thread::sleep_until(next);
+    if (!member) {
+      std::this_thread::sleep_until(next);
+    }
   }
   reader.stop();
   return 0;

@@ -37,7 +37,7 @@ protobuf_generate(TARGET ksu_autonomy_msgs LANGUAGE cpp IMPORT_DIRS ${KSU_AUTONO
 # Generated code isn't ours to warn about
 target_compile_options(ksu_autonomy_msgs PRIVATE -w)
 
-add_library(ksu_autonomy_core STATIC src/transport.cpp src/mcap_log.cpp src/args.cpp src/clock.cpp)
+add_library(ksu_autonomy_core STATIC src/transport.cpp src/mcap_log.cpp src/args.cpp src/clock.cpp src/lockstep.cpp)
 target_include_directories(ksu_autonomy_core PUBLIC include)
 target_include_directories(ksu_autonomy_core SYSTEM PRIVATE ${MCAP_INCLUDE_DIR})
 target_link_libraries(ksu_autonomy_core PUBLIC ksu_autonomy_msgs zenohcxx::zenohc protobuf::libprotobuf spdlog::spdlog
@@ -53,6 +53,10 @@ target_link_libraries(ksu_autonomy_record PRIVATE ksu_autonomy_core ksu_autonomy
 
 add_executable(ksu_autonomy_replay apps/replay.cpp)
 target_link_libraries(ksu_autonomy_replay PRIVATE ksu_autonomy_core ksu_autonomy_msgs)
+
+# A program that can't speak Zenoh (the VCU's SIL) on the sim's clock, over two pipes
+add_executable(ksu_autonomy_clock_pipe apps/clock_pipe.cpp)
+target_link_libraries(ksu_autonomy_clock_pipe PRIVATE ksu_autonomy_core ksu_autonomy_msgs)
 
 # The driver (AUTONOMY.md, step 2): software/daq's path follower on its lap plans, driving
 # through the VCU on the DAQ bus. Built from daq's own sources, not a copy: the follower, the
@@ -108,7 +112,7 @@ target_link_libraries(ksu_autonomy_driver PRIVATE ksu_autonomy_core ksu_autonomy
 target_compile_definitions(ksu_autonomy_driver PRIVATE KSU_AUTONOMY_DATA_DIR="${KSU_DAQ_DIR}"
   KSU_VEHICLE="${KSU_VEHICLE}")
 
-install(TARGETS ksu_autonomy ksu_autonomy_record ksu_autonomy_replay ksu_autonomy_driver)
+install(TARGETS ksu_autonomy ksu_autonomy_record ksu_autonomy_replay ksu_autonomy_driver ksu_autonomy_clock_pipe)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -118,6 +122,10 @@ if(BUILD_TESTING)
   add_executable(transport_test tests/transport_test.cpp)
   target_link_libraries(transport_test PRIVATE ksu_autonomy_core ksu_autonomy_msgs GTest::gtest_main)
   gtest_discover_tests(transport_test)
+
+  add_executable(lockstep_test tests/lockstep_test.cpp)
+  target_link_libraries(lockstep_test PRIVATE ksu_autonomy_core ksu_autonomy_msgs GTest::gtest_main)
+  gtest_discover_tests(lockstep_test)
 
   add_executable(mcap_log_test tests/mcap_log_test.cpp)
   target_link_libraries(mcap_log_test PRIVATE ksu_autonomy_core ksu_autonomy_msgs GTest::gtest_main)

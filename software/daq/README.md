@@ -78,6 +78,12 @@ With the VCU's firmware driving it, and the logger and controller, it's the big 
   second lap), it matches kmslap exactly: ac18 59.10 s (59.11), Michigan 2026 59.85 s with
   `--track .../michigan2026.json --lateral pid` (kmslap's LQR slides there).
 - The logger records the DAQ bus as on the car (Foxglove on 8765).
+- `--clock`: the big sim's `--fast` runs the plant, the BMS sim, the controller and the logger on
+  the sim's clock in lockstep (`sim/AUTONOMY.md`, "The clock"): the plant `--clock MEMBERS` owns
+  it, the others step as `--clock NAME`, each with the stack's transport flags (`--run`,
+  `--connect`, `--listen`, `--no-scout`). `SocketCanReader::open()` and `drain(n)` are the
+  readers' lockstep mode: no thread, exactly the frames sent before the step, sorted by ID. On the
+  car (no `--clock`) nothing changes.
 
 The models and their data come from kmslap (`analysis/`): `kmslap export-params`
 and `kmslap export-plant --out .` write `vehicle_params/`, `plant/`, `tracks/` and

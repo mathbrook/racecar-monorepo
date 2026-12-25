@@ -38,7 +38,8 @@ jobs:
       - uses: actions/checkout@v4
       # A project's filter lists everything it builds from, so a change runs
       # the projects downstream of it too: vcu takes the CAN codec and
-      # firmware/common, daq the DBC and the SIL VCU, os the DBC and daq,
+      # firmware/common, daq the DBC, the SIL VCU and the stack's transport (its
+      # sim clock too), os the DBC and daq,
       # analysis the DBC and daq (the logger's schema for its simulated logs), sim
       # the SIL VCU, daq and the stack together, autonomy its protos, the CAN
       # codec and daq's sources (its driver's path follower and SocketCAN).
@@ -67,6 +68,8 @@ jobs:
               - 'firmware/vcu/**'
               - 'firmware/common/**'
               - 'sim/devices/**'
+              - 'software/autonomy/**'
+              - 'protocols/autonomy/**'
             os:
               - *ci
               - '.github/workflows/_os.yml'
@@ -76,6 +79,8 @@ jobs:
               - 'firmware/vcu/**'
               - 'firmware/common/**'
               - 'sim/devices/**'
+              - 'software/autonomy/**'
+              - 'protocols/autonomy/**'
             analysis:
               - *ci
               - '.github/workflows/_analysis.yml'

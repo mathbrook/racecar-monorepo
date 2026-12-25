@@ -25,6 +25,8 @@
 #include <spdlog/fmt/ranges.h>
 #include <spdlog/spdlog.h>
 
+#include "ksu_autonomy/lockstep.hpp"
+
 #include <getopt.h>
 
 #include <algorithm>
@@ -77,6 +79,10 @@ struct Options {
   double cooling_sd = 0.10;
   double soc_sd = 0.002;
   bool acu = false;
+  // With --clock NAME: a member of the sim's clock in lockstep (software/autonomy lockstep.hpp), on
+  // the stack's transport
+  std::string clock;
+  ksu_autonomy::SessionOptions transport;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -96,6 +102,9 @@ void usage(const char* program, std::ostream& out) {
       << "      --soc-sd F            starting charge spread (default 0.002)\n"
       << "      --no-spread           identical cells: the pack is exactly kmslap's lumped one\n"
       << "      --acu                 also be the ACU: relays closed, precharge, then online\n"
+      << "      --clock NAME          step on the sim's clock in lockstep as member NAME, not the wall clock\n"
+      << "                            (sim/AUTONOMY.md \"The clock\"); the clock's transport: --run NAME,\n"
+      << "                            --connect LOC, --listen LOC, --no-scout\n"
       << "  -h, --help                show this help\n";
 }
 
@@ -106,7 +115,8 @@ bool parse(const char* text, T& out) {
   return err == std::errc() && end == view.data() + view.size();
 }
 
-enum Long { Params = 1000, Current, CurrentFrom, Soc, Temp, Sensors, Seed, CapSd, ResSd, CoolSd, SocSd, NoSpread, Acu };
+enum Long { Params = 1000, Current, CurrentFrom, Soc, Temp, Sensors, Seed, CapSd, ResSd, CoolSd, SocSd, NoSpread, Acu,
+            ClockOpt, RunOpt, ConnectOpt, ListenOpt, NoScoutOpt };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -124,6 +134,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"soc-sd", required_argument, nullptr, SocSd},
     {"no-spread", no_argument, nullptr, NoSpread},
     {"acu", no_argument, nullptr, Acu},
+    {"clock", required_argument, nullptr, ClockOpt},
+    {"run", required_argument, nullptr, RunOpt},
+    {"connect", required_argument, nullptr, ConnectOpt},
+    {"listen", required_argument, nullptr, ListenOpt},
+    {"no-scout", no_argument, nullptr, NoScoutOpt},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0},
   };
@@ -179,6 +194,21 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         break;
       case Acu:
         o.acu = true;
+        break;
+      case ClockOpt:
+        o.clock = optarg;
+        break;
+      case RunOpt:
+        o.transport.run = optarg;
+        break;
+      case ConnectOpt:
+        o.transport.connect.emplace_back(optarg);
+        break;
+      case ListenOpt:
+        o.transport.listen.emplace_back(optarg);
+        break;
+      case NoScoutOpt:
+        o.transport.scout = false;
         break;
       case 'h':
         usage(argv[0], std::cout);
@@ -291,6 +321,14 @@ class Bus {
     uint64_t n = 0;
     for (const auto& s : senders_) {
       n += s->failed();
+    }
+    return n;
+  }
+  // Every frame sent so far, by interface: for the sim's clock
+  ksu_autonomy::lockstep::FrameCounts sent() const {
+    ksu_autonomy::lockstep::FrameCounts n;
+    for (const auto& s : senders_) {
+      n[s->interface()] += s->sent();
     }
     return n;
   }
@@ -472,7 +510,11 @@ int main(int argc, char** argv) {
         heard_inverter.store(true);
       }
     });
-    reader->start();
+    if (o.clock.empty()) {
+      reader->start();
+    } else {
+      reader->open();
+    }
     spdlog::info("pack current: the inverter's DC bus current on {}", o.current_from);
 #else
     spdlog::critical("--current-from requires Cascadia M166 frames, which {} doesn't have yet", KSU_VEHICLE);
@@ -483,15 +525,44 @@ int main(int argc, char** argv) {
   }
 
   Bus bus(o.interfaces);
+  // With --clock: a member of the sim's clock, stepping every kTickNs of its time
+  std::unique_ptr<ksu_autonomy::Session> session;
+  std::unique_ptr<ksu_autonomy::lockstep::Member> member;
+  if (!o.clock.empty()) {
+    auto transport = o.transport;
+    transport.lossless = true;
+    try {
+      session = std::make_unique<ksu_autonomy::Session>(transport);
+      member = std::make_unique<ksu_autonomy::lockstep::Member>(*session, o.clock);
+    } catch (const std::exception& e) {
+      spdlog::critical("--clock {}: {}", o.clock, e.what());
+      return 1;
+    }
+    member->join();
+    spdlog::info("on the sim's clock under {}, as {}", session->prefix(), o.clock);
+  }
+  std::optional<ksu_autonomy::lockstep::Tick> clock_tick;
   int64_t next = monotonic_ns();
   uint64_t tick = 0;
   int voltage_group = 0, temp_group = 0;
   ksu_daq::models::Acu acu;
   int sig = 0;
   while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
-    next += kTickNs;
-    const timespec wake{static_cast<time_t>(next / 1'000'000'000), static_cast<long>(next % 1'000'000'000)};
-    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
+    if (member) {
+      // The clock's next tick for it, and every frame on the inverter bus sent before it
+      clock_tick = member->next(std::chrono::milliseconds(100));
+      if (!clock_tick) {
+        continue;
+      }
+      if (reader) {
+        const auto it = clock_tick->frames.find(o.current_from);
+        reader->drain(it == clock_tick->frames.end() ? 0 : it->second);
+      }
+    } else {
+      next += kTickNs;
+      const timespec wake{static_cast<time_t>(next / 1'000'000'000), static_cast<long>(next % 1'000'000'000)};
+      clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
+    }
 
     pack.step(o.current_from.empty() ? o.current_a : inverter_current.load(), kTickNs / 1e9);
     send_summary(bus, pack, tick % 12 == 0);
@@ -530,6 +601,9 @@ int main(int argc, char** argv) {
                    bus.failed() > 0 ? fmt::format("; {} frames not sent", bus.failed()) : "");
     }
     ++tick;
+    if (member) {
+      member->ack(*clock_tick, clock_tick->t_ns + uint64_t(kTickNs), bus.sent());
+    }
   }
 
   spdlog::info("{}: stopping", strsignal(sig));

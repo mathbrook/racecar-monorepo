@@ -5,11 +5,14 @@
 #include <linux/can.h>
 #include <linux/can/raw.h>
 #include <net/if.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <utility>
+#include <vector>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -40,7 +43,77 @@ bool needs_reopen(int err) {
 SocketCanReader::SocketCanReader(std::string interface, Handler handler)
     : interface_(std::move(interface)), handler_(std::move(handler)) {}
 
-SocketCanReader::~SocketCanReader() { stop(); }
+SocketCanReader::~SocketCanReader() {
+  stop();
+  if (stepped_fd_ >= 0) {
+    close(stepped_fd_);
+  }
+}
+
+bool SocketCanReader::open() {
+  if (stepped_fd_ < 0) {
+    stepped_fd_ = open_socket();
+    received_ = 0;
+    // Room for whatever comes between drains, past net.core.rmem_max where it's allowed (the
+    // big sim's private namespace): a dropped frame would never be drained
+    const int big = 8 << 20;
+    if (stepped_fd_ >= 0) {
+      setsockopt(stepped_fd_, SOL_SOCKET, SO_RCVBUFFORCE, &big, sizeof(big));
+    }
+  }
+  if (stepped_fd_ < 0) {
+    spdlog::error("{}: can't open it: {}", interface_, std::strerror(errno));
+  }
+  return stepped_fd_ >= 0;
+}
+
+bool SocketCanReader::drain(uint64_t frames, std::chrono::milliseconds timeout, uint64_t stamp_ns) {
+  if (stepped_fd_ < 0) {
+    return false;
+  }
+  std::vector<CanFrame> got;
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  bool complete = true;
+  while (received_ < frames) {
+    can_frame raw{};
+    const ssize_t n = recv(stepped_fd_, &raw, sizeof(raw), MSG_DONTWAIT);
+    if (n < 0) {
+      if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        spdlog::error("{}: read failed: {}", interface_, std::strerror(errno));
+        complete = false;
+        break;
+      }
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+      if (left.count() <= 0) {
+        spdlog::error("{}: {} of {} frames came within {} ms", interface_, received_, frames, timeout.count());
+        complete = false;
+        break;
+      }
+      pollfd p{stepped_fd_, POLLIN, 0};
+      poll(&p, 1, int(left.count()));
+      continue;
+    }
+    ++received_;
+    if (n != sizeof(can_frame) || (raw.can_id & (CAN_ERR_FLAG | CAN_RTR_FLAG)) != 0) {
+      continue;
+    }
+    CanFrame frame;
+    frame.extended = (raw.can_id & CAN_EFF_FLAG) != 0;
+    frame.id = raw.can_id & (frame.extended ? CAN_EFF_MASK : CAN_SFF_MASK);
+    frame.len = std::min<uint8_t>(raw.len, 8);
+    std::copy_n(raw.data, frame.len, frame.data.begin());
+    frame.rx_time_ns = stamp_ns != 0 ? stamp_ns : realtime_now_ns();
+    got.push_back(frame);
+  }
+  std::stable_sort(got.begin(), got.end(), [](const CanFrame& a, const CanFrame& b) {
+    return std::pair(a.extended, a.id) < std::pair(b.extended, b.id);
+  });
+  for (const auto& frame : got) {
+    frames_.fetch_add(1, std::memory_order_relaxed);
+    handler_(frame);
+  }
+  return complete;
+}
 
 void SocketCanReader::start() {
   thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
