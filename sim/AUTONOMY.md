@@ -235,7 +235,8 @@ In this order, each on tq:
    ticked by the clock instead of a timer). This makes runs faster than real time, the same
    seed gives the same run, CI runs whole missions, and one command scores many generated
    autocross courses. Gazebo needs lockstep anyway (The clock, below).
-2. **Supervision (#436).** Each node declares a liveliness token; the stack's supervisor
+2. **Supervision (#436, done 2026-12-25: Supervision, below).** Each node declares a liveliness
+   token; the stack's supervisor
    sees a node die at once and degrades (perception gone: slow down and creep). The admin
    space gives a live graph of the nodes and who publishes what. **The safety path stays
    on CAN:** the VCU's stack-alive check (DD.3.2.2) never depends on Zenoh.
@@ -246,6 +247,84 @@ In this order, each on tq:
 4. **The stack as a declared graph (#438).** One file of nodes, their topics and where
    each runs (laptop, Orin, Pi), and one launcher. dora-rs's idea, not the framework; after
    step 4's perception nodes exist.
+
+## Supervision
+
+Each node of the stack holds a Zenoh liveliness token while it runs (`liveliness.hpp`): the key
+`ksu/<run>/@alive/<node>/<zid>` (the zid is the Zenoh session's own id, which ties the admin space's entries to the node), where node is `driver`, `recorder`, `stack` (the heartbeat program),
+`replay`, `plant`, and one `perception/<sensor>` per cone sensor (`perception/zed2i`,
+`perception/os1`: the plant's cone publisher, until the real nodes exist). A program that exits or
+dies closes its session, and every watcher sees its tokens go at once, with no timeout. `@alive`
+is a verbatim chunk, so `ksu/<run>/**` (the recorder's) never matches it, and a token is not a
+sample, so nothing is recorded. The sim's clock members (`clock/member/<name>`, The clock) use the
+same watcher code (`LivelinessWatcher`), with their own keys.
+
+```mermaid
+flowchart LR
+    plant["plant<br/>(@alive/plant,<br/>@alive/perception/zed2i,<br/>@alive/perception/os1)"] -- "perception/*/cones" --> driver
+    subgraph driver["driver (@alive/driver)"]
+        watch["NodeWatch<br/>perception tokens"] --> sup
+        msgs["cone messages<br/>(age)"] --> sup["Supervisor<br/>nominal / creep / stopped"]
+        sup -- "limit(): torque cut,<br/>brakes above the creep speed" --> cmd["dv_drive_command<br/>100 Hz, always"]
+    end
+    sup -- "supervisor/status<br/>SupervisorStatus" --> rec["recorder, plant, Foxglove"]
+    cmd -- "CAN: DAQ bus" --> vcu["VCU: stack-alive check<br/>(DD.3.2.2), on CAN only"]
+    admin["Zenoh admin space<br/>(publishers, subscribers, tokens)"] --> graph["ksu_autonomy_graph"]
+```
+
+**The supervisor** (`supervisor.hpp`, the driver's, `--map` only: the driver that drives on a
+known plan doesn't need perception) is a state machine on two inputs: the perception nodes'
+tokens (`NodeWatch`, `perception` and what is under it) and the cone messages' age. Perception is
+lost when a token that was there has gone while none is left (at once, though the last message is
+fresh), or no cone message has come for `--lost-after` (0.5 s: five scans of the OS1's 10 Hz).
+Before the first message there is nothing to supervise (no map, no line, the car doesn't drive).
+
+| Mode | When | The driver |
+|---|---|---|
+| nominal | perception there | drives as the line asks |
+| creep | perception lost | the speed held to `--creep-mps` (2 m/s): torque cut above it and faded under it, brakes above it (8 bar per m/s over, at most 40); steering as the line asks |
+| stopped | in creep for `--creep-budget-s` (4 s) or `--creep-budget-m` (30 m, braking from speed counts), whichever first | brakes held at 50 bar (a finished mission's), no torque |
+
+Back to nominal when a token is there and three messages have come in a row; the budget is not
+refilled by a flicker (it counts from the loss until nominal). The reason (`perception lost: no
+cones for 0.52 s`, `... its liveliness token is gone`, `... the creep budget (4 s, 30 m) is spent,
+stopping`) is logged (`[stack] ... supervisor: creep: ...`) and published with the mode, the
+perception's age and the budgets used on `supervisor/status` (`SupervisorStatus`, on a change and
+every second), where the recorder and Foxglove have it.
+
+**It never touches the safety path.** The supervisor lowers what the driver asks for and never
+raises it. `dv_drive_command` goes out at 100 Hz with its counter and CRC in every mode, as the
+driver always sent it, so the VCU hears the same live stack; it is the VCU's check on that frame
+(DD.3.2.2, `firmware/vcu/docs/driverless.md`) that trips on a dead stack, not this, and the VCU
+has no Zenoh. The supervisor only has the car slow and stop in good order for a perception that
+is gone, before anything else would.
+
+**The graph** (`ksu_autonomy_graph`, text or `--json`, `--watch SEC`): every session of ours enables
+Zenoh's admin space (`adminspace/enabled`), which lists, per session, the publishers and subscribers
+its neighbours declared to it, with the sessions that declared them (`@/<zid>/<whatami>/<kind>/<key>`). The tool
+reads the `@alive` tokens through a liveliness subscriber (the admin space lists no token a session learned that way, so the zid is in the key) and asks the admin space for everything else under `ksu/<run>/`, joins them by session, and prints
+each program (named by its token) with its topics, then each topic's writers and readers (a
+subscription's pattern, the recorder's `**` too, matched). So `Publisher` declares a Zenoh
+publisher per topic (`transport.cpp`): a bare `put` isn't in the admin space. A program with
+several tokens (the plant) is one program: the graph is by session, not by token. The sim's clock
+keys are left out without `--clock`. Pure parts and their tests: `graph.hpp`.
+
+    $ ksu_autonomy_graph --run default
+    run default: 3 programs
+    driver  (session 5f0d2a4e)
+      publishes:  map/cones, planner/path, state/estimate, supervisor/status
+      subscribes: perception/os1/cones, perception/zed2i/cones
+    ...
+
+**The faults** (`big-sim --mission autocross --map --fault perception-lost[-long]`, sim/README.md):
+the plant stops publishing cones 8 s into Driving; for the long one it also withdraws its sensors'
+tokens. The plant, as the scorer, watches the car (its own truth) and `supervisor/status`:
+the car must slow for the loss (at least 1.5 m/s below its speed then), the supervisor must report
+creep with a reason; a short loss (2.5 s) must not stop the car, a long one (10 s) must stop it;
+then the cones come back and the car must be nominal and speeding up again within 8 s, and the VCU
+must not go to Emergency at any point. `PerceptionLossCheck`'s state machine has its own unit
+tests (`software/daq/tests/perception_fault_test.cpp`), and the supervisor's
+(`software/autonomy/tests/supervisor_test.cpp`).
 
 ## Driving the car: the interface
 
@@ -651,3 +730,28 @@ the walk's ends.
   mission scored with `--fast`, the two faults, and the determinism check on the mapped autocross.
 - A tick costs about 0.1 ms of wall time, nearly all of it the round trips over Zenoh.
 - Left: the course sweep (#441).
+
+### 2026-12-25: supervision, liveliness per node, a live node graph (#436)
+
+- Design as built: Supervision, above. Every node holds `ksu/<run>/@alive/<node>/<zid>`
+  (`liveliness.hpp`, shared with the sim's clock members); the driver's `Supervisor` (`--map`)
+  holds the car to a 2 m/s creep when perception's tokens go (at once) or its cones stop for
+  0.5 s, stops it after 4 s or 30 m, resumes after three messages in a row, and reports on
+  `supervisor/status`. The VCU's stack-alive check is untouched: `dv_drive_command` goes out as
+  it did in every mode.
+- `ksu_autonomy_graph` prints the live graph from the admin space and the tokens (text, `--json`,
+  `--watch`); sessions now enable the admin space and `Publisher` declares a publisher per topic.
+- Faults, `big-sim --fast --mission autocross --map` (the plant's truth, `PerceptionLossCheck`):
+  - `--fault perception-lost` (sensors silent 2.5 s, tokens kept): 11.2 m/s at the cut, creep 0.5 s
+    later on the message age, 2.1 m/s at the lowest, nominal again 40 ms after the cones return, no
+    Emergency.
+  - `--fault perception-lost-long` (sensors dead 10 s, tokens gone): creep 10 ms after the cut, on
+    the token; stopped 4.0 s in (13.9 m crept), held, nominal 40 ms after the sensors return and
+    driving on.
+  - Both deterministic (`sim/determinism.sh`); the mapped autocross scores as before (43.60 s).
+- Every regression command passes with `--fast` (acceleration `--smoke`, the five missions
+  `--check`, mapped autocross, `remote-stop`, `stack-silent`, `--laps 1`). CI (`_sim.yml`) runs
+  both new faults.
+- Left: the perception nodes that don't exist yet (step 4) take over the plant's `perception/*`
+  tokens; the stack's other stages (mapper, planner) are in the driver's process and have no
+  token of their own until they are programs.

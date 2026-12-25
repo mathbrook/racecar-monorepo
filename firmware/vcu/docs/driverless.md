@@ -148,6 +148,12 @@ next run's relay closes.
 In Emergency, the status lights flash blue at 2 Hz, and the alert sound plays at 2 Hz,
 50% duty, for 9 s (DT.1.4.2: 1-5 Hz, 8-10 s).
 
+The stack-alive check is the CAN frame and nothing else: the VCU doesn't know the stack's
+transport. The stack's own supervisor (`software/autonomy` `supervisor.hpp`, over Zenoh
+liveliness: sim/AUTONOMY.md "Supervision") only lowers what the driver asks for when its
+perception goes away. `dv_drive_command` goes out at 100 Hz, counter and CRC intact, in every
+mode: the supervisor never stands in for this check, and the firmware doesn't change for it.
+
 ## The torque request
 
 In Driving, the stack's torque takes the pedal's place, and everything after it is the

@@ -38,7 +38,9 @@
 #include "ksu_daq/sim/track.hpp"
 
 #include "cone_publisher.hpp"
+#include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/lockstep.hpp"
+#include "ksu/autonomy/v1/supervisor.pb.h"
 #include "ksu_can.hpp"  // the CAN codec (protocols/can)
 
 #include <foxglove/channel.hpp>
@@ -129,6 +131,8 @@ struct Options {
   std::string sensors = std::string(KSU_DAQ_SHARE_DIR) + "/sensors/cone_sensors.toml";
   ksu_autonomy::SessionOptions transport;  // the stack's Zenoh session: --run, --connect, --listen, --no-scout
   std::optional<dv::FaultSpec> fault;  // inject it, and check the VCU ends in Emergency for it
+  // Or, instead: perception goes away and the car must slow, stop, and resume (--map)
+  std::optional<dv::PerceptionFaultSpec> perception_fault;
   int stack_pid = 0;    // the stack, for the fault stack-silent
   // Noise and bias on the VectorNav and the wheel speeds, from this file (none: they go out exact)
   std::string state_noise;
@@ -176,7 +180,10 @@ void usage(const char* program, std::ostream& out) {
       << "                            Ready) and check the VCU ends in Emergency with the reason for it, the\n"
       << "                            EBS braking within 200 ms (DT.3.2): exit 0 if so. NAME: remote-stop,\n"
       << "                            stack-silent (needs --stack-pid), dsb-fault, steering-fault, dsms-off,\n"
-      << "                            mission-changed, brake-released, ebs-triggered\n"
+      << "                            mission-changed, brake-released, ebs-triggered. Or perception-lost (the\n"
+      << "                            sensors silent 2.5 s) or perception-lost-long (their nodes dead 10 s),\n"
+      << "                            for a stack that maps (big-sim --map): the car must slow, for the long\n"
+      << "                            one stop, and resume, with no Emergency\n"
       << "      --stack-pid PID       the stack to kill for stack-silent\n"
       << "      --clock NAMES         run on the sim's clock in lockstep (sim/AUTONOMY.md \"The clock\"): as fast as\n"
       << "                            the members NAMES (comma separated: vcu,bms,... or none) step it, the\n"
@@ -304,7 +311,10 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case NoScoutOpt: o.transport.scout = false; break;
       case FaultOpt:
         o.fault = dv::parse_fault(optarg);
-        ok = o.fault.has_value();
+        if (!o.fault) {
+          o.perception_fault = dv::parse_perception_fault(optarg);
+        }
+        ok = o.fault.has_value() || o.perception_fault.has_value();
         break;
       case StackPid: ok = parse(optarg, o.stack_pid) && o.stack_pid > 0; break;
       case StateNoise: o.state_noise = optarg; break;
@@ -365,8 +375,9 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     exit_code = 2;
     return std::nullopt;
   }
-  if (o.fault && (!o.mission || o.check || o.smoke ||
-                  (o.fault->kind == dv::FaultKind::kStackSilent && o.stack_pid == 0))) {
+  if ((o.fault || o.perception_fault) &&
+      (!o.mission || o.check || o.smoke ||
+       (o.fault && o.fault->kind == dv::FaultKind::kStackSilent && o.stack_pid == 0))) {
     std::cerr << argv[0] << ": --fault needs --mission, not --check or --smoke, and --stack-pid for stack-silent\n";
     exit_code = 2;
     return std::nullopt;
@@ -804,6 +815,12 @@ int main(int argc, char** argv) {
   if (o.fault) {
     fault_check.emplace(*o.fault);
   }
+  std::optional<ksu_daq::sim::dv::PerceptionLossCheck> perception_check;
+  if (o.perception_fault) {
+    perception_check.emplace(*o.perception_fault);
+  }
+  int supervisor_mode = 0;  // the driver's supervisor, as it last said (0: not heard)
+  bool supervisor_reason = false, sensors_alive = true;
   // The EBS test on its own track decides when to press Stop, so it follows the run too
   const bool ebs_test = o.mission && *o.mission == dv::Mission::kEbsTest && track->kind == "ebs-test" && o.stop_at < 0;
   if (o.check) {
@@ -815,7 +832,7 @@ int main(int argc, char** argv) {
   if (o.check || ebs_test) {
     score.emplace(*track);
   }
-  if (o.check || o.smoke || o.fault || ebs_test) {
+  if (o.check || o.smoke || o.fault || o.perception_fault || ebs_test) {
     dv_status_reader = std::make_unique<SocketCanReader>(o.daq, [&](const CanFrame& f) {
       if (ksu::can::vcu_dv_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
         dv_status.store(m.vcu_dv_state);
@@ -953,6 +970,20 @@ int main(int argc, char** argv) {
     } else {
       spdlog::error("cone sensors: {}", sensors_error);
     }
+  }
+  // The plant is a node of the stack too (ksu/<run>/@alive/plant, its sensors' tokens beside it)
+  std::unique_ptr<ksu_autonomy::Alive> plant_alive;
+  // --fault perception-lost: what the driver's supervisor says of itself (supervisor/status)
+  std::unique_ptr<ksu_autonomy::Subscriber> supervisor_status;
+  if (stack_session) {
+    plant_alive = std::make_unique<ksu_autonomy::Alive>(*stack_session, "plant");
+  }
+  if (perception_check) {
+    if (!cone_sensors || cone_sensors->sensors() == 0) {
+      spdlog::critical("--fault {}: there are no cone sensors to lose", o.perception_fault->node_dies ? "perception-lost-long" : "perception-lost");
+      return 1;
+    }
+    supervisor_status = std::make_unique<ksu_autonomy::Subscriber>(*stack_session, std::vector<std::string>{"supervisor/status"});
   }
 #ifndef KSU_CAN_HAS_M192_Command_Message
   if (!o.torque_from_gamepad && !driver) {
@@ -1306,6 +1337,30 @@ int main(int argc, char** argv) {
         fault_check->step(k);
         finished = fault_check->done();
       }
+      // --fault perception-lost: the sensors silent (and their tokens gone, for a dying node) for
+      // a while, the car watched slowing, stopping and resuming (the driver's supervisor)
+      if (perception_check) {
+        while (auto e = supervisor_status->receive(std::chrono::milliseconds(0))) {
+          ksu::autonomy::v1::SupervisorStatus m;
+          if (m.ParseFromString(e->bytes) && int(m.mode()) != supervisor_mode) {
+            supervisor_mode = int(m.mode());
+            spdlog::info("t {:.2f} s: the supervisor: {}{}", run_s, m.Mode_Name(m.mode()),
+                         m.reason().empty() ? "" : " (" + m.reason() + ")");
+          }
+          supervisor_reason = !m.reason().empty();
+        }
+        const bool was_cut = perception_check->cut();
+        perception_check->step({run_s, DvStatus(dv_status.load()), plant->state()[size_t(s->vx)], supervisor_mode,
+                              supervisor_reason});
+        if (perception_check->cut() != was_cut) {
+          spdlog::info("t {:.2f} s: perception {}", run_s, perception_check->cut() ? "lost" : "back");
+        }
+        if (perception_check->tokens_gone() == sensors_alive) {
+          sensors_alive = !sensors_alive;
+          cone_sensors->set_alive(sensors_alive);
+        }
+        finished = perception_check->done();
+      }
 
       in[size_t(s->steer)] = dv_hw->steering_engaged() ? dv_hw->steering_deg() * kPi / 180 : 0.0;
       in[size_t(s->brake_torque)] = std::max(in[size_t(s->brake_torque)],
@@ -1437,7 +1492,7 @@ int main(int argc, char** argv) {
       const std::string text = st.dump();
       state_channel->log(reinterpret_cast<const std::byte*>(text.data()), text.size(), now);
     }
-    if (cone_sensors) {
+    if (cone_sensors && !(perception_check && perception_check->cut())) {
       cone_sensors->step(wall_ns(), track->cones, {x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)]});
     }
     if (tick % 33 == 0) {
@@ -1461,7 +1516,7 @@ int main(int argc, char** argv) {
     ++tick;
   }
 
-  if ((score || o.smoke || fault_check) && finished) {
+  if ((score || o.smoke || fault_check || perception_check) && finished) {
     spdlog::info("the run's over");
   } else if (finished) {
     spdlog::info("stopping after {} laps", laps_seen);
@@ -1506,6 +1561,21 @@ int main(int argc, char** argv) {
       spdlog::info("PASS: {}", dv::info(o.fault->kind).name);
     }
     return fault_check->passed() ? 0 : 1;
+  }
+  if (perception_check) {
+    const char* name = o.perception_fault->node_dies ? "perception-lost-long" : "perception-lost";
+    spdlog::info("{}: {}", name, perception_check->summary());
+    for (const auto& f : perception_check->failures()) {
+      spdlog::error("FAIL: {}: {}", name, f);
+    }
+    if (!finished && perception_check->failures().empty()) {
+      spdlog::error("FAIL: {}: stopped before the run was over", name);
+      return 1;
+    }
+    if (perception_check->passed()) {
+      spdlog::info("PASS: {}", name);
+    }
+    return perception_check->passed() ? 0 : 1;
   }
   if (o.smoke && !score) {
     if (smoke_passed) {

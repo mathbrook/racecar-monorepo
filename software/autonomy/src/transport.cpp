@@ -41,6 +41,9 @@ zenoh::Session open_session(const SessionOptions& options) {
   config.insert_json5(
       "listen/endpoints",
       json_list(options.listen.empty() ? std::vector<std::string>{"tcp/127.0.0.1:0"} : options.listen));
+  // The admin space answers for this program: its publishers, subscribers and tokens, which is
+  // what ksu_autonomy_graph reads
+  config.insert_json5("adminspace/enabled", "true");
   if (!options.scout) {
     config.insert_json5("scouting/multicast/enabled", "false");
   }
@@ -78,18 +81,30 @@ void Publisher::publish(std::string_view topic, const google::protobuf::Message&
                    message.SerializeAsString()});
 }
 
-void Publisher::publish(const Envelope& envelope) {
-  zenoh::Session::PutOptions options;
-  options.encoding = zenoh::Encoding(std::string(kEncodingPrefix) + envelope.type);
-  if (session_.lossless()) {
-    options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
+zenoh::Publisher& Publisher::declared(std::string_view topic) {
+  std::lock_guard lock(mutex_);
+  auto it = publishers_.find(topic);
+  if (it == publishers_.end()) {
+    auto options = zenoh::Session::PublisherOptions::create_default();
+    if (session_.lossless()) {
+      options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
+    }
+    it = publishers_
+             .emplace(std::string(topic), session_.zenoh().declare_publisher(
+                                              zenoh::KeyExpr(session_.key(topic)), std::move(options)))
+             .first;
   }
-  session_.zenoh().put(zenoh::KeyExpr(session_.key(envelope.topic)), zenoh::Bytes(envelope.bytes),
-                       std::move(options));
+  return it->second;
+}
+
+void Publisher::publish(const Envelope& envelope) {
+  zenoh::Publisher::PutOptions options;
+  options.encoding = zenoh::Encoding(std::string(kEncodingPrefix) + envelope.type);
+  declared(envelope.topic).put(zenoh::Bytes(envelope.bytes), std::move(options));
 }
 
 bool Publisher::wait_for_subscriber(std::string_view topic, std::chrono::milliseconds timeout) {
-  auto publisher = session_.zenoh().declare_publisher(zenoh::KeyExpr(session_.key(topic)));
+  auto& publisher = declared(topic);
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   while (!publisher.get_matching_status().matching) {
     if (std::chrono::steady_clock::now() >= deadline) {

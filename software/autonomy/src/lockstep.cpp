@@ -111,26 +111,22 @@ Clock::Clock(const Session& session, std::vector<std::string> members, std::chro
         state->changed.notify_all();
       },
       zenoh::closures::none));
-  auto options = zenoh::Session::LivelinessSubscriberOptions::create_default();
-  options.history = true;  // the members already there
-  tokens_.emplace(session.zenoh().liveliness_declare_subscriber(
-      zenoh::KeyExpr(session.key(kTokens) + "/*"),
-      [state = state_](const zenoh::Sample& sample) {
-        const std::string name = last_part(sample.get_keyexpr().as_string_view());
-        std::lock_guard lock(state->mutex);
-        auto it = state->members.find(name);
-        if (it == state->members.end()) {
-          return;
-        }
-        if (sample.get_kind() == Z_SAMPLE_KIND_PUT) {
-          it->second.joined = true;
-        } else if (it->second.joined && !it->second.gone) {
-          it->second.gone = true;
-          state->left.push_back(name);
-        }
-        state->changed.notify_all();
-      },
-      zenoh::closures::none, std::move(options)));
+  // The members' tokens (liveliness.hpp), those already there too
+  tokens_.emplace(session, kTokens, [state = state_](const std::string& key, bool alive) {
+    const std::string name = last_part(key);
+    std::lock_guard lock(state->mutex);
+    auto it = state->members.find(name);
+    if (it == state->members.end()) {
+      return;
+    }
+    if (alive) {
+      it->second.joined = true;
+    } else if (it->second.joined && !it->second.gone) {
+      it->second.gone = true;
+      state->left.push_back(name);
+    }
+    state->changed.notify_all();
+  });
 }
 
 Clock::~Clock() {
@@ -217,8 +213,7 @@ Member::~Member() {
 
 void Member::join() {
   if (!token_) {
-    token_.emplace(
-        session_.zenoh().liveliness_declare_token(zenoh::KeyExpr(session_.key(kTokens) + "/" + name_)));
+    token_.emplace(declare_token(session_, std::string(kTokens) + "/" + name_));
   }
 }
 

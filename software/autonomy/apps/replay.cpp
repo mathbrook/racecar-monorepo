@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "ksu_autonomy/app.hpp"
+#include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/mcap_log.hpp"
 #include "ksu_autonomy/transport.hpp"
 
@@ -48,6 +49,7 @@ int main(int argc, char** argv) {
 
   install_stop_handlers();
   Session session(options);
+  Alive alive(session, "replay");  // ksu/<run>/@alive/replay
   Publisher publisher(session);
   spdlog::info("replaying {} under {}", file, session.prefix());
 

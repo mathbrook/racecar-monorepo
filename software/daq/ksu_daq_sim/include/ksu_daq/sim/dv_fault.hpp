@@ -83,4 +83,69 @@ class FaultCheck {
   std::vector<std::string> failures_;
 };
 
+// A different kind of fault: the stack's perception goes away while it drives (the mapped
+// autocross, big-sim --map), and the car must slow, not trip. Nothing here opens the circuit: the
+// stack is still alive on CAN, so the VCU goes on (DD.3.2.2 is untouched); the driver's supervisor
+// (software/autonomy supervisor.hpp) holds the car to a creep and, past its budget, stops it.
+//   perception-lost       the sensors fall silent for 2.5 s (their tokens stay: a node that hangs);
+//                         the car slows, creeps, and resumes when the cones are back
+//   perception-lost-long  the sensors die for 10 s (their tokens go too): the car slows, then
+//                         stops, and resumes when they are back
+struct PerceptionFaultSpec {
+  bool node_dies;  // the sensors' tokens go with their messages
+  double at_s;     // into Driving
+  double gap_s;    // how long perception is gone
+};
+// "perception-lost[@SEC]" or "perception-lost-long[@SEC]"
+std::optional<PerceptionFaultSpec> parse_perception_fault(std::string_view text);
+
+class PerceptionLossCheck {
+ public:
+  explicit PerceptionLossCheck(PerceptionFaultSpec spec) : spec_(spec) {}
+
+  struct Tick {
+    double t;  // the run's time, s
+    DvStatus status;
+    double speed_mps;
+    int mode;            // the supervisor's last status: 0 not heard, 1 nominal, 2 creep, 3 stopped
+    bool reason_given;   // that status had a reason
+  };
+  void step(const Tick& tick);
+
+  // The sensors' cones are to be withheld now / their tokens withdrawn
+  bool cut() const { return phase_ == Phase::kCut; }
+  bool tokens_gone() const { return cut() && spec_.node_dies; }
+
+  bool done() const { return done_; }
+  const std::vector<std::string>& failures() const { return failures_; }
+  bool passed() const { return done_ && failures_.empty(); }
+  // What it saw, for the log: the speed at the cut, the lowest in the gap, the supervisor's
+  // modes in the gap
+  std::string summary() const;
+
+  static constexpr double kPhaseWithinS = 30;  // to get to Driving
+  // A car that slows for the loss is this much slower than it was by the end of the gap, or
+  // under it already
+  static constexpr double kSlowedByMps = 1.5;
+  static constexpr double kStoppedMps = 0.3;
+  // After the sensors are back: nominal, and this much faster than the slowest, within this
+  static constexpr double kResumedByMps = 1.0;
+  static constexpr double kResumeWithinS = 8;
+
+ private:
+  enum class Phase { kWaiting, kCut, kRestored };
+  void fail(std::string what) {
+    failures_.push_back(std::move(what));
+    done_ = true;
+  }
+
+  PerceptionFaultSpec spec_;
+  Phase phase_ = Phase::kWaiting;
+  std::optional<double> driving_since_;
+  double cut_t_ = 0, restored_t_ = 0, speed_at_cut_ = 0, min_speed_ = 1e9;
+  bool saw_creep_ = false, saw_stopped_ = false, reached_stop_ = false, saw_reason_ = false, saw_nominal_ = false;
+  bool done_ = false;
+  std::vector<std::string> failures_;
+};
+
 }  // namespace ksu_daq::sim::dv

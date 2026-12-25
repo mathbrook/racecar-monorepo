@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package ksu.autonomy.v1;
+
+import "ksu/autonomy/v1/header.proto";
+
+// What the driver's supervisor (software/autonomy, supervisor.hpp) has decided about the stack's
+// health: whether it drives as planned, creeps or stops for want of its perception. Published
+// on supervisor/status when the mode changes and once a second. Not the VCU's safety path:
+// that stays on CAN (the stack-alive check, DD.3.2.2).
+message SupervisorStatus {
+  Header header = 1;
+
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    // Perception is there (or has not been seen yet): the driver drives as planned
+    MODE_NOMINAL = 1;
+    // Perception is gone: speed capped at a creep, for a budget of time and distance
+    MODE_CREEP = 2;
+    // Perception is gone past the budget: braking to a stop, held there
+    MODE_STOPPED = 3;
+  }
+  Mode mode = 2;
+  // Why, in words: "perception lost: no message from perception/os1/cones for 0.31 s". Empty
+  // in MODE_NOMINAL
+  string reason = 3;
+  // Seconds since the last perception message; negative if none has come yet
+  double perception_age_s = 4;
+  // How many perception nodes hold a liveliness token
+  uint32 perception_nodes = 5;
+  // Seconds and metres driven since perception was lost, 0 in MODE_NOMINAL
+  double degraded_s = 6;
+  double degraded_m = 7;
+  // The speed the driver is held to now, m/s (0 when stopped); negative if not held
+  double speed_limit_mps = 8;
+}

@@ -18,6 +18,7 @@ stages come next.
 | `ksu_autonomy_replay FILE` | a recording back onto the transport, at its recorded pace (`--rate`) |
 | `ksu_autonomy_driver [--can IF] [--raw-pose] [--clock NAME]` | the driver, on the DAQ bus: estimates the car's state from the VectorNav and the wheel speeds (`state/estimate`, `StateEstimate`) and drives the lap plan on it (sim/README.md); with `--clock`, on the sim's clock |
 | `ksu_autonomy_clock_pipe --clock NAME -- PROGRAM` | a program without Zenoh (the VCU's SIL) on the sim's clock: its ticks on fd 3, its acks on fd 4 |
+| `ksu_autonomy_graph [--json] [--watch SEC]` | the live node graph: each program (by its liveliness token) with what it publishes and subscribes, and each topic's writers and readers, from Zenoh's admin space |
 
 Every program takes the transport's flags: `--run NAME`, `--connect LOCATOR`, `--listen LOCATOR`
 (repeatable) and `--no-scout`. For example, to record the stack and play it back (on one
@@ -46,9 +47,28 @@ on `clock/ack/<name>` and holds a liveliness token on `clock/member/<name>` whil
 `now_ns()` (`clock.hpp`) is the tick's time once `set_sim_now()` has been called, else the wall
 clock. With `SessionOptions::lossless` every publish blocks rather than drops (`--clock` runs).
 
+Every node holds a liveliness token while it runs, `ksu/<run>/@alive/<node>/<zid>` (`liveliness.hpp`:
+`driver`, `recorder`, `stack`, `replay`, `plant`, and `perception/<sensor>` for each cone sensor
+the plant simulates). `@alive` is a verbatim chunk, so `ksu/<run>/**` doesn't match it and
+nothing is recorded. A node's tokens go the moment its session closes. Sessions enable Zenoh's
+admin space, and `Publisher` declares a Zenoh publisher per topic, so `ksu_autonomy_graph` can
+list who publishes and subscribes what.
+
 The messages are in [protocols/autonomy](../../protocols/autonomy). A recording has a
 channel per topic and the protobuf schema of each type, so Foxglove and the `mcap` CLI read
 it without this code, and replay sends types it was never built with.
+
+## Supervision
+
+With `--map`, the driver runs a supervisor (`supervisor.hpp`, sim/AUTONOMY.md "Supervision") on
+the perception nodes' tokens and the cone messages' age. Perception lost (a token gone with none
+left, or no cones for `--lost-after`, 0.5 s) holds the car to a creep (`--creep-mps`, 2 m/s); in
+creep past `--creep-budget-s` (4 s) or `--creep-budget-m` (30 m) it brakes to a stop and holds;
+three messages in a row with a token alive resume it. The mode and its reason are logged and on
+`supervisor/status` (`SupervisorStatus`). It only lowers the driver's command: `dv_drive_command`
+goes out at 100 Hz in every mode, so the VCU's stack-alive check (DD.3.2.2, on CAN) is untouched,
+and the VCU never depends on Zenoh. `tests/supervisor_test.cpp` has the state machine;
+`big-sim --mission autocross --map --fault perception-lost` (and `-long`) the car (sim/README.md).
 
 ## Where it's checked
 
