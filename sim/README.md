@@ -7,7 +7,7 @@ computer's logger and controller on the DAQ bus, as on the car. No Teensy or car
     nix run .#big-sim                             # autodrive laps ac18
     nix run .#big-sim -- --gamepad                # the first gamepad plugged in, or --gamepad DEV
 
-    nix run .#big-sim -- --laps 1 --lap-window 58:61   # one lap, then PASS or FAIL
+    nix run .#big-sim -- --laps 1 --lap-window 56:59   # one lap, then PASS or FAIL
     nix run .#big-sim -- --private --for 70       # no sudo, no Foxglove: a headless run
     nix run .#big-sim -- --private --fast --laps 1     # the same lap on the sim's clock: 8 s, not 70
 

@@ -91,6 +91,13 @@ constexpr double kPi = std::numbers::pi;
 // AC current command is in A peak (the VCU's dti_hv500.hpp), so T = kt x I / sqrt(2)
 constexpr double kDtiKt = 0.492;
 constexpr double kDtiPolePairs = 4;
+// The brake pedal the driver holds while pressing RTD: on the hub cars past the pedal's 0.9 of
+// regen-only travel, since ready to drive needs the hydraulics (the VCU's EV.10.6.2)
+#ifdef KSU_CAN_HAS_inv_fl_setaccurrent
+constexpr double kRtdBrake = 0.95;
+#else
+constexpr double kRtdBrake = 0.6;
+#endif
 // The brake pressure that makes the car's max_brake_torque: a stand-in until the DSB is
 // designed
 constexpr double kFullBrakeBar = 100;
@@ -1258,7 +1265,7 @@ int main(int argc, char** argv) {
       }
       if (!ready) {
         throttle = 0;
-        brake = 0.6;
+        brake = kRtdBrake;
         in[size_t(s->brake_torque)] = ever_ready ? max_brake : 0;
       }
       in[size_t(s->torque_cmd)] = vcu_torque;

@@ -34,7 +34,7 @@ jobs:
         timeout-minutes: 5
         env:
           KSU_BIG_SIM_DIR: ${{ runner.temp }}/big-sim
-        run: ./result/bin/big-sim --laps 1 --lap-window 58:61
+        run: ./result/bin/big-sim --laps 1 --lap-window 56:59
 
       # Driverless, nobody driving: the stack starts, the VCU's Driverless System Status goes
       # Ready, the remote stop's Go, then Driving. Seconds, not the mission (sim/AUTONOMY.md:
