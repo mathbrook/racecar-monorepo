@@ -134,8 +134,9 @@ with a fake Pi on vcan). Per-motor torques: `test/4wd_dti/test_pi_motors`.
 ## On the Pi
 
 `ksu_daq_control` in software/daq: a controller process, separate from the
-logger, that reads the DAQ bus, sends `pi_torque_command`, and runs as a
-real-time process (item 6 above). It is driven against the SIL VCU in the
+logger, that reads the DAQ bus, sends `pi_torque_command` (or, with
+`--controller qp|yaw` on the hub motor cars, `pi_motor_torque_command`:
+torque vectoring), and runs as a real-time process (item 6 above). It is driven against the SIL VCU in the
 big sim (`sim/`). Whether it has run on the real car is not recorded here.
 The VCU end won't need to change for it.
 

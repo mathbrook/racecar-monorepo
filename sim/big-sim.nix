@@ -31,7 +31,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--fast] [--for SEC] [--laps N [--lap-window MIN:MAX]]
-                   [--controller slip|fixed] [--tire-scale X]
+                   [--controller slip|fixed|qp|yaw] [--tire-scale X]
                    [--mission NAME [--track NAME] [--courses DIR] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
                    [--sensor-noise] [--raw-pose | --map]]
 
@@ -82,7 +82,8 @@ writeShellApplication {
                      goes, and stops past the start line it maps (sim/AUTONOMY.md, step 3)
       --controller NAME  the car computer's torque ceiling for the VCU: slip (default), slip-based
                      traction control on the plant's wheel and VectorNav speeds, or fixed, 240 N m,
-                     which takes no torque away
+                     which takes no torque away. Hub motor cars: qp or yaw, torque vectoring,
+                     each motor's torque instead (the steer is the stack's: driverless only)
       --tire-scale X the plant's tyre grip scale (its own is 0.6): lower, to see traction control
                      work. A test knob
 
@@ -129,7 +130,7 @@ writeShellApplication {
         --sensor-noise) sensor_noise=1; shift ;;
         --raw-pose) raw_pose=(--raw-pose); shift ;;
         --map) map=1; shift ;;
-        --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
+        --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed|qp|yaw)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
         --tire-scale) [[ $# -ge 2 ]] || usage; tire_scale=(--tire-scale "$2"); shift 2 ;;
         *) usage ;;
       esac
