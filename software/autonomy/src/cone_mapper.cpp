@@ -139,7 +139,7 @@ size_t ConeMapper::tentative() const {
 
 void PoseHistory::add(uint64_t stamp_ns, const Pose& pose) {
   poses_.emplace_back(stamp_ns, pose);
-  while (!poses_.empty() && stamp_ns - poses_.front().first > keep_ns_) {
+  while (!poses_.empty() && stamp_ns > poses_.front().first && stamp_ns - poses_.front().first > keep_ns_) {
     poses_.pop_front();
   }
 }
