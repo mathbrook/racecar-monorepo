@@ -31,6 +31,8 @@
       prefixed = prefix: nixpkgs.lib.mapAttrs' (n: v: nixpkgs.lib.nameValuePair "${prefix}-${n}" v);
       cars = (builtins.fromTOML (builtins.readFile "${can}/spec/cars.toml")).cars;
       defaultVehicle = nixpkgs.lib.findFirst (v: cars.${v}.default or false) (builtins.head (builtins.attrNames cars)) (builtins.attrNames cars);
+      # The big sim's car: cars.toml's sim_default (the next-gen 4WD), else the default
+      simVehicle = nixpkgs.lib.findFirst (v: cars.${v}.sim_default or false) defaultVehicle (builtins.attrNames cars);
       bigSim = vehicle: pkgs.callPackage ./sim/big-sim.nix {
         inherit vehicle;
         ksu_daq = daq.packages.${system}."ksu_daq-${vehicle}";
@@ -61,10 +63,10 @@
         // prefixed "autonomy" autonomy.checks.${system};
 
       # The VCU's firmware driving the virtual car: `nix run .#big-sim` (sim/README.md). One vehicle
-      # (spec/cars.toml's default, or big-sim-<vehicle>) picks both the SIL VCU and the car computer,
-      # and big-sim.nix asserts they were built for it.
+      # (spec/cars.toml's sim_default, or big-sim-<vehicle>: big-sim-rwd_emrax for today's car) picks
+      # both the SIL VCU and the car computer, and big-sim.nix asserts they were built for it.
       packages.${system} = {
-        big-sim = bigSim defaultVehicle;
+        big-sim = bigSim simVehicle;
       } // nixpkgs.lib.mapAttrs' (v: _: nixpkgs.lib.nameValuePair "big-sim-${v}" (bigSim v))
         (nixpkgs.lib.filterAttrs (v: _: vcu.packages.${system} ? "sil-${v}" && daq.packages.${system} ? "ksu_daq-${v}") cars);
 

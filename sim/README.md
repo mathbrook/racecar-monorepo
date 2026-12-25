@@ -11,6 +11,12 @@ computer's logger and controller on the DAQ bus, as on the car. No Teensy or car
     nix run .#big-sim -- --private --for 70       # no sudo, no Foxglove: a headless run
     nix run .#big-sim -- --private --fast --laps 1     # the same lap on the sim's clock: 8 s, not 70
 
+The car is the next-gen 4WD, `ng_4wd_dti` (four DTI F-MOT hubs; kmslap's
+`car/nextgen.py`), `spec/cars.toml`'s `sim_default`. `nix run .#big-sim-rwd_emrax` is today's
+car (EMRAX, chain and LSD), with every flag the same. On the hub car the VCU splits the
+stack's or the pedal's torque by axle load (its `LOAD` mode, no yaw control), and the car
+computer's controller doesn't ask for control (its slip controller is the EMRAX's).
+
 `--fast` runs on the sim's clock instead of the wall clock: the plant owns it and the VCU's SIL,
 the BMS sim, the controller, the logger and the stack each step only when it ticks, so a run
 goes as fast as they can step (5-7 times real time on a laptop) and the same run gives the same

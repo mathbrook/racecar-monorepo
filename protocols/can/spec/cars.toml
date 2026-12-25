@@ -4,7 +4,8 @@
 #
 # Car names match kmslap's drivetrain variants (analysis/kmslap/car/drivetrain.py), so a
 # simulated car and its DBC line up by name. The default car builds car.dbc, the one the
-# firmware takes; every car also builds vehicles/car_<name>.dbc.
+# firmware takes; every car also builds vehicles/car_<name>.dbc. The car with
+# `sim_default` is the one the big sim drives (`nix run .#big-sim`).
 #
 # A car's devices, in the DBC's order: `device` is a folder in devices/, `network` the one
 # it's on. An instanced device (DTI, AMK) needs `node`; its messages are named
@@ -107,6 +108,9 @@ devices = [
 # The next-gen car (kmslap car/nextgen.py: its own mass, geometry and DV kit), with the same
 # inverters as 4wd_dti / 4wd_amk: the CAN is the same, the car around it isn't
 [cars.ng_4wd_dti]
+# The big sim's car (flake.nix: big-sim; big-sim-<name> for any other). The firmware's and
+# car.dbc's stays `default` above
+sim_default = true
 comment = "next-gen car: DTI hub motors at all four wheels"
 devices = [
   { name = "bms", device = "orion_bms", network = "accumulator" },
