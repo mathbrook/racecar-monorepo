@@ -64,7 +64,7 @@ flowchart LR
     sensors["ZED 2i, OS1<br/>(perception/NAME/cones,<br/>ConeArray, car frame)"] --> mapper
     est["StateEstimator<br/>(VectorNav + wheel speeds)"] -- "pose history,<br/>by the scan's stamp" --> mapper
     mapper["ConeMapper<br/>gated nearest-neighbour association,<br/>Kalman landmark per cone,<br/>colour votes"] -- "map/cones<br/>(ConeMap, 2 Hz)" --> out1[recording, Foxglove]
-    mapper -- "cones seen 3+ scans" --> planner["Planner<br/>blue/yellow gates, smoothed middle line,<br/>speed from curvature, start line,<br/>finish and stop"]
+    mapper -- "cones seen 3+ scans" --> planner["Planner<br/>checked blue/yellow gates, smoothed middle line<br/>clear of strays, speed from curvature,<br/>start line, finish and stop"]
     planner -- "planner/path<br/>(PlannedPath, at each replan)" --> out1
     planner -- "line every 0.1 s" --> follower["PlanFollower<br/>(software/daq)"]
     est -- pose --> follower
@@ -84,16 +84,23 @@ flowchart LR
   the car can always stop in what it sees. The first gate of large orange cones is the start
   line; once the car has crossed it, the next time it is on the walk it is the finish, and the line
   stops 18 m past it (DD.4.4). The line is refined as more of its cones are confirmed, until the car
-  crosses it; a car staged on it or just past it has crossed it. If no large orange line is ever
-  mapped, the staging pose is the line once the car has driven 30 m, so the lap still ends and the
-  mission is reported finished (DD.2.1.3).
+  crosses it; a car staged on it or just past it has crossed it. The line must lie across the track
+  the gates make (a stray orange pair beside it or along it is passed over). If no large orange line
+  is mapped, the line is across the first gate by the staging pose (so a pose off the middle or
+  yawed still crosses it) once the car has driven 30 m, so the lap still ends and the mission is
+  reported finished (DD.2.1.3); a real line confirmed later, before the car is back, takes over.
 - A gap in the cones: where one side's are missing, the walk goes on by the other's at the track's
-  width from them (the last gate's); where both are, the line goes straight on at 2 m/s for up to
-  20 m, so the car doesn't stop dead (a creep, then a stop if no cones return).
+  width from them (the last gate's), offset along the local normal of that side's chain, one side
+  at a time (no zigzag between blue- and yellow-derived points); where both are, the line goes on at
+  2 m/s at the curvature it had, for up to 20 m of blind driving (any real progress of the line
+  resets that), and stops 1 m short of a mapped cone in its way (a creep, then a stop if no cones
+  return).
 - Stray markings and spare cones (DD.1.2.1) are not a cone type of their own (decided 2026-12-23):
-  they are obstacles, ordinary map cones. The planner makes gates only of blue and yellow pairs a
-  track's width apart and the start line only of large orange, so a stray of another colour is
-  never planned through; a stray that looks blue or yellow could still make a false gate (open).
+  they are obstacles, ordinary map cones. A gate must be at least the rules' track width (DD.4.4.1,
+  3 m, less 0.3 m for the map's error), within 30% of the last gate's width, and its way through
+  within 45 degrees of the walk's, so a stray read as blue or yellow makes no gate. Every cone the
+  walk doesn't go through (the start line's large orange aside) is an obstacle: the line keeps 1 m
+  from it, moving off sideways over a few metres.
 - `tests/mapping_test.cpp` has the mapper and planner on synthetic scenes with known truth;
   `tests/mapped_driver_test.cpp` drives dv_autocross_1 with a kinematic car and a perfect sensor
   with a field of view and range, given no track.
