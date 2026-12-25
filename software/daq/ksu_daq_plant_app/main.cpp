@@ -93,7 +93,7 @@ constexpr int64_t kVcuOutputsStaleNs = 100'000'000;
 constexpr int64_t kActuatorsStaleNs = int64_t(ksu::can::vcu_dv_actuators::kStaleAfterMs) * 1'000'000;
 constexpr int64_t kTickNs = 1'000'000;
 constexpr double kSmokeWithinS = 20;  // --smoke: Ready (under 1 s), Go 6 s later, Driving
-constexpr double kPedalMapNm = 230;     // the VCU's pedal map without TC: pedal x the EMRAX's peak
+constexpr double kPedalMapNm = 240;     // the VCU's pedal map without TC: pedal x MAX_TORQUE_LIMIT_NM, the EMRAX datasheet's peak
 constexpr double kSteeringWheelMax = 2.0;  // rad of steering wheel at full stick
 
 struct Options {

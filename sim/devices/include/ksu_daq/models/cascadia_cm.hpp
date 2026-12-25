@@ -27,9 +27,27 @@ struct CascadiaCmParams {
   // not the EMRAX datasheet's 0.0542. Iq = T / (1.5 * pole_pairs * psi_fw).
   double psi_fw = 0.051;  // Wb, EMRAX 228HV
   int pole_pairs = 10;
-  // Motor_Torque_Limit_EEPROM (Table 45) is per motor. ASSUMED: 230 N m is the EMRAX 228HV's
-  // peak torque, not read from the car's EEPROM. VCU_INV_Torque_Limit_Command lowers it.
-  double default_torque_limit_nm = 230.0;
+  // Motor_Torque_Limit_EEPROM (Table 45) is per motor. ASSUMED: 240 N m, the EMRAX 228HV's
+  // datasheet peak ("for a few seconds"); the car's EEPROM isn't read. The KS6e dyno log
+  // (analysis/kmslap/validation/overpeak.py) shows nothing clamps at 230: torque feedback
+  // 229.9 and 244.2 N m at 239.9 commanded, so the limit is at least the VCU's 240.
+  // VCU_INV_Torque_Limit_Command lowers it.
+  double default_torque_limit_nm = 240.0;
+  // The most q-axis current the firmware commands, A (Iq_Limit in the inverter's motor setup;
+  // kmslap's Motor.I_qmax for the 228HV, "from Cascadia setup"). The KS6e log's Iq peaks at
+  // 454.3 A against its motor's 453, so the cap is real. At psi_fw it is 259.5 N m: above the
+  // VCU's 240, so it only binds when the limit is raised.
+  double iq_limit_a = 339.0;
+  // ESTIMATE, NOT DATA (there is no motor thermal data): the EMRAX datasheet peak holds "for a few
+  // seconds". A time cap stands in for the heat. Torque over peak_hold_nm drains a budget of
+  // peak_budget_s; once empty the torque is held to peak_hold_nm until the budget has refilled to
+  // half, refilling at peak_refill_rate s per s while at or under peak_hold_nm. Default 5 s: the
+  // KS6e dyno log (analysis/kmslap/validation/overpeak.py) has three stretches over 230 N m, the
+  // longest 3.46 s (8.3 s in all, in 179 s), so the cap never contradicts what that car did, and
+  // the rest is conservative. Negative peak_budget_s turns the cap off.
+  double peak_hold_nm = 230.0;
+  double peak_budget_s = 5.0;
+  double peak_refill_rate = 0.2;
   // CAN_Timeout_(/3ms)_EEPROM, default 333 counts of 3 ms = 999 ms (8.7.1, 8.4 Table 45), and
   // only while CAN_Command_Message_Active = 1.
   double command_timeout_s = 0.999;
@@ -117,6 +135,8 @@ class CascadiaCm {
   bool commanded_ = false;  // any command since power-up (or fault clear)
   double since_command_s_ = 0;
   double dwell_s_ = 0;
+  double peak_left_s_ = -1;  // the above-peak budget left; -1 until first used
+  bool peak_derated_ = false;
   bool have_expected_ = false;  // the rolling counter's expected value, set by the first message
   uint8_t expected_ = 0;
   int debounce_ = 0;

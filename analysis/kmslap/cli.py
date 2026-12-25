@@ -394,6 +394,13 @@ def dyno(out: Out = None):
 
 
 @app.command()
+def overpeak(out: Out = None):
+    """Commands above the old 230 N m peak in the dyno logs vs the plant's model (validation.overpeak)."""
+    from kmslap.validation.overpeak import run_all
+    run_all(_into(dirs.out("overpeak", out)))
+
+
+@app.command()
 def aero(out: Out = None):
     """2024 aero tests: CdA from coast-downs, ClA and balance from shock pots (validation.aero)."""
     from kmslap.validation.aero import run

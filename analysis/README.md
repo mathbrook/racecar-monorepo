@@ -577,7 +577,7 @@ TODO: everything the sim uses that hasn't been measured on the current car. Valu
   in `datasheets/cosmx_95b0d0hd.toml`.
 - **Powertrain:** inverter torque response, driveline efficiency, rolling resistance,
   inverter efficiency (regen uses 0.97), whether the inverter regens in field
-  weakening, the inverter's torque limit (230 Nm in the sim; the EMRAX 228 datasheet
+  weakening, the inverter's torque limit (240 Nm in the sim; the EMRAX 228 datasheet
   allows 240 for a few seconds). The motor efficiency map is digitized from the EMRAX
   datasheet (motoring; assumed the same generating); outside its 86% contour it's a
   fitted loss model.

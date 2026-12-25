@@ -280,7 +280,7 @@ TEST(CascadiaCm, TorqueLimitAndCurrent) {
   r.ready();
   CmCommand c = cmd(300, true);
   r.run(c, 0.05);
-  EXPECT_EQ(r.cm.out().torque_nm, 230);  // the default limit
+  EXPECT_EQ(r.cm.out().torque_nm, 240);  // the default limit: the datasheet peak, the VCU's MAX_TORQUE_LIMIT_NM
   c.torque_limit_nm = 100;
   r.run(c, 0.02);
   EXPECT_EQ(r.cm.out().torque_nm, 100);
@@ -291,6 +291,56 @@ TEST(CascadiaCm, TorqueLimitAndCurrent) {
   r.run(c, 0.02);
   EXPECT_NEAR(r.cm.out().iq_a, 51 / (1.5 * 10 * 0.051), 1e-9);
   EXPECT_NEAR(r.cm.out().torque_nm / r.cm.out().iq_a, 15 * 0.051, 1e-9);  // feedback / Iq = 15 psi_fw
+}
+
+// Above the EMRAX's old 230: the KS6e dyno log has feedback 244 at 239.9 commanded, so 240 passes
+// through, with the Iq the firmware's psi gives (linear: the 2024 log's feedback is 0.7654 x Iq
+// to four places). The EEPROM limit is a parameter; the Iq cap clamps beyond it.
+TEST(CascadiaCm, TorqueAboveTheEmraxPeak) {
+  Rig r;
+  r.ready();
+  r.run(cmd(239.9, true), 0.05);
+  EXPECT_DOUBLE_EQ(r.cm.out().torque_nm, 239.9);
+  EXPECT_NEAR(r.cm.out().iq_a, 239.9 / 0.765, 1e-9);
+  EXPECT_GT(r.cm.out().iq_a, 230 / 0.765);  // more current than the old peak
+
+  CascadiaCmParams p;
+  p.default_torque_limit_nm = 230;  // a car whose EEPROM is at the old peak
+  Rig r230(p);
+  r230.ready();
+  r230.run(cmd(239.9, true), 0.05);
+  EXPECT_EQ(r230.cm.out().torque_nm, 230);
+
+  p.default_torque_limit_nm = 400;  // the limit raised past what the current cap gives
+  Rig big(p);
+  big.ready();
+  big.run(cmd(300, true), 0.05);
+  EXPECT_NEAR(big.cm.out().iq_a, p.iq_limit_a, 1e-9);
+  EXPECT_NEAR(big.cm.out().torque_nm, p.iq_limit_a * 0.765, 1e-9);
+}
+
+// The above-peak time cap (an ESTIMATE, no thermal data): 5 s over 230, then held to 230 until
+// the budget has refilled to half. The KS6e log's longest stretch over 230 is 3.46 s, so it passes.
+TEST(CascadiaCm, AbovePeakTimeCap) {
+  Rig r;
+  r.ready();
+  r.run(cmd(240, true), 3.5);
+  EXPECT_EQ(r.cm.out().torque_nm, 240);  // the log's longest stretch is let through
+  r.run(cmd(240, true), 2.0);
+  EXPECT_EQ(r.cm.out().torque_nm, 230);  // budget spent: held to the hold torque
+  r.run(cmd(200, true), 5.0);            // refills 1 s of 5: under half
+  r.run(cmd(240, true), 0.05);
+  EXPECT_EQ(r.cm.out().torque_nm, 230);
+  r.run(cmd(200, true), 10.0);           // past half
+  r.run(cmd(240, true), 0.05);
+  EXPECT_EQ(r.cm.out().torque_nm, 240);
+
+  CascadiaCmParams p;
+  p.peak_budget_s = -1;  // off
+  Rig off(p);
+  off.ready();
+  off.run(cmd(240, true), 20.0);
+  EXPECT_EQ(off.cm.out().torque_nm, 240);
 }
 
 // Losing HV while running: back to the start state, nothing delivered

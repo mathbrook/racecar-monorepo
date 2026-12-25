@@ -16,12 +16,14 @@ from kmslap import dirs
 
 MOTORS = {m.name: m for m in EMRAX_MOTORS}
 
-# Torque requested from the dq solver when building the map; it caps output at this.
-PEAK_TORQUE = {"228MV": 230.0, "228HV": 230.0, "208MV": 160.0, "208HV": 160.0}
+# Torque requested from the dq solver when building the map; it caps output at this. The 228s:
+# the datasheet's 240 N m "for a few seconds" (emrax_228_technical_data_4.5.pdf), which the VCU
+# commands (MAX_TORQUE_LIMIT_NM); was 230. kmslap validation/overpeak.py checks it against the
+# dyno pulls: the map is at its 240 only below ~2000 rpm, where no pull has the shaft torque.
+PEAK_TORQUE = {"228MV": 240.0, "228HV": 240.0, "208MV": 160.0, "208HV": 160.0}
 
 # Rotor inertia: 228 from emrax_228_technical_data_4.5.pdf (421 kg cm^2); 208 from an
-# older EMRAX datasheet (256 kg cm^2), VERIFY. PEAK_TORQUE above stays 230 Nm, under
-# the 228's datasheet 240 Nm "for a few seconds": confirm what the inverter is set to.
+# older EMRAX datasheet (256 kg cm^2), VERIFY.
 ROTOR_INERTIA = {"228MV": 0.0421, "228HV": 0.0421, "208MV": 0.0256, "208HV": 0.0256}
 
 

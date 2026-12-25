@@ -1,6 +1,7 @@
 #include "ksu_daq/models/cascadia_cm.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ksu_daq::models {
 
@@ -93,7 +94,23 @@ const CmOutputs& CascadiaCm::step(double dt, const CmInputs& in) {
   if (running) {
     const double limit = last_.torque_limit_nm > 0 ? std::min(last_.torque_limit_nm, p_.default_torque_limit_nm)
                                                     : p_.default_torque_limit_nm;
-    t = std::clamp(last_.torque_nm, -limit, limit);
+    const double iq_torque = p_.iq_limit_a * 1.5 * p_.pole_pairs * p_.psi_fw;
+    t = std::clamp(last_.torque_nm, -std::min(limit, iq_torque), std::min(limit, iq_torque));
+    // The above-peak time cap (an estimate, see CascadiaCmParams::peak_budget_s)
+    if (p_.peak_budget_s >= 0) {
+      if (peak_left_s_ < 0) peak_left_s_ = p_.peak_budget_s;
+      if (std::fabs(t) > p_.peak_hold_nm) {
+        peak_left_s_ -= dt;
+        if (peak_left_s_ <= 0) {
+          peak_left_s_ = 0;
+          peak_derated_ = true;
+        }
+      } else {
+        peak_left_s_ = std::min(p_.peak_budget_s, peak_left_s_ + dt * p_.peak_refill_rate);
+        if (peak_left_s_ >= 0.5 * p_.peak_budget_s) peak_derated_ = false;
+      }
+      if (peak_derated_) t = std::clamp(t, -p_.peak_hold_nm, p_.peak_hold_nm);
+    }
   }
   out_.torque_nm = t;
   out_.iq_a = t / (1.5 * p_.pole_pairs * p_.psi_fw);

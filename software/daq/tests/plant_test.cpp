@@ -122,6 +122,30 @@ TEST(Plant, MatchesKmslap) {
   EXPECT_GT(vehicles, 0) << "no plant vectors in " << (data / "tests" / "vectors");
 }
 
+// What the VCU's 240 N m command (above the EMRAX's old 230) does in the plant: the motor map's
+// peak is the datasheet's 240, so the shaft makes it at low speed (kmslap PEAK_TORQUE; the dyno
+// logs never have the shaft past 230, but the inverter's feedback reached 244: kmslap overpeak)
+TEST(Plant, DeliversTheVcusFullTorqueAtLowSpeed) {
+  const fs::path data(KSU_DAQ_DATA);
+  std::string error;
+  auto plant = PlantModel::load((data / "plant" / "rwd_emrax.json").string(), error);
+  ASSERT_TRUE(plant) << error;
+  const auto in = size_t(plant->input_index("torque_cmd"));
+  const auto out = size_t(plant->output_index("motor_torque"));
+  const auto delivered = [&](double command) {
+    plant->inputs()[in] = command;
+    double peak = 0;
+    for (int k = 0; k < 2500; ++k) {  // 0.5 s: the inverter lag settles, the car is still slow
+      EXPECT_TRUE(plant->step());
+      peak = std::max(peak, plant->outputs()[out]);
+    }
+    return peak;
+  };
+  const double peak = delivered(240);
+  EXPECT_NEAR(peak, 240, 1.0);
+  EXPECT_GT(peak, 230);
+}
+
 TEST(Track, LoadsAc18) {
   std::string error;
   const auto track = ksu_daq::sim::Track::load(std::string(KSU_DAQ_DATA) + "/tracks/ac18.json", error);
