@@ -217,6 +217,31 @@ Where we differ from drivebrain:
 
 Gazebo's own messages (gz-msgs) are protobuf too, so its bridge only repackages them.
 
+## Beyond pub/sub (planned 2026-12-25)
+
+Zenoh has more than pub/sub: queries with replies, stored keys, liveliness tokens and an
+admin space. Streams (sensors, the estimate) stay pub/sub; the rest moves to what fits it.
+In this order, each on tq:
+
+1. **The sim's clock drives the stack (#435).** The plant owns the clock
+   (`ksu/<run>/clock`); every node advances only when the clock does, and a node waiting
+   on its inputs holds the clock back. On the car the clock is the wall clock and node code
+   doesn't change. The VCU SIL gets a stepped mode (its harness only; the firmware logic is
+   ticked by the clock instead of a timer). This makes runs faster than real time, the same
+   seed gives the same run, CI runs whole missions, and one command scores many generated
+   autocross courses. Gazebo needs lockstep anyway (The clock, below).
+2. **Supervision (#436).** Each node declares a liveliness token; the stack's supervisor
+   sees a node die at once and degrades (perception gone: slow down and creep). The admin
+   space gives a live graph of the nodes and who publishes what. **The safety path stays
+   on CAN:** the VCU's stack-alive check (DD.3.2.2) never depends on Zenoh.
+3. **The cone map as keys (#437).** `ksu/<run>/map/cones/<id>`, one per cone: the mapper
+   writes changes, and a late joiner (Foxglove, the Orin back from a dropped link) reads
+   the current map instead of waiting. The recorder becomes a storage on `ksu/<run>/**` and
+   still writes MCAP. Parameters as queryable keys only when live tuning is wanted.
+4. **The stack as a declared graph (#438).** One file of nodes, their topics and where
+   each runs (laptop, Orin, Pi), and one launcher. dora-rs's idea, not the framework; after
+   step 4's perception nodes exist.
+
 ## Driving the car: the interface
 
 Today the Pi can only take torque away (a ceiling on the driver's request). Driverless
@@ -260,7 +285,8 @@ Everything runs on the wall clock: the plant (`realtime_ns`), the SIL (`hal::mil
 controller. The cone sensor keeps up with that easily. Gazebo's rendering may not, on a
 laptop without a good GPU. If it doesn't, the plant owns a sim clock and the SIL, the
 stack and Gazebo step on it (lockstep), so a run that renders slowly is the same run,
-only slower. Rendered runs never go into CI, so this is for laptops only.
+only slower. Lockstep is now planned for every run, not only rendered ones (#435, Beyond
+pub/sub above): faster than real time without Gazebo, and the same run each time.
 
 ## Steps
 
