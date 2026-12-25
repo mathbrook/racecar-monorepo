@@ -764,6 +764,12 @@ the walk's ends.
 - The DV times barely move: the DV plans (grip 0.7, 6 m/s^2 at most), not the car, set them. No
   spin anywhere; ac18's lap slides to 14 deg of body slip and recovers, the one place the load
   split shows. Faster DV runs want hub-car plans (more acceleration) and the yaw control.
+- After merging #446 and #436: the same results, and `--fault perception-lost` /
+  `perception-lost-long` pass. `--controller fixed` (the VCU's load split alone) against
+  `--controller qp` (#446 on the Pi): acceleration 4.44 / 4.44 s, skidpad 5.76 / 5.76 s, autocross
+  30.68 / 30.90 s, ac18 lap 57.76 / 58.24 s, all clean; peak body slip 0 / 0.7, 2.4 / 2.5,
+  4.5 / 4.9, 14.2 / 14.6 deg. qp doesn't help on these plans yet. Its yaw-rate error isn't known:
+  ksu_daq_control's exit summary doesn't get printed when big-sim stops it.
 
 ### 2026-12-25: the course sweep, `nix run .#sweep` (#441)
 
