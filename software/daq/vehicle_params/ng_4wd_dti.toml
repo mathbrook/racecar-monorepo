@@ -1,6 +1,6 @@
 schema = 1
 vehicle = "ng_4wd_dti"
-generated_by = "kmslap export-params, python-data-analysis 7a0f4b0"
+generated_by = "kmslap export-params, python-data-analysis cc16bce"
 
 # what each field's source means
 [sources]
@@ -45,16 +45,16 @@ source = "estimate"
 note = "LC0 18.0x6.0-10: 0.2286 m unloaded (18 in OD), less ~3.5 mm at the static ~720 N corner load (~100 N/mm vertical stiffness, ~7 mm deflection; rolling radius ~ unloaded - deflection / 2)"
 
 [car.final_drive]
-value = 4.18
+value = 1.0
 unit = "1"
-source = "estimate"
-note = "unused on this car (no central drive); kept from Car"
+source = "config"
+note = "no central drive: 1, so the drivers' torque request (motor N m = wheel N m / (final_drive x driveline_eff)) is wheel N m, the VCU's units on a hub car"
 
 [car.driveline_eff]
-value = 0.95
+value = 1.0
 unit = "1"
-source = "estimate"
-note = "unused on this car (no central drive); kept from Car"
+source = "config"
+note = "no central drive (see final_drive); the hubs' gearbox efficiency is hub_gear_eff"
 
 [car.motor_eff]
 value = 0.9
