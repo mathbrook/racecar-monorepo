@@ -20,6 +20,7 @@ log analysis notebooks and scripts are in `legacy/`.
 | `kmslap/ops/` | remote runner, cluster across machines, benchmarks |
 | `kmslap/hil/` | battery in the loop: pack backends, the rig protocol and its emulator, live Foxglove |
 | `kmslap/accumulator/` | FSAE 2027 accumulator rules checker, pack layout generator, CAD export |
+| `kmslap/chassis/` | FSAE 2027 chassis rules checker, parametric steel spaceframe, packaging, stiffness, CAD |
 | `kmslap/cli.py` | the `kmslap` command |
 
 - [Setup](#setup)
@@ -36,6 +37,7 @@ log analysis notebooks and scripts are in `legacy/`.
 - [Car data to collect](#car-data-to-collect)
 - [Visualization](#visualization)
 - [Accumulator design](#accumulator-design)
+- [Chassis design](#chassis-design)
 - [Repo layout](#repo-layout)
 
 ## Setup
@@ -454,6 +456,46 @@ kmslap accumulator check cosmx 140 1 --design kmslap/accumulator/example_design.
 kmslap accumulator enumerate p50b --pmax 6            # every legal s x p near 600 V
 kmslap accumulator cad p50b 142 3                     # out/accumulator/*.step .stl .glb .png
 ```
+
+## Chassis design
+
+`kmslap/chassis/` is the next car's steel spaceframe from first principles (tq #494): the
+FSAE 2027 structural, cockpit and driver rules as checks, a parametric frame built around
+the 95th-percentile template, the car packaged in it, and its stiffness and CAD.
+
+- `rules.py`: 63 checks (V.1, V.4, F.3, F.5, F.6, F.8, F.11, T.1, T.2, IN.11, DT.2.4 of the
+  Driverless supplement), each pass / fail / review with its rule number and reason, plus
+  36 manual (SES / inspection) items. `RULES.md` is the digest and the readings taken. Tube
+  sizes, bends and triangulation apply to a tube frame; the rest reads named features a
+  monocoque can fill too (#497).
+- `frame.py`: nodes and members from ~50 parameters, every tube tagged with its F.3.2.1
+  role; stations derived from the driver (hip to pedals, steering wheel, helmet line sets
+  the main hoop height) and the accumulator envelope (rear bay).
+- `packaging.py`: the driver, the accumulator (`kmslap accumulator` layout, COSMX 140s1p,
+  3 rows x 2 layers), DTI/AMK hub-motor corners, DTI F-SiC inverters, the vehicle computer,
+  the front node, cooling, ZED X and OS1 with their forward views; clashes; mass, CG and
+  inertia from the parts (estimates marked in each part's `source`).
+- `hardpoints.py` reads the suspension's hardpoints (#495's schema
+  `kmslap.suspension.hardpoints/1`); without explicit parameters the frame takes its
+  wheelbase and tracks and puts stations on the wishbone legs. Each frame-side pickup lands
+  on a node, a new node on a tube (bracket offset reported) or, past 60 mm, a node with two
+  placeholder stubs (structure still to design). `hardpoints_snapshot.toml` stands in for
+  `kmslap/suspension/hardpoints.toml` until #495 merges.
+- `stiffness.py`: torsional stiffness with a 3D beam FE (numpy/scipy, checked against
+  closed forms in the tests): rear pickups held, a couple at the front pickups.
+- `cad.py`: STEP / STL / glTF / iso and side PNGs with build123d, through
+  `kmslap/accumulator/cad.sh`.
+
+```sh
+kmslap chassis describe            # dimensions, mass/CG, clashes, sensor views, pickups
+kmslap chassis check --manual      # rules (exit 1 on a fail)
+kmslap chassis stiffness           # N m/deg between the axles
+kmslap chassis cad                 # out/chassis/chassis_spaceframe.{step,stl,glb,json,png}
+```
+
+First design (Dec 2026): wheelbase 1615, tracks 1220/1200 (#495's), frame 37 kg of 1 in
+tube (0.095 / 0.065 / 0.049 wall by role), car 288 kg with a 78 kg driver, CG 311 mm high,
+48.8% front, ~1250 N m/deg. kmslap's `4wd_dti` estimate is 286 kg, 271 mm, 53% front.
 
 ## Drivetrains and torque control (WIP)
 
