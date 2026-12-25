@@ -72,6 +72,7 @@ class HubTorqueController {
     kNoWheelSpeed = 1 << 0,     // not all four fresh
     kNoVectornav = 1 << 1,      // no fresh velocity, yaw rate or acceleration
     kNoDriverRequest = 1 << 2,  // no fresh vcu_pi_status
+    kNotFinite = 1 << 3,        // its output wasn't a number: reset, and back from the next step
   };
 
   struct Result {

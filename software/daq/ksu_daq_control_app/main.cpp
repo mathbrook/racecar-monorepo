@@ -601,7 +601,7 @@ int main(int argc, char** argv) {
           spdlog::info("torque vectoring: controlling");
         } else {
           spdlog::info("torque vectoring: not asking for control (reasons {:#x}: 1 no wheel speeds, 2 no VectorNav, "
-                       "4 no vcu_pi_status)",
+                       "4 no vcu_pi_status, 8 not a number)",
                        now_reasons);
         }
         reasons_logged = now_reasons;

@@ -7,6 +7,8 @@
 let
   cfg = config.services.ksu_daq;
   cfgControl = config.services.ksu_daq_control;
+  # Torque vectoring sends each motor's torque, not a ceiling
+  vectoring = builtins.elem cfgControl.controller [ "qp" "yaw" ];
   chronySock = "/run/ksu_daq/chrony.sock";
 in
 {
@@ -121,6 +123,21 @@ in
       '';
     };
 
+    steerCenter = lib.mkOption {
+      type = lib.types.numbers.between 0 65535;
+      default = 2048;
+      description = "qp, yaw: the steering pot's raw count (an1_steeringpot) with the wheels straight.";
+    };
+
+    steerRadPerCount = lib.mkOption {
+      type = lib.types.nullOr lib.types.float;
+      default = null;
+      description = ''
+        qp, yaw: road wheel radians per raw count of the steering pot, + left. null: the pot isn't
+        calibrated, so not used (the steer is the stack's only, in driverless).
+      '';
+    };
+
     ceilingNm = lib.mkOption {
       type = lib.types.numbers.between 0 240;
       default = 240;
@@ -156,9 +173,13 @@ in
             "${cfgControl.package}/bin/ksu_daq_control"
             "--can-interface" cfgControl.canInterface
             "--controller" cfgControl.controller
-            "--ceiling" (toString cfgControl.ceilingNm)
             "--rt-priority" (toString cfgControl.rtPriority)
-          ] ++ lib.optional (!cfgControl.engage) "--no-engage");
+          ] ++ lib.optionals (!vectoring) [ "--ceiling" (toString cfgControl.ceilingNm) ]
+            ++ lib.optionals (vectoring && cfgControl.steerRadPerCount != null) [
+              "--steer-center" (toString cfgControl.steerCenter)
+              "--steer-rad-per-count" (toString cfgControl.steerRadPerCount)
+            ]
+            ++ lib.optional (!cfgControl.engage) "--no-engage");
           User = cfgControl.user;
           # Lets it make its control loop SCHED_FIFO and lock its memory as any user
           LimitRTPRIO = cfgControl.rtPriority;

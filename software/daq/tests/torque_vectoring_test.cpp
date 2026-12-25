@@ -442,7 +442,7 @@ class Bus : public testing::Test {
     uint8_t data[8] = {};
     const uint8_t len = m.encode(data);
     EXPECT_TRUE(HubTorqueController::wants(M::kId));
-    EXPECT_TRUE(controller->on_frame(M::kId, data, len, now_us));
+    EXPECT_TRUE(controller->on_frame(M::kId, data, len, now_us + stamp_ahead_us));
   }
 
   // One 10 ms period at speed (m/s, heading east), yaw rate (+ left), driver's request
@@ -501,6 +501,7 @@ class Bus : public testing::Test {
   TorqueCar car;
   std::unique_ptr<HubTorqueController> controller;
   uint32_t now_us = 1'000'000;
+  uint32_t stamp_ahead_us = 0;  // frames stamped this long after now_us (over 10 ms: after the step reads its clock)
 };
 
 TEST_F(Bus, AsksForControlOnlyWithEveryInput) {
@@ -585,6 +586,53 @@ TEST_F(Bus, AYawRateRequest) {
   }
   EXPECT_FALSE(r.has_request);
   EXPECT_NEAR(r.yaw_ref, 15 * 0.08 / car.wheelbase, 1e-6);
+}
+
+TEST_F(Bus, AFrameStampedAfterTheStepsClockIsFresh) {
+  // The reader can stamp a frame after the control loop read its clock: the newest there is, not
+  // 2^32 us old. A frame of that read stale would send engage = false, and the VCU would take
+  // control back until the driver lifted. Also across the 32-bit wrap of the clock
+  for (const uint32_t start : {1'000'000u, 0xFFFFFFFFu - 300'000u}) {
+    SetUp();
+    now_us = start;
+    stamp_ahead_us = 15'000;  // 5 ms after the step that follows
+    for (int i = 0; i < 100; ++i) {
+      const auto r = tick(15, 0, 400);
+      ASSERT_TRUE(r.engage) << start << " " << i;
+      ASSERT_EQ(r.reasons, 0) << start << " " << i;
+    }
+    stamp_ahead_us = 0;
+    for (int i = 0; i < 100; ++i) {
+      ASSERT_TRUE(tick(15, 0, 400).engage) << start << " " << i;
+    }
+  }
+}
+
+TEST_F(Bus, NotANumberHandsBackAndStartsAfresh) {
+  // A NaN in (here a yaw rate request's) would stay in the integrator: that step asks for no
+  // control, and the next starts from a clean state
+  steering_pot(2098);
+  for (int i = 0; i < 20; ++i) {
+    tick(15, 0.2, 400);
+  }
+  controller->set_yaw_request(std::nan(""), std::nan(""), now_us);
+  auto r = tick(15, 0.2, 400);
+  EXPECT_FALSE(r.engage);
+  EXPECT_EQ(r.reasons, HubTorqueController::kNotFinite);
+  for (double m : r.motor_nm) {
+    EXPECT_EQ(m, 0);
+  }
+  // The request goes stale: back in control, every torque a number
+  for (int i = 0; i < 12; ++i) {
+    steering_pot(2098);
+    r = tick(15, 0.2, 400);
+  }
+  EXPECT_TRUE(r.engage);
+  EXPECT_FALSE(r.has_request);
+  for (double m : r.motor_nm) {
+    EXPECT_TRUE(std::isfinite(m));
+  }
+  EXPECT_TRUE(std::isfinite(r.yaw_moment));
 }
 
 TEST_F(Bus, OnlyTheFramesItUses) {

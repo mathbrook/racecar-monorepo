@@ -30,9 +30,11 @@ struct Signal {
     frames.fetch_add(1, std::memory_order_release);
   }
   double get() const { return value.load(std::memory_order_relaxed); }
+  // The age is signed: the reader can stamp a frame after the control loop read its clock, and
+  // that frame (a little in the "future") is the freshest there is, not 71 minutes old
   bool fresh(uint32_t now_us, uint32_t timeout_ms) const {
     return frames.load(std::memory_order_acquire) != 0 &&
-           now_us - at_us.load(std::memory_order_relaxed) <= timeout_ms * 1000u;
+           int32_t(now_us - at_us.load(std::memory_order_relaxed)) <= int32_t(timeout_ms * 1000u);
   }
 };
 
@@ -221,6 +223,17 @@ HubTorqueController::Result HubTorqueController::step(uint32_t now_us) {
   }
 
   const TorqueVectoring::Outputs out = s.tv.step(in);
+  bool finite = std::isfinite(out.yaw_moment);
+  for (const double m : out.motor_nm) {
+    finite = finite && std::isfinite(m);
+  }
+  if (!finite) {
+    // Something it was given made it nonsense (a NaN carries in its integrator and filters): hand
+    // control back for this frame, and start afresh from the next
+    r.reasons |= kNotFinite;
+    s.running = false;
+    return r;
+  }
   r.motor_nm = limit_for_vcu(car, out.motor_nm, in.omega, in.ask);
   r.engage = true;
   r.ask = in.ask;
