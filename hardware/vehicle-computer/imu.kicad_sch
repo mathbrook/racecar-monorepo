@@ -1,13 +1,79 @@
-(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0")
-(uuid "eba76cfe-2500-5dfe-b38c-21f78714eaeb")
-(paper "A4")
-(title_block (title "IMU") (company "KSU Motorsports") (comment 1 "Vehicle computer: empty block, interfaces only (DESIGN.md)"))
-(lib_symbols
-)
-(hierarchical_label "3V3_MCU" (shape input) (at 25.40 30.48 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "aa53d4de-d238-5ffe-ac2c-78929f349002"))
-(hierarchical_label "IMU_SPI_SCK" (shape bidirectional) (at 127.00 30.48 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "2a83f575-7a6c-50a6-b4bb-85562796f120"))
-(hierarchical_label "IMU_SPI_MOSI" (shape bidirectional) (at 127.00 33.02 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "caeb9c69-a9e5-5f59-a58a-b17d55ccb2f6"))
-(hierarchical_label "IMU_SPI_MISO" (shape bidirectional) (at 127.00 35.56 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "f399ac9e-8155-58fd-bf41-a7d4679f72fb"))
-(hierarchical_label "IMU_SPI_CS" (shape bidirectional) (at 127.00 38.10 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "cc44251f-91d0-535c-9495-7493c2d15846"))
-(hierarchical_label "IMU_INT" (shape bidirectional) (at 127.00 40.64 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "d7871c0d-7ee1-5d17-8d87-c17c92331ee6"))
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "eba76cfe-2500-5dfe-b38c-21f78714eaeb")
+	(paper "A4")
+	(title_block
+		(title "IMU")
+		(company "KSU Motorsports")
+		(comment 1 "Vehicle computer: empty block, interfaces only (DESIGN.md)")
+	)
+	(lib_symbols)
+	(hierarchical_label "IMU_SPI_SCK"
+		(shape bidirectional)
+		(at 127 30.48 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "2a83f575-7a6c-50a6-b4bb-85562796f120")
+	)
+	(hierarchical_label "3V3_MCU"
+		(shape input)
+		(at 25.4 30.48 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "aa53d4de-d238-5ffe-ac2c-78929f349002")
+	)
+	(hierarchical_label "IMU_SPI_MOSI"
+		(shape bidirectional)
+		(at 127 33.02 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "caeb9c69-a9e5-5f59-a58a-b17d55ccb2f6")
+	)
+	(hierarchical_label "IMU_SPI_CS"
+		(shape bidirectional)
+		(at 127 38.1 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "cc44251f-91d0-535c-9495-7493c2d15846")
+	)
+	(hierarchical_label "IMU_INT"
+		(shape bidirectional)
+		(at 127 40.64 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "d7871c0d-7ee1-5d17-8d87-c17c92331ee6")
+	)
+	(hierarchical_label "IMU_SPI_MISO"
+		(shape bidirectional)
+		(at 127 35.56 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "f399ac9e-8155-58fd-bf41-a7d4679f72fb")
+	)
 )

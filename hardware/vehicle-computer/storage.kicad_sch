@@ -1,11 +1,57 @@
-(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0")
-(uuid "27f1e0f7-a44e-51af-8acd-72988b3c4149")
-(paper "A4")
-(title_block (title "Storage") (company "KSU Motorsports") (comment 1 "Vehicle computer: empty block, interfaces only (DESIGN.md)"))
-(lib_symbols
-)
-(hierarchical_label "3V3_NVME_CM5" (shape input) (at 25.40 30.48 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "b99f4d4c-eb17-549a-ac29-9e80b599f101"))
-(hierarchical_label "3V3_NVME_ORIN" (shape input) (at 25.40 33.02 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "b52805e3-3f9a-578d-a8d3-3f5cbb3064a8"))
-(hierarchical_label "CM5_PCIE" (shape bidirectional) (at 127.00 30.48 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "f78838c5-d053-56cf-afa9-8d58158fe23b"))
-(hierarchical_label "ORIN_PCIE" (shape bidirectional) (at 127.00 33.02 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "21b34f9a-b58a-56ec-8249-418f30cee3b6"))
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "27f1e0f7-a44e-51af-8acd-72988b3c4149")
+	(paper "A4")
+	(title_block
+		(title "Storage")
+		(company "KSU Motorsports")
+		(comment 1 "Vehicle computer: empty block, interfaces only (DESIGN.md)")
+	)
+	(lib_symbols)
+	(hierarchical_label "ORIN_PCIE"
+		(shape bidirectional)
+		(at 127 33.02 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "21b34f9a-b58a-56ec-8249-418f30cee3b6")
+	)
+	(hierarchical_label "3V3_NVME_ORIN"
+		(shape input)
+		(at 25.4 33.02 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "b52805e3-3f9a-578d-a8d3-3f5cbb3064a8")
+	)
+	(hierarchical_label "3V3_NVME_CM5"
+		(shape input)
+		(at 25.4 30.48 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "b99f4d4c-eb17-549a-ac29-9e80b599f101")
+	)
+	(hierarchical_label "CM5_PCIE"
+		(shape bidirectional)
+		(at 127 30.48 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "f78838c5-d053-56cf-afa9-8d58158fe23b")
+	)
 )

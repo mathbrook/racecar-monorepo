@@ -1,72 +1,783 @@
-(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0")
-(uuid "87533134-e584-500f-ae47-ad97aad702f9")
-(paper "A3")
-(title_block (title "Connectors") (company "KSU Motorsports") (comment 1 "Vehicle computer: empty block, interfaces only (DESIGN.md)"))
-(lib_symbols
-)
-(hierarchical_label "LV_IN" (shape passive) (at 127.00 30.48 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "1729b7fa-c46c-5e7b-a8c8-d9ecebfacb21"))
-(hierarchical_label "LV_GND" (shape passive) (at 127.00 33.02 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "c8ebee82-a64a-5ed6-bcc5-827e6d1d7be3"))
-(hierarchical_label "APPS1" (shape passive) (at 127.00 35.56 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "5a72db1e-8e20-5148-ae3c-83ec8597011f"))
-(hierarchical_label "APPS2" (shape passive) (at 127.00 38.10 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "b5ef079f-3628-5aec-9e50-a7840140e8c6"))
-(hierarchical_label "BSE" (shape passive) (at 127.00 40.64 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "b591dd8e-6502-5d5f-b625-ecacefe6aa96"))
-(hierarchical_label "STEER_ANGLE" (shape passive) (at 127.00 43.18 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "5b862b7d-41bb-5a72-b625-8bb652c59a2f"))
-(hierarchical_label "SENS_5V_A" (shape passive) (at 127.00 45.72 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "0bba8888-6337-53da-af21-2e4fdb1c8936"))
-(hierarchical_label "SENS_5V_B" (shape passive) (at 127.00 48.26 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "a0738678-7026-5316-9336-3f33d37c6353"))
-(hierarchical_label "BRAKE_PRESS_F" (shape passive) (at 127.00 50.80 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "b804c75d-966a-5ebb-9827-037b4b8a3388"))
-(hierarchical_label "BRAKE_PRESS_R" (shape passive) (at 127.00 53.34 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "b7934faa-2530-56b3-a14f-2f9d527fb180"))
-(hierarchical_label "EBS_PRESS_1" (shape passive) (at 127.00 55.88 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "fdd054cf-b0fb-5211-96f4-999055f995ea"))
-(hierarchical_label "EBS_PRESS_2" (shape passive) (at 127.00 58.42 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "426b74e3-8446-52e9-a7c2-19f43f9fcc04"))
-(hierarchical_label "SDC_SENSE_NO" (shape passive) (at 127.00 60.96 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "191e5e32-69b6-5b38-afca-4f7dce8731da"))
-(hierarchical_label "SDC_SENSE_COMMON" (shape passive) (at 127.00 63.50 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "c3afa665-dc7b-56dc-9789-43955ed3173f"))
-(hierarchical_label "BSPD_HALL" (shape passive) (at 127.00 66.04 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "c64dc8ae-9460-5e32-a2f4-2f2f209cea95"))
-(hierarchical_label "BSPD_RESET" (shape passive) (at 127.00 68.58 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "cc3ec249-c344-5d29-8bb5-1b682997bbab"))
-(hierarchical_label "AIN_SPARE_1" (shape passive) (at 127.00 71.12 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "49389dd8-de0b-509e-9af4-ab1d2b98e56a"))
-(hierarchical_label "AIN_SPARE_2" (shape passive) (at 127.00 73.66 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "f2ac6955-e4aa-50c3-ae7f-c6aa7844fd8c"))
-(hierarchical_label "AIN_SPARE_3" (shape passive) (at 127.00 76.20 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "ebe2368d-a0d5-5da4-b29c-662b2783266b"))
-(hierarchical_label "AIN_SPARE_4" (shape passive) (at 127.00 78.74 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "0386c1d3-087d-53f7-a8d6-ce8902fb1b77"))
-(hierarchical_label "AIN_SPARE_5" (shape passive) (at 127.00 81.28 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "24041c9f-0ac6-5ee3-8fff-656d654c3629"))
-(hierarchical_label "AIN_SPARE_6" (shape passive) (at 127.00 83.82 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "3b677718-72b8-59bb-86ef-8ef4ba054e35"))
-(hierarchical_label "DSMS_SENSE" (shape passive) (at 127.00 86.36 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "17ce0a86-c0f3-59b7-bf20-3ecb17e01d37"))
-(hierarchical_label "RES_GO" (shape passive) (at 127.00 88.90 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "787636c7-210a-595a-8a39-ede4fec0d1fa"))
-(hierarchical_label "RES_STOP_SENSE" (shape passive) (at 127.00 91.44 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "cad7de83-b015-50e3-a000-1b7f05b39adb"))
-(hierarchical_label "EBS_STATE" (shape passive) (at 127.00 93.98 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "8a09facf-ff3f-5acc-97ae-364bc32ef15e"))
-(hierarchical_label "TS_ACTIVE_SENSE" (shape passive) (at 127.00 96.52 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "8bb37cfd-96b9-5620-99c7-b2738c3bb27f"))
-(hierarchical_label "DV_RELAY_COIL" (shape passive) (at 127.00 99.06 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "c4c37c9d-ced3-5221-b3b9-010cde3f8f8e"))
-(hierarchical_label "EBS_VALVE_1" (shape passive) (at 127.00 101.60 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "bb4bc5bf-e312-5b6f-af05-71016df8d293"))
-(hierarchical_label "EBS_VALVE_2" (shape passive) (at 127.00 104.14 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "113969f9-85c2-5050-b265-1fababda2c3a"))
-(hierarchical_label "INV_EN_FL" (shape passive) (at 127.00 106.68 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "99042fe8-7ba4-503a-a5e7-4002da204c6f"))
-(hierarchical_label "INV_EN_FR" (shape passive) (at 127.00 109.22 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "57bed0f9-de12-5ee9-856b-e5ab8a08ec2b"))
-(hierarchical_label "INV_EN_RL" (shape passive) (at 127.00 111.76 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "a6b987cc-ed08-5b78-89b8-0c24864b7b35"))
-(hierarchical_label "INV_EN_RR" (shape passive) (at 127.00 114.30 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "85dbed82-0570-56c1-9b87-6fef70bf4ee6"))
-(hierarchical_label "STEER_EN" (shape passive) (at 127.00 116.84 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "f804231b-e618-5dbf-a73a-0f8d61df177c"))
-(hierarchical_label "RTD_BUZZER" (shape passive) (at 127.00 119.38 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "905839bb-2464-51c1-8488-e78187306255"))
-(hierarchical_label "ASSI_YELLOW" (shape passive) (at 127.00 121.92 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "85636125-df52-5d77-9b05-03cd73b21efc"))
-(hierarchical_label "ASSI_BLUE" (shape passive) (at 127.00 124.46 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "f327ce8b-c277-5f40-af81-3be7e976e8f5"))
-(hierarchical_label "DV_ALERT_SOUND" (shape passive) (at 127.00 127.00 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "9d06cf2b-af6a-5d07-97c4-786fd383ffa4"))
-(hierarchical_label "LOWSIDE_1" (shape passive) (at 127.00 129.54 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "1016beff-26b7-5084-9031-49aaffa36ff0"))
-(hierarchical_label "LOWSIDE_2" (shape passive) (at 127.00 132.08 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "ee497aef-5d8b-5a4a-aef4-728448e49965"))
-(hierarchical_label "CAN_ACC_H" (shape passive) (at 127.00 134.62 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "c63b70f9-a303-5e9a-9744-04a172fc3e87"))
-(hierarchical_label "CAN_ACC_L" (shape passive) (at 127.00 137.16 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "7ccc0c67-be81-5183-9d67-1c33533522ec"))
-(hierarchical_label "CAN_INV_H" (shape passive) (at 127.00 139.70 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "88368782-fef4-5b58-ac1d-6c8393010aa0"))
-(hierarchical_label "CAN_INV_L" (shape passive) (at 127.00 142.24 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "d03031cb-eab1-5c8f-8ba6-6e132f89b72d"))
-(hierarchical_label "CAN_DAQ_H" (shape passive) (at 127.00 144.78 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "ec2bfbcb-9556-5d36-9860-29b03b720774"))
-(hierarchical_label "CAN_DAQ_L" (shape passive) (at 127.00 147.32 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "59b66080-e2aa-562e-a084-5291dc0189b9"))
-(hierarchical_label "CAN_SPARE_H" (shape passive) (at 127.00 149.86 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "2779ddf7-4fde-5596-97ad-03f4155716a9"))
-(hierarchical_label "CAN_SPARE_L" (shape passive) (at 127.00 152.40 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "bfb4de2c-66e4-594c-a8c9-aa49403e1d28"))
-(hierarchical_label "ETH_LIDAR" (shape passive) (at 127.00 154.94 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "413c38a0-0b96-5836-8c15-3d52f1ec87cc"))
-(hierarchical_label "LIDAR_PWR" (shape passive) (at 127.00 157.48 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "56aa3c78-332c-5b28-819b-43a4a98a77ad"))
-(hierarchical_label "LIDAR_SYNC" (shape passive) (at 127.00 160.02 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "33300f43-e551-56e5-865c-256083479ddf"))
-(hierarchical_label "ETH_DEBUG" (shape passive) (at 127.00 162.56 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "fc18238b-34b2-5eae-9c11-c16c0bbc12cf"))
-(hierarchical_label "GMSL2_CAM0" (shape passive) (at 127.00 165.10 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "77735c97-ab6a-5de3-86ea-a9eb1cdbb4f2"))
-(hierarchical_label "GMSL2_CAM1" (shape passive) (at 127.00 167.64 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "da10dcf3-07c6-525a-bf03-34d471132de4"))
-(hierarchical_label "VN_UART1" (shape passive) (at 127.00 170.18 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "83695647-adbe-59c0-b8ba-d1e6cfeaad03"))
-(hierarchical_label "VN_UART2" (shape passive) (at 127.00 172.72 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "24fd21d4-8d77-54aa-8fa2-c541918df1b0"))
-(hierarchical_label "VN_SYNC_OUT" (shape passive) (at 127.00 175.26 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "4c2fe250-5a1a-5bdb-a5be-2452d7f20c37"))
-(hierarchical_label "VN_PWR" (shape passive) (at 127.00 177.80 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "7f1554db-f592-538d-b532-e9c0f072a65e"))
-(hierarchical_label "USB_TELEMETRY" (shape passive) (at 127.00 180.34 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "66fbdfa5-9724-5bc6-82d8-e3a4df235fad"))
-(hierarchical_label "USB_CM5_BOOT" (shape passive) (at 127.00 182.88 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "520a0e16-d165-5d61-918e-9d54a028cc73"))
-(hierarchical_label "USB_ORIN_RECOVERY" (shape passive) (at 127.00 185.42 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "e7566489-d0ad-5b55-bc33-4204905f4f6c"))
-(hierarchical_label "UART_CM5_CONSOLE" (shape passive) (at 127.00 187.96 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "eecdf3b9-157b-5419-a12e-a29195a01ca6"))
-(hierarchical_label "UART_ORIN_CONSOLE" (shape passive) (at 127.00 190.50 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "e0b586c3-01c1-534d-8032-87dae38b0003"))
-(hierarchical_label "SWD_MCU" (shape passive) (at 127.00 193.04 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "366dbef9-0d52-5a98-a648-dd84fd4f9205"))
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "87533134-e584-500f-ae47-ad97aad702f9")
+	(paper "A3")
+	(title_block
+		(title "Connectors")
+		(company "KSU Motorsports")
+		(comment 1 "Vehicle computer: empty block, interfaces only (DESIGN.md)")
+	)
+	(lib_symbols)
+	(hierarchical_label "FRONT_PWR"
+		(shape passive)
+		(at 127 198.12 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "034b9614-6d59-5a27-ade4-9f92fb409ed3")
+	)
+	(hierarchical_label "AIN_SPARE_4"
+		(shape passive)
+		(at 127 78.74 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "0386c1d3-087d-53f7-a8d6-ce8902fb1b77")
+	)
+	(hierarchical_label "SENS_5V_A"
+		(shape passive)
+		(at 127 45.72 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "0bba8888-6337-53da-af21-2e4fdb1c8936")
+	)
+	(hierarchical_label "LOWSIDE_1"
+		(shape passive)
+		(at 127 129.54 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "1016beff-26b7-5084-9031-49aaffa36ff0")
+	)
+	(hierarchical_label "EBS_VALVE_2"
+		(shape passive)
+		(at 127 104.14 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "113969f9-85c2-5050-b265-1fababda2c3a")
+	)
+	(hierarchical_label "LV_IN"
+		(shape passive)
+		(at 127 30.48 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "1729b7fa-c46c-5e7b-a8c8-d9ecebfacb21")
+	)
+	(hierarchical_label "DSMS_SENSE"
+		(shape passive)
+		(at 127 86.36 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "17ce0a86-c0f3-59b7-bf20-3ecb17e01d37")
+	)
+	(hierarchical_label "SDC_BSPD_OUT"
+		(shape passive)
+		(at 127 60.96 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "191e5e32-69b6-5b38-afca-4f7dce8731da")
+	)
+	(hierarchical_label "AIN_SPARE_5"
+		(shape passive)
+		(at 127 81.28 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "24041c9f-0ac6-5ee3-8fff-656d654c3629")
+	)
+	(hierarchical_label "VN_UART2"
+		(shape passive)
+		(at 127 172.72 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "24fd21d4-8d77-54aa-8fa2-c541918df1b0")
+	)
+	(hierarchical_label "CAN_FRONT_H"
+		(shape passive)
+		(at 127 149.86 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "2779ddf7-4fde-5596-97ad-03f4155716a9")
+	)
+	(hierarchical_label "VN_UART1_TX"
+		(shape passive)
+		(at 127 200.66 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "299cfe9d-6129-5032-b656-6e1b4e7c6b94")
+	)
+	(hierarchical_label "LIDAR_SYNC"
+		(shape passive)
+		(at 127 160.02 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "33300f43-e551-56e5-865c-256083479ddf")
+	)
+	(hierarchical_label "AIN_SPARE_6"
+		(shape passive)
+		(at 127 83.82 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "3b677718-72b8-59bb-86ef-8ef4ba054e35")
+	)
+	(hierarchical_label "ETH_LIDAR"
+		(shape passive)
+		(at 127 154.94 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "413c38a0-0b96-5836-8c15-3d52f1ec87cc")
+	)
+	(hierarchical_label "EBS_PRESS_2"
+		(shape passive)
+		(at 127 58.42 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "426b74e3-8446-52e9-a7c2-19f43f9fcc04")
+	)
+	(hierarchical_label "AIN_SPARE_1"
+		(shape passive)
+		(at 127 71.12 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "49389dd8-de0b-509e-9af4-ab1d2b98e56a")
+	)
+	(hierarchical_label "VN_UART1_RX"
+		(shape passive)
+		(at 127 203.2 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "4b7eac9d-1494-5eb6-bfb6-f425663c0cb3")
+	)
+	(hierarchical_label "VN_SYNC_OUT"
+		(shape passive)
+		(at 127 175.26 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "4c2fe250-5a1a-5bdb-a5be-2452d7f20c37")
+	)
+	(hierarchical_label "USB_CM5_BOOT"
+		(shape passive)
+		(at 127 182.88 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "520a0e16-d165-5d61-918e-9d54a028cc73")
+	)
+	(hierarchical_label "LIDAR_PWR"
+		(shape passive)
+		(at 127 157.48 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "56aa3c78-332c-5b28-819b-43a4a98a77ad")
+	)
+	(hierarchical_label "INV_EN_FR"
+		(shape passive)
+		(at 127 109.22 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "57bed0f9-de12-5ee9-856b-e5ab8a08ec2b")
+	)
+	(hierarchical_label "CAN_DAQ_L"
+		(shape passive)
+		(at 127 147.32 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "59b66080-e2aa-562e-a084-5291dc0189b9")
+	)
+	(hierarchical_label "APPS1"
+		(shape passive)
+		(at 127 35.56 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "5a72db1e-8e20-5148-ae3c-83ec8597011f")
+	)
+	(hierarchical_label "STEER_ANGLE"
+		(shape passive)
+		(at 127 43.18 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "5b862b7d-41bb-5a72-b625-8bb652c59a2f")
+	)
+	(hierarchical_label "USB_TELEMETRY"
+		(shape passive)
+		(at 127 180.34 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "66fbdfa5-9724-5bc6-82d8-e3a4df235fad")
+	)
+	(hierarchical_label "GMSL2_CAM0"
+		(shape passive)
+		(at 127 165.1 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "77735c97-ab6a-5de3-86ea-a9eb1cdbb4f2")
+	)
+	(hierarchical_label "RES_GO"
+		(shape passive)
+		(at 127 88.9 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "787636c7-210a-595a-8a39-ede4fec0d1fa")
+	)
+	(hierarchical_label "CAN_ACC_L"
+		(shape passive)
+		(at 127 137.16 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "7ccc0c67-be81-5183-9d67-1c33533522ec")
+	)
+	(hierarchical_label "VN_PWR"
+		(shape passive)
+		(at 127 177.8 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "7f1554db-f592-538d-b532-e9c0f072a65e")
+	)
+	(hierarchical_label "ASSI_YELLOW"
+		(shape passive)
+		(at 127 121.92 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "85636125-df52-5d77-9b05-03cd73b21efc")
+	)
+	(hierarchical_label "INV_EN_RR"
+		(shape passive)
+		(at 127 114.3 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "85dbed82-0570-56c1-9b87-6fef70bf4ee6")
+	)
+	(hierarchical_label "CAN_INV_H"
+		(shape passive)
+		(at 127 139.7 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "88368782-fef4-5b58-ac1d-6c8393010aa0")
+	)
+	(hierarchical_label "EBS_STATE"
+		(shape passive)
+		(at 127 93.98 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "8a09facf-ff3f-5acc-97ae-364bc32ef15e")
+	)
+	(hierarchical_label "TS_ACTIVE_SENSE"
+		(shape passive)
+		(at 127 96.52 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "8bb37cfd-96b9-5620-99c7-b2738c3bb27f")
+	)
+	(hierarchical_label "RTD_BUZZER"
+		(shape passive)
+		(at 127 119.38 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "905839bb-2464-51c1-8488-e78187306255")
+	)
+	(hierarchical_label "MCU_CONSOLE_TX"
+		(shape passive)
+		(at 127 205.74 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "96aa9c67-6b94-5041-9579-ed8fb2b7afce")
+	)
+	(hierarchical_label "INV_EN_FL"
+		(shape passive)
+		(at 127 106.68 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "99042fe8-7ba4-503a-a5e7-4002da204c6f")
+	)
+	(hierarchical_label "DV_ALERT_SOUND"
+		(shape passive)
+		(at 127 127 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "9d06cf2b-af6a-5d07-97c4-786fd383ffa4")
+	)
+	(hierarchical_label "SENS_5V_B"
+		(shape passive)
+		(at 127 48.26 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "a0738678-7026-5316-9336-3f33d37c6353")
+	)
+	(hierarchical_label "INV_EN_RL"
+		(shape passive)
+		(at 127 111.76 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "a6b987cc-ed08-5b78-89b8-0c24864b7b35")
+	)
+	(hierarchical_label "MCU_CONSOLE_RX"
+		(shape passive)
+		(at 127 208.28 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "a7993878-ae15-546d-a778-3e9e54587c3e")
+	)
+	(hierarchical_label "BSE"
+		(shape passive)
+		(at 127 40.64 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "b591dd8e-6502-5d5f-b625-ecacefe6aa96")
+	)
+	(hierarchical_label "APPS2"
+		(shape passive)
+		(at 127 38.1 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "b5ef079f-3628-5aec-9e50-a7840140e8c6")
+	)
+	(hierarchical_label "BRAKE_PRESS_R"
+		(shape passive)
+		(at 127 53.34 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "b7934faa-2530-56b3-a14f-2f9d527fb180")
+	)
+	(hierarchical_label "BRAKE_PRESS_F"
+		(shape passive)
+		(at 127 50.8 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "b804c75d-966a-5ebb-9827-037b4b8a3388")
+	)
+	(hierarchical_label "BSPD_BRAKE_PRESS"
+		(shape passive)
+		(at 127 193.04 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "b9e1b559-9191-5cff-8118-9e5565946801")
+	)
+	(hierarchical_label "EBS_VALVE_1"
+		(shape passive)
+		(at 127 101.6 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "bb4bc5bf-e312-5b6f-af05-71016df8d293")
+	)
+	(hierarchical_label "CAN_FRONT_L"
+		(shape passive)
+		(at 127 152.4 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "bfb4de2c-66e4-594c-a8c9-aa49403e1d28")
+	)
+	(hierarchical_label "SDC_BSPD_IN"
+		(shape passive)
+		(at 127 63.5 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "c3afa665-dc7b-56dc-9789-43955ed3173f")
+	)
+	(hierarchical_label "DV_RELAY_COIL"
+		(shape passive)
+		(at 127 99.06 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "c4c37c9d-ced3-5221-b3b9-010cde3f8f8e")
+	)
+	(hierarchical_label "CAN_ACC_H"
+		(shape passive)
+		(at 127 134.62 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "c63b70f9-a303-5e9a-9744-04a172fc3e87")
+	)
+	(hierarchical_label "BSPD_HALL"
+		(shape passive)
+		(at 127 66.04 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "c64dc8ae-9460-5e32-a2f4-2f2f209cea95")
+	)
+	(hierarchical_label "LV_GND"
+		(shape passive)
+		(at 127 33.02 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "c8ebee82-a64a-5ed6-bcc5-827e6d1d7be3")
+	)
+	(hierarchical_label "RES_STOP_SENSE"
+		(shape passive)
+		(at 127 91.44 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "cad7de83-b015-50e3-a000-1b7f05b39adb")
+	)
+	(hierarchical_label "BSPD_RESET"
+		(shape passive)
+		(at 127 68.58 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "cc3ec249-c344-5d29-8bb5-1b682997bbab")
+	)
+	(hierarchical_label "CAN_INV_L"
+		(shape passive)
+		(at 127 142.24 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "d03031cb-eab1-5c8f-8ba6-6e132f89b72d")
+	)
+	(hierarchical_label "GMSL2_CAM1"
+		(shape passive)
+		(at 127 167.64 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "da10dcf3-07c6-525a-bf03-34d471132de4")
+	)
+	(hierarchical_label "UART_ORIN_CONSOLE"
+		(shape passive)
+		(at 127 190.5 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "e0b586c3-01c1-534d-8032-87dae38b0003")
+	)
+	(hierarchical_label "USB_ORIN_RECOVERY"
+		(shape passive)
+		(at 127 185.42 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "e7566489-d0ad-5b55-bc33-4204905f4f6c")
+	)
+	(hierarchical_label "AIN_SPARE_3"
+		(shape passive)
+		(at 127 76.2 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "ebe2368d-a0d5-5da4-b29c-662b2783266b")
+	)
+	(hierarchical_label "CAN_DAQ_H"
+		(shape passive)
+		(at 127 144.78 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "ec2bfbcb-9556-5d36-9860-29b03b720774")
+	)
+	(hierarchical_label "LOWSIDE_2"
+		(shape passive)
+		(at 127 132.08 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "ee497aef-5d8b-5a4a-aef4-728448e49965")
+	)
+	(hierarchical_label "UART_CM5_CONSOLE"
+		(shape passive)
+		(at 127 187.96 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "eecdf3b9-157b-5419-a12e-a29195a01ca6")
+	)
+	(hierarchical_label "AIN_SPARE_2"
+		(shape passive)
+		(at 127 73.66 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "f2ac6955-e4aa-50c3-ae7f-c6aa7844fd8c")
+	)
+	(hierarchical_label "ASSI_BLUE"
+		(shape passive)
+		(at 127 124.46 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "f327ce8b-c277-5f40-af81-3be7e976e8f5")
+	)
+	(hierarchical_label "STEER_EN"
+		(shape passive)
+		(at 127 116.84 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "f804231b-e618-5dbf-a73a-0f8d61df177c")
+	)
+	(hierarchical_label "ETH_DEBUG"
+		(shape passive)
+		(at 127 162.56 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "fc18238b-34b2-5eae-9c11-c16c0bbc12cf")
+	)
+	(hierarchical_label "BSPD_SENS_5V"
+		(shape passive)
+		(at 127 195.58 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "fd835740-442e-5481-be5c-61ee037444a1")
+	)
+	(hierarchical_label "EBS_PRESS_1"
+		(shape passive)
+		(at 127 55.88 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "fdd054cf-b0fb-5211-96f4-999055f995ea")
+	)
 )
