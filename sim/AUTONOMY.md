@@ -651,3 +651,34 @@ the walk's ends.
   mission scored with `--fast`, the two faults, and the determinism check on the mapped autocross.
 - A tick costs about 0.1 ms of wall time, nearly all of it the round trips over Zenoh.
 - Left: the course sweep (#441).
+
+### 2026-12-25: the missions on the next-gen 4WD car (#443, #444)
+
+- The car: kmslap's `car/nextgen.py`, estimated bottom-up (analysis/README.md, "The next-gen
+  car"): 292.5 kg with the driver, CG 0.292 m, wheelbase 1.550 m, four DTI F-MOT hubs. DTI over
+  AMK on kmslap's bench and ac18 lap; the VCU drives DTIs already.
+- `nix run .#big-sim` drives `ng_4wd_dti` now (cars.toml's `sim_default`);
+  `big-sim-rwd_emrax` is today's car. To run it at all: the plant takes the VCU's four DTI
+  commands and answers as a DTI does (ERPM, voltage, DC current), the BMS sim sums the four DC
+  currents, the stack gets the vehicle's parameters, and the car computer's controller doesn't
+  ask for control on a hub car (its slip controller is the EMRAX's, and its 240 N m would cap
+  all four wheels together).
+- Allocation: the VCU's `LOAD` split (by axle load, no yaw control; all the firmware has). The
+  Pi's torque vectoring (#446, `--controller qp`) comes on top.
+- Every regression command passes, `--fast`. Times against rwd_emrax's, and the plant's peak body
+  slip and yaw rate (`/plant/state`):
+
+  | run | rwd_emrax | ng_4wd_dti | peak body slip, yaw rate |
+  |---|--:|--:|---|
+  | acceleration `--check` | 4.45 s | 4.44 s | 0, 0 |
+  | skidpad `--check` | 5.76 s | 5.76 s | 2.4 deg, 77 deg/s |
+  | autocross `--check` | 31.19 s | 30.68 s | 4.5 deg, 74 deg/s |
+  | autocross `--map --check` | 43.5 s | 43.48 s | 4.3 deg, 73 deg/s |
+  | `dv_autocross_2 --map --sensor-noise` | 40.1 s | 40.02 s | 6.2 deg, 78 deg/s |
+  | `dv_autocross_3 --map --sensor-noise` | 35.9 s | 35.84 s | 4.8 deg, 80 deg/s |
+  | ebs-test, inspection, remote-stop, stack-silent | pass | pass | |
+  | `--laps 1` (ac18) | 59.67 s | 57.76 s, 0 cones | 14.2 deg, 111 deg/s |
+
+- The DV times barely move: the DV plans (grip 0.7, 6 m/s^2 at most), not the car, set them. No
+  spin anywhere; ac18's lap slides to 14 deg of body slip and recovers, the one place the load
+  split shows. Faster DV runs want hub-car plans (more acceleration) and the yaw control.

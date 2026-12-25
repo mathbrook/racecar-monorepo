@@ -98,7 +98,8 @@ Each mission runs on its event's track, built to the rules by kmslap (`kmslap ex
 flowchart LR
     rules["the rules:<br/>D.9, D.10, DD.4"] --> kmslap["kmslap export-dv<br/>(dv_tracks.py)"]
     kmslap -- "tracks/dv_*.json<br/>cones by colour, timing lines, stop" --> plant["ksu_daq_plant<br/>(starts the car where<br/>it's staged)"]
-    kmslap -- "plans/dv_*_rwd_emrax.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver"]
+    kmslap -- "plans/dv_*_VEHICLE.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver"]
+    params["vehicle_params/VEHICLE.toml<br/>(ng_4wd_dti, or rwd_emrax)"] --> stack
     plant -- "VectorNav, wheel speeds<br/>(CAN, exact or with noise)" --> stack
     stack -- "state/estimate<br/>(its own pose and speed)" --> rec["stack_TIME.mcap"]
     plant -- "cones in view, as a sensor<br/>would report them (Zenoh,<br/>perception/NAME/cones)" --> stack
@@ -106,6 +107,7 @@ flowchart LR
     stack -- dv_drive_command --> vcu[VCU]
     vcu -- vcu_dv_status --> stack
     vcu -- vcu_dv_status --> plant
+    vcu -- "LOAD split: DTI SetAcCurrent x4<br/>(rwd: Cascadia M192)" --> plant
     plant -- "--check: scored<br/>(dv_score.hpp)" --> verdict["pass or fail"]
 ```
 

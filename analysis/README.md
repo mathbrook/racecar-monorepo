@@ -477,6 +477,28 @@ EV.3.3.2's 600 V, as firmware/vcu/docs/regen.md decided). The biggest guesses, t
 measure or design first: the frame (28 kg steel spaceframe), the accumulator's
 non-cell mass, the driver's place, and the hub gearbox (ratio, mass).
 
+With no central drive its `final_drive` and `driveline_eff` are 1 (config): the drivers'
+pedal maps take motor N m as wheel N m / (final_drive x driveline_eff), and the VCU takes a
+hub car's torque request as all the wheels' N m, so the stack's request comes out in the
+VCU's units.
+
+DTI or AMK (Dec 2026; `kmslap torque-bench -c ng_4wd_dti -c ng_4wd_amk`, and `kmslap laptime
+ac18 --grip 0.85 --margin 0.25 --step 1 --lateral lqr --torque-mode qp`):
+
+| car / mode | accel (s) | skidpad (g) | sine: peak body slip (deg) | ac18 plan / driven (s) |
+|---|--:|--:|--:|--:|
+| ng_4wd_dti load | 3.619 | 1.309 | 62.2 (spins) | |
+| ng_4wd_dti yaw | 3.619 | 1.303 | 4.1 | |
+| ng_4wd_dti qp | 3.556 | 1.361 | 5.7 | 53.21 / 57.56, 4 cones |
+| ng_4wd_amk load | 3.695 | 1.305 | 77.7 (spins) | |
+| ng_4wd_amk yaw | 3.695 | 1.305 | 3.9 | |
+| ng_4wd_amk qp | 3.634 | 1.352 | 5.5 | 53.37 / 57.53, 4 cones |
+
+The DTI car is the faster on the bench and in the plan (0.08 s of accel, 0.16 s of plan; the
+driven laps tie). Its F-MOT makes 31.6 N m to the DD5's 21 at the same 35 kW, and the VCU drives
+DTIs already, not AMKs: it is big-sim's car. The `load` split (all the VCU has) spins on the
+power-on sine steer; the DV plans don't drive that hard.
+
 `kmslap torque-bench` scores every car x mode on a 75 m accel, the steady skidpad and a
 power-on sine steer (body slip: does it spin), `-p key=value` for a controller setting,
 `--inverters native|slip` through the inverter models. Nov 2026 (DTI cars; AMK alike):
