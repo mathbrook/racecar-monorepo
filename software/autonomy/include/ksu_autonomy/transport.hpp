@@ -85,8 +85,10 @@ class Publisher {
 
 class Subscriber {
  public:
-  // With no topics, every topic under the prefix.
-  explicit Subscriber(const Session& session, const std::vector<std::string>& topics = {});
+  // With no topics, every topic under the prefix. Topics in `exclude`, and everything under them,
+  // are never queued (the recorder's: the sim's clock, a few messages a millisecond).
+  explicit Subscriber(const Session& session, const std::vector<std::string>& topics = {},
+                      const std::vector<std::string>& exclude = {});
   ~Subscriber();
   Subscriber(const Subscriber&) = delete;
   Subscriber& operator=(const Subscriber&) = delete;

@@ -14,8 +14,11 @@
 #include <utility>
 #include <vector>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <string>
 
 namespace ksu_daq::comms {
 
@@ -71,27 +74,48 @@ bool SocketCanReader::drain(uint64_t frames, std::chrono::milliseconds timeout, 
   if (stepped_fd_ < 0) {
     return false;
   }
+  // A frame that never comes would leave every later step short of it: the lockstep run can't go
+  // on, and says why rather than wait out each step's timeout
+  const auto fatal = [&](const std::string& why) {
+    spdlog::critical("{}: the sim's clock can't go on: {} ({} of {} frames received)", interface_, why, received_,
+                     frames);
+    spdlog::shutdown();
+    std::fflush(nullptr);
+    std::_Exit(3);
+  };
   std::vector<CanFrame> got;
   const auto deadline = std::chrono::steady_clock::now() + timeout;
-  bool complete = true;
   while (received_ < frames) {
     can_frame raw{};
-    const ssize_t n = recv(stepped_fd_, &raw, sizeof(raw), MSG_DONTWAIT);
+    iovec iov{&raw, sizeof(raw)};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(timespec)) + CMSG_SPACE(sizeof(uint32_t))];
+    msghdr msg{};
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control;
+    msg.msg_controllen = sizeof(control);
+    const ssize_t n = recvmsg(stepped_fd_, &msg, MSG_DONTWAIT);
     if (n < 0) {
       if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-        spdlog::error("{}: read failed: {}", interface_, std::strerror(errno));
-        complete = false;
-        break;
+        fatal(std::string("read failed: ") + std::strerror(errno));
       }
       const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
       if (left.count() <= 0) {
-        spdlog::error("{}: {} of {} frames came within {} ms", interface_, received_, frames, timeout.count());
-        complete = false;
-        break;
+        fatal(fmt::format("the rest didn't come within {} ms", timeout.count()));
       }
       pollfd p{stepped_fd_, POLLIN, 0};
       poll(&p, 1, int(left.count()));
       continue;
+    }
+    // The socket's queue overflowing (SO_RXQ_OVFL) loses frames for good
+    for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c)) {
+      if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SO_RXQ_OVFL) {
+        uint32_t dropped = 0;
+        std::memcpy(&dropped, CMSG_DATA(c), sizeof(dropped));
+        if (dropped > 0) {
+          fatal(fmt::format("its receive queue overflowed, {} frames dropped", dropped));
+        }
+      }
     }
     ++received_;
     if (n != sizeof(can_frame) || (raw.can_id & (CAN_ERR_FLAG | CAN_RTR_FLAG)) != 0) {
@@ -112,7 +136,7 @@ bool SocketCanReader::drain(uint64_t frames, std::chrono::milliseconds timeout, 
     frames_.fetch_add(1, std::memory_order_relaxed);
     handler_(frame);
   }
-  return complete;
+  return true;
 }
 
 void SocketCanReader::start() {

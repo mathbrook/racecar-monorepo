@@ -328,7 +328,14 @@ sequenceDiagram
   Their order across senders is then made canonical: sorted by ID (standard before extended),
   each ID's frames in their order (one sender's). The plant drains its sockets the same way at
   the start of each tick. Frames from the members' step k reach the plant at its step k+1 and
-  each other at k+1, as about a millisecond's latency does in real time.
+  each other at k+1, as about a millisecond's latency does in real time. A frame that never comes
+  (the socket's queue overflowed, `SO_RXQ_OVFL`, or nothing within 10 s) would leave every later
+  step short of it, so it ends that program at once (exit 3, the bus and how many of how many
+  frames), and the plant fails the run (below). The queues are big enough without privileges:
+  readers ask `SO_RCVBUF` 1 MiB (8 MiB with `SO_RCVBUFFORCE` where allowed, the private
+  namespace), which `net.core.rmem_max` caps at about 400 kB on a stock kernel (212992, doubled),
+  room for about 440 frames; the DAQ bus carries about 3.4 frames per ms and every member but the
+  BMS sim (8 ms, on the inverter bus) drains each ms.
 - **Zenoh's own messages** (the cones the plant's sensors report, to the stack) are published
   before the tick that follows them, on the same link, so the stack has them when the tick comes.
 - **Each member steps on the clock** (each with `--clock NAME` and the transport's flags):
@@ -344,13 +351,15 @@ sequenceDiagram
   - the stack's driver (`ksu_autonomy_driver --clock stack`): its reader drained each tick, its
     100 Hz loop and its estimator on the sim's time (`set_sim_now`: `now_ns()` is the tick's);
   - the stack's recorder (`ksu_autonomy_record --sim-clock`) follows the clock without holding it
-    back, stamping with its latest tick.
-- **A dead member doesn't stop the clock.** Each member holds a liveliness token
+    back, stamping with its latest tick. It doesn't subscribe the clock's own keys into its queue
+    (`Subscriber`'s `exclude`): a few of them a millisecond would crowd out the stack's messages.
+- **A dead member doesn't hang the clock.** Each member holds a liveliness token
   (`ksu/<run>/clock/member/<name>`) while it runs; when its process dies its session closes and
   the plant drops it from the barrier at once (`--fault stack-silent`: the stack is killed, the
   plant goes on, the VCU sees the silence and goes to Emergency 70 ms later, 60 ms in real time). A
-  member that is alive but hasn't acked in `--clock-timeout` (10 s) is dropped too, with an error
-  that the run is no longer reproducible.
+  member that is alive but hasn't acked in `--clock-timeout` (10 s) is dropped too. Either way the
+  run isn't the one it would have been, so the plant stops and fails it (exit 1, `FAIL: the sim's
+  clock: vcu exited at 12.345 s`), except for the stack killed on purpose by `--fault stack-silent`.
 - On the car nothing changes: without `--clock` every program reads the wall clock as before, and
   the code paths are the old ones. The topology changes only with `--fast`: the plant listens
   and every other program connects to it.

@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
 
   install_stop_handlers();
   Session session(options);
-  Subscriber subscriber(session, topics);
+  Subscriber subscriber(session, topics, {"clock"});  // the sim's clock isn't recorded
   McapRecorder recorder(out, {{"prefix", session.prefix()}});
   std::optional<lockstep::Follower> clock;
   if (sim_clock) {
@@ -81,7 +81,6 @@ int main(int argc, char** argv) {
       break;
     auto envelope = subscriber.receive(std::chrono::milliseconds(100));
     if (!envelope) continue;
-    if (envelope->topic == "clock" || envelope->topic.rfind("clock/", 0) == 0) continue;
     const uint64_t stamp = clock && clock->t_ns() != 0 ? clock->t_ns() : now_ns();
     if (!recorder.write(*envelope, stamp) && unknown.insert(envelope->type).second) {
       spdlog::warn("not recording {} on {}: this build doesn't know the type", envelope->type,

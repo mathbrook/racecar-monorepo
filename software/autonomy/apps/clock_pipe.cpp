@@ -45,7 +45,7 @@ std::optional<std::string> read_line(FILE* in) {
   do {
     errno = 0;
     n = getline(&line, &size, in);
-  } while (n < 0 && errno == EINTR && (clearerr(in), true));
+  } while (n < 0 && errno == EINTR && !ksu_autonomy::g_stop && (clearerr(in), true));
   std::optional<std::string> out;
   if (n >= 0) {
     out.emplace(line, size_t(n));
@@ -110,6 +110,11 @@ int main(int argc, char** argv) {
   signal(SIGPIPE, SIG_IGN);
 
   install_stop_handlers();
+  // ...without SA_RESTART, so a stop interrupts a read from a program that's hung
+  struct sigaction stop_action{};
+  stop_action.sa_handler = [](int) { g_stop = true; };
+  sigaction(SIGINT, &stop_action, nullptr);
+  sigaction(SIGTERM, &stop_action, nullptr);
   int status = 0;
   const auto finish = [&](int code) {
     std::fclose(ticks);  // its end of the clock: it stops waiting for a tick

@@ -199,3 +199,21 @@ TEST(Transport, ASubscriberIsWaitedFor) {
   Subscriber sub(session, {"heartbeat"});
   EXPECT_TRUE(pub.wait_for_subscriber("heartbeat", 2000ms));
 }
+
+TEST(Transport, ExcludedTopicsArentQueued) {
+  // The recorder's: the sim's clock (clock, clock/ack/...) never takes a place in its queue
+  Session session(isolated("exclude"));
+  Publisher pub(session);
+  Subscriber sub(session, {}, {"clock"});
+  ksu::autonomy::v1::ConeArray cones;
+  auto got = first_through(sub, [&] {
+    pub.publish("clock", cones);
+    pub.publish("clock/ack/vcu", cones);
+    pub.publish("clockwork", cones);
+  });
+  ASSERT_TRUE(got);
+  EXPECT_EQ(got->topic, "clockwork");
+  while (auto more = sub.receive(50ms)) {
+    EXPECT_EQ(more->topic, "clockwork");
+  }
+}

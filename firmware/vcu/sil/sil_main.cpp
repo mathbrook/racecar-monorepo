@@ -153,9 +153,13 @@ private:
       }
       pollfd p{fd, POLLIN, 0};
       if (poll(&p, 1, 100) == 0 && (waited_ms += 100) >= 10000) {
-        fprintf(stderr, "%s: %" PRIu64 " of %" PRId64 " frames in 10 s\n",
+        // Every later tick would be short of it too: the lockstep run
+        // can't go on
+        fprintf(stderr,
+                "%s: the sim's clock can't go on: %" PRIu64 " of %" PRId64
+                " frames received in 10 s\n",
                 name.c_str(), received, expected);
-        break;
+        exit(3);
       }
     }
     expected = -1;

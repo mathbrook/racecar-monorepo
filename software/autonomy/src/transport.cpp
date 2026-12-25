@@ -100,13 +100,20 @@ bool Publisher::wait_for_subscriber(std::string_view topic, std::chrono::millise
   return true;
 }
 
-Subscriber::Subscriber(const Session& session, const std::vector<std::string>& topics)
+Subscriber::Subscriber(const Session& session, const std::vector<std::string>& topics,
+                       const std::vector<std::string>& exclude)
     : queue_(std::make_shared<Queue>()) {
   const std::string strip = session.prefix() + "/";
-  auto on_sample = [queue = queue_, strip](const zenoh::Sample& sample) {
+  auto on_sample = [queue = queue_, strip, exclude](const zenoh::Sample& sample) {
     std::string key(sample.get_keyexpr().as_string_view());
     if (key.compare(0, strip.size(), strip) != 0) {
       return;
+    }
+    for (const auto& topic : exclude) {
+      if (key.compare(strip.size(), std::string::npos, topic) == 0 ||
+          key.compare(strip.size(), topic.size() + 1, topic + "/") == 0) {
+        return;
+      }
     }
     Envelope envelope{key.substr(strip.size()), type_of(sample.get_encoding().as_string()),
                       sample.get_payload().as_string()};

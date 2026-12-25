@@ -1056,6 +1056,7 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
+  std::vector<std::string> clock_failures;  // --clock: members lost, which fails the run
   int64_t next = monotonic_ns();
   uint64_t tick = 0, late = 0;
   double sim_time = 0;
@@ -1087,14 +1088,21 @@ int main(int argc, char** argv) {
       // Lockstep: the members done with the last tick (or gone), then every frame sent before
       // this one heard, at this tick's time
       if (tick > 0) {
+        // A member gone is a failed run (it isn't the run it would have been), but for the stack
+        // killed on purpose (--fault stack-silent), which leaves as its process goes
         const auto waited = sim_clock->wait();
         for (const auto& name : waited.left) {
           spdlog::warn("t {:.3f} s: {} left the sim's clock", double(tick) * 1e-3, name);
+          if (!(name == "stack" && o.fault && o.fault->kind == dv::FaultKind::kStackSilent)) {
+            clock_failures.push_back(fmt::format("{} exited at {:.3f} s", name, double(tick) * 1e-3));
+          }
         }
         for (const auto& name : waited.timed_out) {
-          spdlog::error("t {:.3f} s: {} didn't answer the sim's clock in {:.0f} s: dropped, so this run is no longer "
-                        "reproducible",
-                        double(tick) * 1e-3, name, o.clock_timeout_s);
+          clock_failures.push_back(
+              fmt::format("{} didn't answer the tick at {:.3f} s in {:.0f} s", name, double(tick) * 1e-3, o.clock_timeout_s));
+        }
+        if (!clock_failures.empty()) {
+          break;
         }
       }
       sim_mono_ns.store(kSimMonoBaseNs + int64_t(tick) * kTickNs);
@@ -1457,6 +1465,8 @@ int main(int argc, char** argv) {
     spdlog::info("the run's over");
   } else if (finished) {
     spdlog::info("stopping after {} laps", laps_seen);
+  } else if (!clock_failures.empty()) {
+    spdlog::info("the sim's clock lost a member: stopping");
   } else {
     spdlog::info("{}: stopping", strsignal(sig));
   }
@@ -1472,6 +1482,12 @@ int main(int argc, char** argv) {
   server->stop();
   if (recording) {
     recording->close();
+  }
+  if (!clock_failures.empty()) {
+    for (const auto& f : clock_failures) {
+      spdlog::error("FAIL: the sim's clock: {}", f);
+    }
+    return 1;
   }
   if (fault_check) {
     const auto opt = [](const std::optional<double>& v) {
