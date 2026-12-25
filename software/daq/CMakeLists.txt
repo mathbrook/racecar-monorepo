@@ -43,7 +43,9 @@ set(KSU_VCU_CONTROL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../firmware/vcu/lib/vcu_
 add_library(vcu_control STATIC ${KSU_VCU_CONTROL_DIR}/vcu_control.cpp)
 target_include_directories(vcu_control PUBLIC ${KSU_VCU_CONTROL_DIR})
 
-add_library(ksu_daq_control STATIC ksu_daq_control/src/pi_command.cpp ksu_daq_control/src/slip_controller.cpp)
+add_library(ksu_daq_control STATIC ksu_daq_control/src/pi_command.cpp ksu_daq_control/src/slip_controller.cpp
+  ksu_daq_control/src/torque_vectoring.cpp ksu_daq_control/src/hub_torque_controller.cpp
+  ksu_daq_control/src/small_qp.cpp)
 target_include_directories(ksu_daq_control PUBLIC ksu_daq_control/include)
 target_link_libraries(ksu_daq_control PUBLIC vcu_control ksu_daq_models PRIVATE ksu_can)
 
@@ -154,6 +156,13 @@ if(BUILD_TESTING)
   target_compile_definitions(slip_controller_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
   target_include_directories(slip_controller_test PRIVATE ${KSU_CAN_DIR}/include)
   gtest_discover_tests(slip_controller_test)
+
+  # Torque vectoring: parity with kmslap's controller (tests/vectors/torque_control_*), its limits, the frame
+  add_executable(torque_vectoring_test tests/torque_vectoring_test.cpp)
+  target_link_libraries(torque_vectoring_test PRIVATE ksu_daq_control ksu_can GTest::gtest_main)
+  target_compile_definitions(torque_vectoring_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(torque_vectoring_test PRIVATE ${KSU_CAN_DIR}/include)
+  gtest_discover_tests(torque_vectoring_test)
 
   add_executable(plant_test tests/plant_test.cpp)
   target_link_libraries(plant_test PRIVATE ksu_daq_sim GTest::gtest_main)

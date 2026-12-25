@@ -111,12 +111,13 @@ in
     };
 
     controller = lib.mkOption {
-      type = lib.types.enum [ "fixed" "slip" ];
+      type = lib.types.enum [ "fixed" "slip" "qp" "yaw" ];
       default = "fixed";
       description = ''
         fixed: one ceiling (ceilingNm). slip: slip-based traction control, kmslap's controller as the VCU
         runs it, from what the DAQ bus carries (software/daq README); the car's parameters come from its
-        build's vehicle_params. Not yet tried on the car, so not the default.
+        build's vehicle_params. qp, yaw: the hub motor cars' torque vectoring, each motor's torque
+        (pi_motor_torque_command). Not yet tried on the car, so not the default.
       '';
     };
 

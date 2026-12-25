@@ -48,6 +48,25 @@ frames stop or go wrong, so the Pi can only ever take torque away.
   VCU's (`firmware/vcu/src/traction_control.cpp`), kept in step by hand. Its CAN thread and the
   control loop share it under a lock held for microseconds. `services.ksu_daq_control.controller`
   chooses it on the car; `fixed` until it has run there.
+- `qp` and `yaw` are torque vectoring for the hub motor cars (4wd_*): instead of a ceiling,
+  each hub motor's torque on `pi_motor_torque_command` (0x011), which the VCU holds to each
+  motor's limits and their sum to the driver's request. A port of kmslap's `TorqueController`
+  (`analysis/kmslap/vcu/torque_control.py`): `qp` its allocation (driver torque, the yaw rate
+  PI's moment, each wheel's slip off its peak, smooth changes, the split by grip; within each
+  wheel's grip, the motors' limits and 80 kW, a 4-variable QP solved by
+  `ksu_daq/control/small_qp.hpp`, a bounded active-set method), `yaw` its load split plus a
+  yaw moment and per-wheel slip limiting (`torque_vectoring.hpp`). The bus side
+  (`hub_torque_controller.hpp`) works from the AN1 wheel speeds, the VectorNav (velocity onto
+  its heading, yaw rate, accelerations), the driver's request (`vcu_pi_status`) and a steer:
+  the stack's (`dv_drive_command`) in driverless, else the steering pot if calibrated
+  (`--steer-center`, `--steer-rad-per-count`); with none there's no yaw rate target, only the
+  split and the slip. `HubTorqueController::set_yaw_request` takes a planned (steer, yaw rate)
+  for the stack's request (#445, not wired yet). Drive only: a negative torque goes out as 0
+  (the VCU's regen brakes), and what it sends is already within the VCU's limits. The hub motor
+  and tyre come from `vehicle_params/torque_control/<vehicle>.toml`; it and the parity vectors
+  (`tests/vectors/torque_control_{yaw,qp}_<vehicle>.csv`, matched to 1e-14 / 3e-7 N m) are
+  made by `codegen/gen_torque_control.py` from kmslap. Without fresh inputs it doesn't ask for
+  control: the VCU's own split.
 - Stopping it says so for 100 ms before going quiet, so the VCU's status shows why it took
   over.
 

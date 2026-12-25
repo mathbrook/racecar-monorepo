@@ -150,7 +150,7 @@ be watched the same way.
 | `vcu-sil --driver vcan_sim` | `firmware/vcu` (`.#sil`) | the VCU: its firmware as a Linux program |
 | `ksu_daq_plant --to-vcu vcan_sim` | `software/daq` | the car's physics (kmslap's double-track model), the inverter's feedback, the driver (autodrive or a gamepad), and the dash's RTD button; with `--mission`, the Driverless System's stub hardware instead of a driver |
 | `ksu_daq_bms_sim --acu` | `software/daq` | the pack and its Orion BMS, and the ACU (always healthy) |
-| `ksu_daq_control --controller slip` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor, from the wheels' slip |
+| `ksu_daq_control --controller slip` | `software/daq` | the Pi's controller: a torque ceiling for the VCU's supervisor, from the wheels' slip; on the hub motor cars `--controller qp` or `yaw`, each motor's torque (torque vectoring) |
 | `ksu_daq` | `software/daq` | the logger |
 
 With `--fast` each takes `--clock NAME` (the VCU's SIL `--clock-fds 3 4`, under
