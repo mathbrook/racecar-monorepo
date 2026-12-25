@@ -176,8 +176,13 @@ class NextGen(Car):
                             "LC0 18.0x6.0-10: 0.2286 m unloaded (18 in OD), less ~3.5 mm at the "
                             "static ~720 N corner load (~100 N/mm vertical stiffness, ~7 mm "
                             "deflection; rolling radius ~ unloaded - deflection / 2)")
-    final_drive: float = _p(4.18, "1", "estimate", _NOT_DRIVEN)
-    driveline_eff: float = _p(0.95, "1", "estimate", _NOT_DRIVEN)
+    # 1: the drivers' pedal maps take motor N m as wheel N m / (final_drive x driveline_eff), and the
+    # VCU takes a hub car's torque request as all the wheels' N m, so with no central drive both are 1
+    final_drive: float = _p(1.0, "1", "config",
+                            "no central drive: 1, so the drivers' torque request (motor N m = wheel N m / "
+                            "(final_drive x driveline_eff)) is wheel N m, the VCU's units on a hub car")
+    driveline_eff: float = _p(1.0, "1", "config", "no central drive (see final_drive); the hubs' gearbox "
+                              "efficiency is hub_gear_eff")
     motor_eff: float = _p(0.90, "1", "estimate",
                           "motor * inverter for the 80 kW check at the pack; the hub motors' own "
                           "efficiency comes from their tables (drivetrain.HubMotor)")

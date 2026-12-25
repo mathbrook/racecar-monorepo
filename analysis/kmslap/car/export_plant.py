@@ -438,6 +438,18 @@ def dv_track_json(t, origin) -> dict:
                     "where it must have stopped; s along it"}
 
 
+def _hub_pedal(car) -> dict:
+    """A hub car's pedal scale, as PathFollower.for_plan has it: full pedal is all its motors'
+    torque, in N m at the wheels / (final_drive x driveline_eff) (the next-gen car's 1 x 1:
+    wheel N m, the VCU's units). {} for the rear-drive car (its 240 N m)."""
+    if not (car.hub_front or car.hub_rear):
+        return {}
+    from kmslap.car.drivetrain import HubMotor
+    n_hub = 2 * car.hub_front + 2 * car.hub_rear
+    wheel = n_hub * HubMotor(car.hub_motor).peak_torque * car.hub_ratio * car.hub_gear_eff
+    return {"peak_torque": wheel / (car.final_drive * car.driveline_eff)}
+
+
 def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
     """The DV tracks (acceleration, skidpad, an autocross course per seed) and a plan for
     each: tracks/dv_<event>.json and plans/dv_<event>_<drivetrain>.{csv,json}.
@@ -477,6 +489,7 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
             v[i] = min(v[i], np.sqrt(v[i + 1] ** 2 + 2 * 0.6 * PathFollower.brake_max * (line.s[i + 1] - line.s[i])))
         steer_ff, beta_ff, yaw_ff = steady_state_feedforward(car, line.k, v)
         f = PathFollower(line, speed=v, car=car, lateral="lqr", steer_ff=steer_ff, beta_ff=beta_ff, yaw_ff=yaw_ff,
+                         **_hub_pedal(car),
                          steer_preview=DV_STEER_PREVIEW, k_lateral=0.08, k_heading=1.0)
         moving = v > 0.05
         run_time = float(np.sum(np.diff(line.s)[moving[:-1]] / np.maximum(v[:-1][moving[:-1]], 0.05)))
