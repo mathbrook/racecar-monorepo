@@ -486,3 +486,35 @@ Worked as a wave of agents on tq tasks, merged one at a time and run again toget
   the other side's at the track's width) and both (a 2 m/s creep for up to 20 m, then a stop);
   scans drained before the estimate is ready. The plan follower's nearest-point window (200) is
   in software/daq and was left. Flow diagram unchanged (`software/autonomy/README.md`).
+
+### 2026-12-25: strays as obstacles, the planner's gaps (#423, #426)
+
+- Gates are checked: at least the rules' track width (DD.4.4.1, 3 m less 0.3 m for the map's
+  error), within 30% of the last gate's width, the way through within 45 deg of the walk's. A stray
+  read as blue or yellow makes no gate. Cones the walk doesn't go through are obstacles: the line keeps
+  1 m from them (`clearance_m`). Off-course strays change nothing.
+- #425's review gaps closed, each with a unit test (`mapping_test.cpp`): the virtual start line is
+  across the first gate by the staging pose (off the middle or yawed works) and a real orange line
+  confirmed later takes over; the creep budget resets on any real progress of the line's end (1 m);
+  the creep follows the line's end curvature and stops 1 m short of a mapped cone; one-side
+  extrapolation offsets along the chain's local normal, one side at a time; an orange pair must lie
+  across the track the gates make (a stray pair nearer than the real line is passed over).
+  Also fixed: a single gate left 1 m ahead with the rest a gap gave an empty line.
+- `big-sim --private --mission autocross --map --check`, all six pass, 0 cones:
+
+  | track | exact sensors | `--sensor-noise` |
+  |---|---|---|
+  | dv_autocross_1 | 43.58 s | 43.62 s |
+  | dv_autocross_2 | 39.92 s | 40.25 s |
+  | dv_autocross_3 | 36.11 s | 36.34 s |
+
+  Stopped 17.3 m past the finish, Finished 0.2 s after. Flow diagram unchanged except the
+  planner node's label (`software/autonomy/README.md`).
+
+Review fixes (5288697), six autocross `--map --check` big-sims again, all PASS, 0 cones: dv_autocross_1
+43.56 s / 43.55 s (noise), _2 40.04 / 40.13 s, _3 35.86 / 35.88 s (stopped 17.3-18.3 m past the finish).
+A track changing width by more than 30% is followed (a gate square across it with two of its width
+beside it is taken when none of the old width is there); gate width is the gate's own, not across the
+car's yaw; the line's side at a stray is kept and nothing moves at the car; the creep counts only cones
+ahead within 0.9 m and a standing creep ends after 15 s; the orange line's on-track test also holds at
+the walk's ends.

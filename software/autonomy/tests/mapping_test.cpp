@@ -471,3 +471,310 @@ TEST(Planner, NoConesOnEitherSideItCreepsStraightOnForAWhileAndThenStops) {
   EXPECT_GT(x, 7 + config.creep_max_m - 2);
   EXPECT_LT(x, 7 + config.creep_max_m + 3);
 }
+
+// Strays are obstacles, not a cone type: one read as blue or yellow makes no gate (it is too
+// narrow a pair, or skewed), and the line keeps its clearance from it (tq #423)
+TEST(Planner, AMisreadStrayInsideTheCourseMakesNoGateAndTheLinePassesItWithClearance) {
+  const PlannerConfig config;
+  for (const Colour colour : {Colour::kBlue, Colour::kYellow}) {
+    const double sy = colour == Colour::kBlue ? 0.6 : -0.6;
+    auto cones = corridor({{-4, 0}, {80, 0}}, 5.0);
+    cones.push_back(cone(20, sy, colour));
+    Planner planner;
+    PlannedLine line;
+    for (double x = 8; x <= 14; x += 2) {
+      line = planner.plan(cones, {x, 0, 0, 5});
+    }
+    ASSERT_FALSE(line.empty());
+    double nearest = 1e9;
+    for (size_t i = 0; i < line.x.size(); ++i) {
+      nearest = std::min(nearest, std::hypot(line.x[i] - 20, line.y[i] - sy));
+      // The track's middle, or off it only to pass the stray: never towards a false gate
+      EXPECT_LT(std::abs(line.y[i]), 0.7) << line.x[i];
+      if (line.x[i] > 30 || line.x[i] < 10) {
+        EXPECT_NEAR(line.y[i], 0, 0.15);
+      }
+    }
+    EXPECT_GE(nearest, config.clearance_m - 0.05);
+  }
+}
+
+TEST(Planner, AnUnpairedStrayOnTheLineIsPassedWithClearance) {
+  auto cones = corridor({{-4, 0}, {80, 0}}, 5.0);
+  cones.push_back(cone(20, 0.0, Colour::kOrange));  // dead on the line
+  Planner planner;
+  const auto line = planner.plan(cones, {10, 0, 0, 5});
+  ASSERT_FALSE(line.empty());
+  double nearest = 1e9;
+  for (size_t i = 0; i < line.x.size(); ++i) {
+    nearest = std::min(nearest, std::hypot(line.x[i] - 20, line.y[i]));
+  }
+  EXPECT_GE(nearest, 0.95);
+}
+
+TEST(Planner, AGreyStrayOffTheCourseChangesNothing) {
+  auto cones = corridor({{-4, 0}, {80, 0}}, 3.5);
+  Planner base;
+  const auto before = base.plan(cones, {0, 0, 0, 5});
+  cones.push_back(cone(25, 9, Colour::kOrange));
+  cones.push_back(cone(30, -7, Colour::kBlue));
+  Planner planner;
+  const auto after = planner.plan(cones, {0, 0, 0, 5});
+  ASSERT_EQ(before.x.size(), after.x.size());
+  for (size_t i = 0; i < before.x.size(); ++i) {
+    EXPECT_DOUBLE_EQ(before.x[i], after.x[i]);
+    EXPECT_DOUBLE_EQ(before.y[i], after.y[i]);
+  }
+}
+
+// tq #426 (1): the virtual line is across the first gate by the staging pose
+TEST(Planner, AVirtualLineIsCrossedByACarStagedOffTheMiddleAndYawed) {
+  double length = 0;
+  const auto centre = stadium(&length);
+  const auto cones = corridor(centre, 3.5);
+  Planner planner;
+  planner.plan(cones, {0, 1.5, 0.5, 0});  // staged 1.5 m off the middle, 29 deg yawed
+  for (double s = 1; s < length - 0.5; s += 1) {
+    planner.plan(cones, along(centre, s, 6));
+    EXPECT_FALSE(planner.finished_line()) << "s " << s;
+  }
+  EXPECT_TRUE(planner.start_line_virtual());
+  EXPECT_TRUE(planner.started());
+  planner.plan(cones, along(centre, length - 0.3, 6));
+  planner.plan(cones, {0.5, 0, 0, 6});
+  EXPECT_TRUE(planner.finished_line());
+}
+
+// A real line confirmed later, in front of the car, takes the finish over from the virtual one
+TEST(Planner, ARealOrangeLineConfirmedAfterTheVirtualOneTakesOver) {
+  double length = 0;
+  const auto centre = stadium(&length);
+  auto cones = corridor(centre, 3.5);
+  Planner planner;
+  double s = 0;
+  for (; s < 100; s += 1) {
+    planner.plan(cones, along(centre, s, 6));
+  }
+  ASSERT_TRUE(planner.start_line_virtual());
+  // The line across the top straight at x = 15, two cones deep each side, mapped now
+  for (const double x : {14.6, 15.4}) {
+    cones.push_back(cone(x, 32.3, Colour::kOrangeLarge));
+    cones.push_back(cone(x, 27.7, Colour::kOrangeLarge));
+  }
+  planner.plan(cones, along(centre, s, 6));
+  EXPECT_FALSE(planner.start_line_virtual());
+  EXPECT_NEAR(planner.start_line_x(), 15, 0.1);
+  EXPECT_NEAR(planner.start_line_y(), 30, 0.1);
+  EXPECT_FALSE(planner.finished_line());
+  for (s += 1; s < 140; s += 1) {  // across it (the top straight is s 87 to 127)
+    planner.plan(cones, along(centre, s, 6));
+  }
+  EXPECT_TRUE(planner.finished_line());
+}
+
+// (5): a stray orange pair nearer than the real line, across nothing, doesn't replace it
+TEST(Planner, AStrayOrangePairNearerThanTheRealLineDoesNotReplaceIt) {
+  struct Stray {
+    double x1, y1, x2, y2;
+  };
+  for (const Stray stray : {Stray{12, 0.5, 16, 0.5}, Stray{14, 6, 14, 10.4}}) {  // along the track; off it
+    auto cones = corridor({{-4, 0}, {80, 0}}, 3.5);
+    cones.push_back(cone(stray.x1, stray.y1, Colour::kOrangeLarge));
+    cones.push_back(cone(stray.x2, stray.y2, Colour::kOrangeLarge));
+    for (const double y : {2.1, 2.5, -2.1, -2.5}) {
+      cones.push_back(cone(30, y, Colour::kOrangeLarge));
+    }
+    Planner planner;
+    planner.plan(cones, {0, 0, 0, 2});
+    ASSERT_TRUE(planner.has_start_line());
+    EXPECT_NEAR(planner.start_line_x(), 30, 1e-9);
+    EXPECT_NEAR(planner.start_line_y(), 0, 1e-9);
+  }
+}
+
+// (2): a stretch where the map is only ever a few metres ahead is not blind driving
+TEST(Planner, ASparseStretchOfShortRealLinesNeverRunsOutTheCreepBudget) {
+  const auto all = corridor({{-4, 0}, {120, 0}}, 3.5);
+  Planner planner;
+  for (double x = 0; x < 100; x += 1) {
+    std::vector<MapCone> seen;
+    for (const auto& c : all) {
+      if (c.x < x + 8) {
+        seen.push_back(c);
+      }
+    }
+    const auto line = planner.plan(seen, {x, 0, 0, 4});
+    EXPECT_FALSE(line.empty()) << "x " << x;
+    EXPECT_LT(planner.blind_m(), 8) << "x " << x;
+  }
+}
+
+// (3): the creep goes on at the line's curvature, and stops short of a cone in its way
+TEST(Planner, TheCreepFollowsTheBendTheLineWasInAndStopsShortOfACone) {
+  std::vector<std::pair<double, double>> centre = {{-4, 0}, {10, 0}};
+  const auto bend = arc(10, 12, 12, -kPi / 2, -kPi / 2 + 1.0, 10);
+  centre.insert(centre.end(), bend.begin() + 1, bend.end());
+  const auto cones = corridor(centre, 3.5);
+  Planner planner;
+  PlannedLine line;
+  for (double s = 4; s <= 22; s += 1) {
+    line = planner.plan(cones, along(centre, s, 4));
+  }
+  ASSERT_FALSE(line.empty());
+  // The creep (the last 5 m of the line) turns on at about the bend's 1/12 per m: 0.4 rad, not 0
+  size_t from = line.s.size() - 1;
+  while (from > 0 && line.s.back() - line.s[from] < 5) {
+    --from;
+  }
+  EXPECT_GT(line.heading.back() - line.heading[from], 0.25);
+  EXPECT_LT(line.heading.back() - line.heading[from], 0.6);
+
+  // Straight on, a cone in the way
+  auto straight = corridor({{-4, 0}, {20, 0}}, 3.5);
+  straight.push_back(cone(19, 0, Colour::kOrange));
+  Planner other;
+  for (double x = 0; x < 12; x += 1) {
+    other.plan(straight, {x, 0, 0, 4});
+  }
+  const auto stopped = other.plan(straight, {12, 0, 0, 4});
+  ASSERT_FALSE(stopped.empty());
+  EXPECT_LT(stopped.x.back(), 18.0);
+  EXPECT_NEAR(stopped.speed.back(), 0, 1e-6);
+}
+
+// (4): one side's cones missing round a hairpin: the middle is the local normal's, not the walk's
+TEST(Planner, OneSideAroundAHairpinOffsetsAlongTheLocalNormal) {
+  std::vector<std::pair<double, double>> centre = {{-4, 0}, {12, 0}};
+  const auto turn = arc(12, 8, 8, -kPi / 2, kPi / 2, 24);
+  centre.insert(centre.end(), turn.begin() + 1, turn.end());
+  auto cones = corridor(centre, 3.5);
+  // The outer (yellow, on the right) cones are missing round the turn
+  cones.erase(
+      std::remove_if(cones.begin(), cones.end(),
+                     [](const MapCone& c) { return c.colour == Colour::kYellow && c.x > 4 && c.y > 1; }),
+      cones.end());
+  Planner planner;
+  const auto line = planner.plan(cones, {0, 0, 0, 5});
+  ASSERT_FALSE(line.empty());
+  for (size_t i = 0; i < line.x.size(); ++i) {
+    if (line.y[i] > 15) {
+      continue;
+    }
+    const double r = std::hypot(line.x[i] - 12, line.y[i] - 8);
+    const double off = line.x[i] <= 12 ? std::abs(line.y[i]) : std::abs(r - 8);
+    EXPECT_LT(off, 0.4) << line.x[i] << ", " << line.y[i];
+  }
+}
+
+// ... and doesn't zigzag between blue- and yellow-derived points that disagree
+TEST(Planner, OneSidedPointsComeFromOneSideAtATimeNotZigzag) {
+  auto cones = corridor({{-4, 0}, {20, 0}}, 3.2);  // its last gate at x = 16
+  const auto after = corridor({{52, 0}, {100, 0}}, 3.2);
+  cones.insert(cones.end(), after.begin(), after.end());
+  // A stretch 4.0 wide, a cone every 7.5 m a side, the sides offset 4.2 m along it
+  for (double x = 22; x < 50; x += 7.5) {
+    cones.push_back(cone(x, 2.0, Colour::kBlue));
+    cones.push_back(cone(x + 4.2, -2.0, Colour::kYellow));
+  }
+  PlannerConfig config;
+  config.gate_skew_deg = 30;  // (the sides are 4.2 and 3.3 m apart along it: no gates)
+  Planner planner(config);
+  const auto line = planner.plan(cones, {6, 0, 0, 6});
+  ASSERT_FALSE(line.empty());
+  double lo = 1e9, hi = -1e9;
+  for (size_t i = 0; i < line.x.size(); ++i) {
+    if (line.x[i] > 28 && line.x[i] < 46) {
+      lo = std::min(lo, line.y[i]);
+      hi = std::max(hi, line.y[i]);
+    }
+  }
+  ASSERT_LT(lo, 1e8);
+  EXPECT_LT(hi - lo, 0.25);
+  EXPECT_GT(lo * hi, 0);  // on one side of the middle throughout
+}
+
+// The track changing width by more than the gate tolerance must not lock the walk on the old width
+TEST(Planner, ATrackNarrowingOrWideningStaysCentred) {
+  for (const auto& widths :
+       {std::pair{6.0, 3.0}, std::pair{3.0, 6.0}, std::pair{3.0, 5.0}, std::pair{5.5, 3.2}}) {
+    auto cones = corridor({{-4, 0}, {40, 0}}, widths.first);
+    const auto after = corridor({{44, 0}, {140, 0}}, widths.second);
+    cones.insert(cones.end(), after.begin(), after.end());
+    Planner planner;
+    for (double x = 0; x < 100; x += 2) {
+      const auto line = planner.plan(cones, {x, 0, 0, 5});
+      ASSERT_FALSE(line.empty()) << widths.first << "->" << widths.second << " x " << x;
+      for (size_t i = 0; i < line.x.size(); ++i) {
+        if (line.x[i] > x + 1 && line.x[i] < x + 25) {
+          EXPECT_NEAR(line.y[i], 0, 0.35)
+              << widths.first << "->" << widths.second << " x " << x << " at " << line.x[i];
+        }
+      }
+    }
+  }
+}
+
+// A tight hairpin, the walk's direction lagging the gates by more than the skew limit
+TEST(Planner, ATightHairpinIsFollowedThroughItsGates) {
+  std::vector<std::pair<double, double>> centre = {{-4, 0}, {12, 0}};
+  const auto turn = arc(12, 4.5, 4.5, -kPi / 2, kPi / 2, 24);
+  centre.insert(centre.end(), turn.begin() + 1, turn.end());
+  centre.push_back({-8, 9});
+  const auto cones = corridor(centre, 3.2);
+  Planner planner;
+  const auto line = planner.plan(cones, {2, 0, 0, 5});
+  ASSERT_FALSE(line.empty());
+  bool through = false;
+  for (size_t i = 0; i < line.x.size(); ++i) {
+    through |= line.y[i] > 8 && line.x[i] < 12;
+    if (line.y[i] < 8.5 && line.x[i] > 12) {
+      EXPECT_NEAR(std::hypot(line.x[i] - 12, line.y[i] - 4.5), 4.5, 0.45) << line.x[i] << ", " << line.y[i];
+    }
+  }
+  EXPECT_TRUE(through);
+}
+
+// A stray within centimetres of the line, its estimate jittering: the line stays on one side
+TEST(Planner, AStrayOnTheLineIsPassedOnTheSameSideWhateverItsNoise) {
+  int sign = 0;
+  Planner planner;
+  for (int i = 0; i < 20; ++i) {
+    auto cones = corridor({{-4, 0}, {80, 0}}, 5.0);
+    cones.push_back(cone(20, i % 2 ? 0.03 : -0.03, Colour::kOrange));
+    const auto line = planner.plan(cones, {10, 0, 0, 5});
+    ASSERT_FALSE(line.empty());
+    double at20 = 0;
+    for (size_t k = 0; k < line.x.size(); ++k) {
+      if (std::abs(line.x[k] - 20) < 0.3) {
+        at20 = line.y[k];
+      }
+      EXPECT_NEAR(line.y[k], 0, 1.4);
+      if (line.x[k] < 10.5) {
+        EXPECT_NEAR(line.y[k], 0, 0.15);  // nothing moves at the car
+      }
+    }
+    EXPECT_GT(std::abs(at20), 0.9);
+    if (sign == 0) {
+      sign = at20 > 0 ? 1 : -1;
+    }
+    EXPECT_EQ(at20 > 0 ? 1 : -1, sign) << "plan " << i;
+  }
+}
+
+// A creep that stands still times out
+TEST(Planner, AStandingCreepTimesOut) {
+  const auto cones = corridor({{-4, 0}, {20, 0}}, 3.5);
+  Planner planner;
+  for (double x = 0; x < 12; x += 1) {
+    planner.plan(cones, {x, 0, 0, 4, x * 0.1 + 0.1});
+  }
+  bool ended = false;
+  double t = 2;
+  for (; t < 40 && !ended; t += 0.1) {
+    const auto line = planner.plan(cones, {12, 0, 0, 0, t});
+    ended = line.empty() || line.x.back() < 18;  // no creep on from the last gate (x = 16)
+  }
+  EXPECT_TRUE(ended);
+  EXPECT_GT(t, 2 + 14);
+  EXPECT_LT(t, 2 + 18);
+}

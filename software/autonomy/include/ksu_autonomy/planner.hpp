@@ -20,15 +20,25 @@
 // the car has crossed it, the next time the line is on the walk it is the finish, and the line is
 // stopped to stop_after_m beyond it (DD.4.4: the car stops within 30 m). The line is refined as
 // more of its cones are confirmed, until the car crosses it; a car staged on it or just past it
-// has crossed it. If no large orange line is ever mapped (the detector never calls them), the
-// staging pose is the line: once the car has driven virtual_after_m, the line is across it, and
-// the lap ends when the car is back (DD.2.1.3: stop in the zone after the finish).
+// has crossed it. The line must lie across the track the gates make (an orange pair beside it or
+// along it is a stray). If no large orange line is mapped (the detector never calls them), the
+// line is across the first gate by the staging pose (so a pose off the middle or yawed still
+// crosses it): once the car has driven virtual_after_m, it is the line, and the lap ends when
+// the car is back (DD.2.1.3: stop in the zone after the finish). A real line confirmed later
+// takes over from it until the car is back.
 //
-// Gaps. Where one side's cones are missing, the walk goes on by the cones of the other, at the
-// track's width from them (the last gate's, DD.4.4.1: at least 3 m). Where both are, or the
-// line is short of what the car can stop in, it goes straight on at a creep for up to
-// creep_max_m, so the car never stops dead for a gap in what it sees.
+// Strays. A cone the gates don't go through is an obstacle, whatever colour it was read as. A
+// gate must be as wide as the rules' track (DD.4.4.1) and match the last: about its width, the
+// way through it the way the walk goes. The line keeps clearance_m from the others.
+//
+// Gaps. Where one side's cones are missing, the walk goes on by the cones of the other (one side
+// only, at the local normal of its chain), at the track's width from them (the last gate's,
+// DD.4.4.1: at least 3 m). Where both are, or the line is short of what the car can stop in, it
+// goes on at a creep, at the curvature it had, for up to creep_max_m of blind driving (real
+// progress of the line resets that), and stops short of a cone in its way, so the car never
+// stops dead for a gap in what it sees.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -39,7 +49,15 @@ namespace ksu_autonomy {
 
 struct PlannerConfig {
   // A gate: a blue and a yellow cone this far apart, m (DD.2.1: a track is at least 3 m wide)
-  double gate_min_m = 2.2, gate_max_m = 7.0;
+  // (DD.4.4.1: at least 3 m, less what the map's positions can be off)
+  double gate_min_m = 2.7, gate_max_m = 7.0;
+  // A gate must be consistent with the last: its width within this share of theirs, and its
+  // way through within this of the way the walk goes, deg (a stray read as blue or yellow
+  // makes a pair that is too narrow or skewed). Cones the walk doesn't go through are
+  // obstacles: the line keeps clearance_m from them, over a window of clearance_window_m
+  double gate_width_tol = 0.3, gate_skew_deg = 45;
+  double clearance_m = 1.0, clearance_window_m = 4.0;
+
   // The next gate: this far from the last, m, and the most the walk turns to reach it, deg
   double min_step_m = 0.6, max_step_m = 8, max_turn_deg = 60;
   // How much a gate's sideways offset costs against its distance, and the walk's start behind
@@ -55,15 +73,25 @@ struct PlannerConfig {
   double line_min_m = 2.5, line_max_m = 9, line_cluster_m = 2.0;
   // No orange line mapped after this much driving, m: the staging pose is the start line
   double virtual_after_m = 30;
+  // The orange line must be on the track the gates make: its middle within line_on_track_m of
+  // the walk, and across it within line_angle_deg (a stray orange pair beside it is not)
+  double line_on_track_m = 1.5, line_angle_deg = 30;
+  // The virtual line is across the first gate within this of the staging pose, m
+  double virtual_gate_m = 5.0;
   // A gap in the cones: the track's width when no gate has given it, m, and (when what's
   // ahead is shorter than creep_trigger_m) the straight the line is extended by, m, the speed
   // on it, m/s, and the most blind driving that way, m
   double track_width_m = 3.5;
   double creep_trigger_m = 10, creep_extend_m = 6, creep_speed = 2.0, creep_max_m = 20;
+  // The creep follows the last line's curvature (at most this, 1/m) and stops this short of a
+  // mapped cone, m
+  // (the car's half-width and a margin, for cones ahead), and how long a creep may stand still, s
+  double creep_max_curvature = 0.3, creep_clear_m = 0.9, creep_stall_s = 15;
 };
 
 struct CarState {
   double x = 0, y = 0, yaw = 0, vx = 0;
+  double t = 0;  // the clock, s (0 if there isn't one: nothing times out)
 };
 
 struct PlannedLine {
@@ -93,9 +121,16 @@ class Planner {
   bool finished_line() const { return crossings_ >= 2; }
 
  private:
-  void find_start_line(const std::vector<MapCone>& cones, const CarState& car);
+  using Point = std::pair<double, double>;
+  void find_start_line(const std::vector<MapCone>& cones, const CarState& car,
+                       const std::vector<Point>& middles);
+  bool on_walk(const std::vector<Point>& middles, Point middle, Point along) const;
+  void set_virtual_line(const CarState& staged, const std::vector<Point>& middles);
   void follow_car(const CarState& car);
-  std::vector<std::pair<double, double>> walk(const std::vector<MapCone>& cones, const CarState& car);
+  std::vector<Point> walk(const std::vector<MapCone>& cones, const CarState& car);
+  std::vector<std::array<double, 3>> shifts_;  // obstacles passed: x, y, the side (-1 right, 1 left)
+  double stalled_since_ = -1;                  // when the creep stopped moving, s (-1: moving)
+  std::vector<char> used_;  // per cone of the last walk: a member of a gate it went through
 
   PlannerConfig config_;
   bool have_line_ = false;
@@ -114,6 +149,14 @@ class Planner {
   double last_width_ = 0;  // the last gate walked through, m
   bool had_line_ = false;
   double blind_m_ = 0;
+  // The virtual line (across the first gate by the staging pose, or the staging pose itself)
+  bool have_vline_ = false;
+  double vl_x_ = 0, vl_y_ = 0, vl_ax_ = 1, vl_ay_ = 0;
+  double near_width_ = 0;  // the width of the first gate of the last walk, m
+  double last_curv_ = 0;   // the curvature the last real line ended with, 1/m
+  // Where the last real walk ended (when it last moved on), and the way it was going
+  bool have_end_ = false;
+  double end_x_ = 0, end_y_ = 0, end_dx_ = 1, end_dy_ = 0;
 };
 
 // The speed along a line (the planner's speed rule, apart from it so it can be tested): the
