@@ -28,6 +28,8 @@ app.add_typer(remote_app, name="remote")
 app.add_typer(cluster_app, name="cluster")
 from kmslap.accumulator.cli import app as _accumulator_app  # noqa: E402  light: typer only
 app.add_typer(_accumulator_app, name="accumulator")
+from kmslap.chassis.cli import app as _chassis_app  # noqa: E402  light: typer only
+app.add_typer(_chassis_app, name="chassis")
 
 Out = Annotated[Optional[str], typer.Option(help="where to write (default: out/<command>/ in the repo)")]
 
