@@ -5,21 +5,35 @@
 #   nix run .#big-sim -- --gamepad          # the first gamepad plugged in
 #   nix run .#big-sim -- --private --for 70 # no sudo, no Foxglove: a headless run
 #   nix run .#big-sim -- --laps 1           # one lap, then pass or fail (CI runs this)
+#   nix run .#big-sim -- --private --mission skidpad --check   # a driverless run, scored
+#   nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
+#   nix run .#big-sim -- --private --fast --mission skidpad --check   # the same, on the sim's clock
 #
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
 # accumulator, and for now the ACU too (always healthy). See README.md.
-{ writeShellApplication, iproute2, util-linux, procps, ksu_daq, vcu-sil }:
+# `vehicle` is the one parameter both binaries are built from (flake.nix picks ksu_daq and vcu-sil
+# for it); the assertions fail the evaluation if either was built for another vehicle.
+{ lib, writeShellApplication, iproute2, util-linux, procps, ksu_daq, ksu_autonomy, vcu-sil, vehicle }:
+
+assert lib.assertMsg (vcu-sil.pname == "vcu-sil-${vehicle}")
+  "big-sim: the SIL VCU is ${vcu-sil.pname}, not built for ${vehicle}";
+assert lib.assertMsg (ksu_daq.pname == "ksu-daq-${vehicle}")
+  "big-sim: the car computer is ${ksu_daq.pname}, not built for ${vehicle}";
 
 writeShellApplication {
   name = "big-sim";
+  # Its name says which car, in the store path and in `ps`: big-sim-<vehicle> is not interchangeable
   runtimeInputs = [ iproute2 util-linux procps ];
   text = ''
     buses=(vcan_acc vcan_inv vcan_daq vcan_sim)
 
     usage() {
       cat >&2 <<EOF
-    Usage: big-sim [--gamepad [DEV]] [--private] [--for SEC] [--laps N [--lap-window MIN:MAX]]
+    Usage: big-sim [--gamepad [DEV]] [--private] [--fast] [--for SEC] [--laps N [--lap-window MIN:MAX]]
+                   [--controller slip|fixed|qp|yaw] [--tire-scale X]
+                   [--mission NAME [--track NAME] [--courses DIR] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
+                   [--sensor-noise] [--raw-pose | --map]]
 
       --gamepad [DEV]  drive with a gamepad instead of autodrive (kmslap's driver on ac18);
                      without DEV, the first one plugged in. Left stick steers, R2
@@ -27,10 +41,56 @@ writeShellApplication {
                      the start
       --private      make the buses in a private network namespace: no sudo, but nothing
                      outside it (Foxglove) can reach the sim
-      --for SEC      stop after SEC seconds
+      --fast         run on the sim's clock in lockstep, not the wall clock: the plant owns
+                     the clock, and the VCU, the BMS sim, the controller, the logger and the
+                     stack each step only when it ticks, so the run goes as fast as they can
+                     and is the same run each time (sim/AUTONOMY.md "The clock")
+      --for SEC      stop after SEC seconds (of the wall clock)
       --laps N       autodrive N laps, then stop: exit 0 if they were clean (the VCU ready
                      to drive and staying so, no cones, every lap inside --lap-window)
       --lap-window MIN:MAX  the lap times --laps accepts, s
+      --mission NAME a driverless run, nobody driving: the DSMS on and NAME on the mission
+                     switch (inspection, ebs-test, acceleration, skidpad, autocross,
+                     trackdrive), the stub actuators and remote stop (firmware/vcu
+                     docs/driverless.md). A gamepad is then only the remote stop: button 0
+                     Go, button 2 Stop. The stack drives the mission's track: dv_acceleration
+                     (and for inspection), dv_ebs_test, dv_skidpad, dv_autocross_1, ac18
+                     (trackdrive, 10 laps)
+      --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
+      --courses DIR  look for the track and its plan in DIR/tracks and DIR/plans (kmslap export-dv --out DIR)
+                     instead of the ones built in, for --track names not in the repo (sim/sweep.py)
+      --go-after SEC press Go once the VCU's been Ready this long (default 6; 0: gamepad only)
+      --stop-at SEC  press Stop SEC into the run (the EBS test on its own track decides for
+                     itself: once it's at 40 km/h past 20 m, unless this is given)
+      --check        score the run as the officials would (ebs-test, acceleration, skidpad, autocross
+                     on their DV tracks): Ready in time, the time, cones, off course, the
+                     stop and Finished (the EBS test: 40 km/h within 20 m, stopped within 8.5 m
+                     of the remote stop, ended Emergency). Stop when it's over: exit 0 if it passed
+      --smoke        only that the VCU goes Ready, then Driving (about 7 s): exit 0 if it
+                     did within 20 s (CI)
+      --fault NAME[@SEC]  inject a fault SEC into Driving (brake-released: into Ready) and check
+                     the VCU ends in Emergency with its reason, the EBS braking within
+                     200 ms (DT.3.2): exit 0 if so. NAME: remote-stop, stack-silent,
+                     dsb-fault, steering-fault, dsms-off, mission-changed, brake-released,
+                     ebs-triggered. Each run takes about 10 s. With --map: perception-lost (the
+                     sensors silent 2.5 s: the car must slow, then resume) or perception-lost-long
+                     (their nodes dead 10 s: it must stop, then resume), with no Emergency
+      --sensor-noise the VectorNav and the wheel speeds with noise and bias, as the car's
+                     would have (software/daq/sensors/state_sensors.toml); else exact
+      --raw-pose     the stack drives on the VectorNav's pose as it is, not on its own
+                     estimate of its state
+      --map          autocross only: the stack is not given the track. It maps the cones the
+                     plant's sensors report, plans the line down the middle of them as it
+                     goes, and stops past the start line it maps (sim/AUTONOMY.md, step 3)
+      --controller NAME  the car computer's torque ceiling for the VCU: slip (default), slip-based
+                     traction control on the plant's wheel and VectorNav speeds, or fixed, 240 N m,
+                     which takes no torque away. Hub motor cars: qp or yaw, torque vectoring,
+                     each motor's torque instead (the steer is the stack's: driverless only).
+                     When it ends the controller's summary is printed as [control summary]
+                     lines, with qp's yaw rate error (rms, peak) against its target while it
+                     had one (missions; the autodrive laps give it none)
+      --tire-scale X the plant's tyre grip scale (its own is 0.6): lower, to see traction control
+                     work. A test knob
 
     Without --private it needs ''${buses[*]}: sudo firmware/vcu/tools/sil/setup_vcan.sh
     Recordings go in \$KSU_BIG_SIM_DIR (default ~/.local/state/ksu-big-sim): the logger's
@@ -41,23 +101,93 @@ writeShellApplication {
 
     pad=""
     private=0
+    fast=0
     duration=0
     laps=0
     lap_window=""
+    mission=""
+    check=0
+    fault=""
+    track=""
+    courses=""
+    sensor_noise=0
+    dv_args=()
+    raw_pose=()
+    map=0
+    controller=(--controller slip)
+    tire_scale=()
     args=("$@")
     while (( $# )); do
       case "$1" in
         --gamepad)
           if [[ $# -ge 2 && $2 != --* ]]; then pad=$2; shift 2; else pad=auto; shift; fi ;;
         --private) private=1; shift ;;
+        --fast) fast=1; shift ;;
         --for) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage; duration=$2; shift 2 ;;
         --laps) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || usage; laps=$2; shift 2 ;;
         --lap-window) [[ $# -ge 2 ]] || usage; lap_window=$2; shift 2 ;;
+        --mission) [[ $# -ge 2 ]] || usage; mission=$2; shift 2 ;;
+        --track) [[ $# -ge 2 ]] || usage; track=$2; shift 2 ;;
+        --courses) [[ $# -ge 2 && -d $2 ]] || usage; courses=$(realpath "$2"); shift 2 ;;
+        --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
+        --check|--smoke) check=1; dv_args+=("$1"); shift ;;
+        --fault) [[ $# -ge 2 ]] || usage; check=1; dv_args+=("$1" "$2"); fault=$2; shift 2 ;;
+        --sensor-noise) sensor_noise=1; shift ;;
+        --raw-pose) raw_pose=(--raw-pose); shift ;;
+        --map) map=1; shift ;;
+        --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed|qp|yaw)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
+        --tire-scale) [[ $# -ge 2 ]] || usage; tire_scale=(--tire-scale "$2"); shift 2 ;;
         *) usage ;;
       esac
     done
-    if (( laps )) && [[ -n $pad ]]; then
-      echo "--laps is for autodrive, not with --gamepad" >&2
+    if (( fast )) && [[ -n $pad ]]; then
+      echo "--fast is the sim's own clock: not with --gamepad" >&2
+      exit 1
+    fi
+    if (( laps )) && [[ -n $pad || -n $mission ]]; then
+      echo "--laps is for autodrive, not with --gamepad or --mission" >&2
+      exit 1
+    fi
+    if (( ''${#dv_args[@]} + ''${#raw_pose[@]} + sensor_noise + map )) && [[ -z $mission ]]; then
+      echo "--go-after, --stop-at, --check, --smoke, --fault, --sensor-noise, --raw-pose and --map are for --mission" >&2
+      exit 1
+    fi
+    if [[ -n $track && -z $mission ]]; then
+      echo "--track is for --mission" >&2
+      exit 1
+    fi
+    if (( map )) && [[ $mission != autocross || ''${#raw_pose[@]} -gt 0 ]]; then
+      echo "--map is for --mission autocross, and not with --raw-pose" >&2
+      exit 1
+    fi
+
+    if [[ $fault == perception-lost* ]] && (( ! map )); then
+      echo "--fault $fault is for a stack that maps: --mission autocross --map" >&2
+      exit 1
+    fi
+
+    # Each mission's track, and its lap plan for the stack's driver (kmslap export-dv)
+    stack_laps=1
+    if [[ -n $mission && -z $track ]]; then
+      case "$mission" in
+        acceleration) track=dv_acceleration ;;
+        inspection) track=dv_inspection ;;
+        ebs-test) track=dv_ebs_test ;;
+        skidpad) track=dv_skidpad ;;
+        autocross) track=dv_autocross_1 ;;
+        trackdrive) track=ac18; stack_laps=10 ;;
+        *) echo "--mission: inspection, ebs-test, acceleration, skidpad, autocross or trackdrive" >&2; exit 1 ;;
+      esac
+    fi
+    share=${ksu_daq}/share
+    tracks_dir=$share/tracks
+    plans_dir=$share/plans
+    if [[ -n $courses ]]; then tracks_dir=$courses/tracks; plans_dir=$courses/plans; fi
+    if (( sensor_noise )); then
+      dv_args+=(--state-noise "$share/sensors/state_sensors.toml")
+    fi
+    if [[ -n $track && ! -e $tracks_dir/$track.json ]]; then
+      echo "--track $track: no $tracks_dir/$track.json" >&2
       exit 1
     fi
 
@@ -72,6 +202,8 @@ writeShellApplication {
       exec env BIG_SIM_IN_NS=1 unshare --user --map-root-user --net "$0" "''${args[@]}"
     fi
     if [[ -n ''${BIG_SIM_IN_NS-} ]]; then
+      # A new namespace's loopback is down: the stack's transport (tcp on 127.0.0.1) needs it
+      ip link set lo up
       for bus in "''${buses[@]}"; do
         ip link add dev "$bus" type vcan
         ip link set "$bus" txqueuelen 1000
@@ -94,10 +226,59 @@ writeShellApplication {
     dir=''${KSU_BIG_SIM_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/ksu-big-sim}
     mkdir -p "$dir/recordings"
 
-    plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim)
+    # This run's own place on the stack's transport (Zenoh), so two runs side by side (CI, a
+    # second terminal) don't meet: a run name in the keys (ksu/<run>/...), and a loopback port the
+    # stack listens on, that the plant and the recorder connect to. No multicast discovery
+    run_name=big-sim-$$-$RANDOM
+    port=0
+    for _ in $(seq 200); do
+      # Below Linux's ephemeral range (32768-60999), so an outgoing connection can't take the
+      # port between this check and the stack binding it (CI flake: CONNECTION_TO_SELF)
+      p=$((20000 + RANDOM % 12000))
+      # Free if nothing answers on it
+      if ! (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then port=$p; break; fi
+    done
+    (( port )) || { echo "big-sim: no free port for the stack's transport" >&2; exit 1; }
+    transport_stack=(--run "$run_name" --no-scout --listen "tcp/127.0.0.1:$port")
+    transport_peer=(--run "$run_name" --no-scout --connect "tcp/127.0.0.1:$port")
+    transport_plant=("''${transport_peer[@]}")
+    echo "big-sim: the stack's transport: run $run_name on tcp/127.0.0.1:$port"
+
+    # --fast: the plant owns the sim's clock, on the same transport (it listens, everyone else
+    # connects), and the rest are its members, each stepping when it ticks
+    clock_members=vcu,bms,control,logger
+    vcu_clock=()
+    vcu_args=()
+    bms_clock=()
+    control_clock=()
+    logger_clock=()
+    stack_clock=()
+    record_clock=()
+    if (( fast )); then
+      transport_plant=("''${transport_stack[@]}")
+      transport_stack=("''${transport_peer[@]}")
+      [[ -z $mission ]] || clock_members+=,stack
+      vcu_clock=(${ksu_autonomy}/bin/ksu_autonomy_clock_pipe --clock vcu "''${transport_peer[@]}" --)
+      vcu_args=(--clock-fds 3 4)
+      bms_clock=(--clock bms "''${transport_peer[@]}")
+      control_clock=(--clock control "''${transport_peer[@]}")
+      logger_clock=(--clock logger "''${transport_peer[@]}")
+      stack_clock=(--clock stack)
+      record_clock=(--sim-clock)
+      echo "big-sim: --fast: the sim's clock, the plant's, with $clock_members"
+    fi
+
+    plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim "''${tire_scale[@]}")
     if [[ -n $pad ]]; then
       plant_args+=(--gamepad "$pad")
-    else
+    fi
+    if (( fast )); then
+      plant_args+=("''${transport_plant[@]}" --clock "$clock_members")
+    fi
+    if [[ -n $mission ]]; then
+      (( fast )) || plant_args+=("''${transport_plant[@]}")
+      plant_args+=(--mission "$mission" --track "$tracks_dir/$track.json" "''${dv_args[@]}")
+    elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)
     fi
     plant_args+=(--record "$dir/recordings/plant_$(date +%Y-%m-%d_%H-%M-%S).mcap")
@@ -116,11 +297,34 @@ writeShellApplication {
     # Everything this started, when it ends. Its own children only: not `kill 0`, whose
     # process group can hold whatever called this (a CI runner's step, a script). Ctrl-C
     # reaches them all anyway, from the terminal
-    trap 'pkill -P $$ 2>/dev/null || true' EXIT
-    run vcu ${vcu-sil}/bin/vcu-sil --driver vcan_sim
-    run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu
-    run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0
-    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0
+    # Then a moment for them to go, the recorders to finish their files (up to 2 s)
+    # The controller's summary goes to a file too: its log line dies with the sed it pipes
+    # through, which gets the same SIGTERM. Shown here once the controller has written it
+    rm -f "$dir/recordings/control_summary.txt"
+    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done; if [[ -s $dir/recordings/control_summary.txt ]]; then sed "s/^/[control summary] /" "$dir/recordings/control_summary.txt" >&2; fi' EXIT
+    run vcu "''${vcu_clock[@]}" ${vcu-sil}/bin/vcu-sil --driver vcan_sim "''${vcu_args[@]}"
+    run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu "''${bms_clock[@]}"
+    run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0 "''${logger_clock[@]}"
+    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 --summary "$dir/recordings/control_summary.txt" "''${controller[@]}" "''${control_clock[@]}"
+    # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
+    if [[ -n $mission ]]; then
+      # Its own pid, for --fault stack-silent to kill (the plant starts after)
+      if [[ $mission == inspection ]]; then
+        stack_args=(--inspection)
+      else
+        stack_args=(--track "$tracks_dir/$track.json" --plan "$plans_dir/''${track}_${vehicle}.json" --laps "$stack_laps"
+          --params "$share/vehicle_params/${vehicle}.toml")
+        (( ! map )) || stack_args+=(--map)
+      fi
+      ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${transport_stack[@]}" "''${stack_args[@]}" "''${raw_pose[@]}" \
+        "''${stack_clock[@]}" \
+        > >(sed -u "s/^/[stack] /") 2>&1 &
+      [[ $fault != stack-silent* ]] || plant_args+=(--stack-pid $!)
+      # The stack's state estimate, on state/estimate, recorded beside the plant's truth
+      # (not through run's sed: the file only closes if it outlives it)
+      ${ksu_autonomy}/bin/ksu_autonomy_record -o "$dir/recordings/stack_$(date +%Y-%m-%d_%H-%M-%S).mcap" \
+        "''${transport_peer[@]}" "''${record_clock[@]}" >/dev/null 2>&1 &
+    fi
 
     cat >&2 <<EOF
 
@@ -129,8 +333,8 @@ writeShellApplication {
       ws://localhost:8765  the logger: everything on the DAQ bus, as on the car
     Recordings: $dir/recordings. Ctrl-C stops it all.
     EOF
-    if (( laps )); then
-      # The plant decides: it stops after the laps, passing or failing
+    if (( laps || check )); then
+      # The plant decides: it stops after the laps or the run, passing or failing
       status=0
       ( set -o pipefail; ${ksu_daq}/bin/ksu_daq_plant "''${plant_args[@]}" 2>&1 | sed -u "s/^/[plant] /" ) || status=$?
       exit "$status"

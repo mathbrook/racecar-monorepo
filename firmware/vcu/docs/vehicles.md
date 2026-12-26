@@ -1,6 +1,7 @@
-# Vehicles: one firmware, five drivetrains
+# Vehicles: one firmware, seven cars
 
-kmslap (python-data-analysis) simulates five drivetrains. The firmware is
+kmslap (python-data-analysis) simulates five drivetrains on today's car and two
+on the next-gen car (`kmslap/car/nextgen.py`). The firmware is
 built for one of them, named the same way everywhere: kmslap, protocols/can's
 `spec/cars.toml`, and `include/vehicle.hpp` here.
 
@@ -11,6 +12,8 @@ built for one of them, named the same way everywhere: kmslap, protocols/can's
 | `awd_emrax_amk` | EMRAX rear + 2 AMK DD5 front hubs | PM100DX + AMK KW26 | not yet |
 | `4wd_dti` | 4 DTI F-MOT hubs | 4 DTI HV500 | yes: tested in the sim, firmware builds |
 | `4wd_amk` | 4 AMK DD5 hubs | AMK KW26 (4-in-1) | not yet |
+| `ng_4wd_dti` | the next-gen car, 4 DTI F-MOT hubs | 4 DTI HV500 | yes: as 4wd_dti, its own `car_model.hpp` |
+| `ng_4wd_amk` | the next-gen car, 4 AMK DD5 hubs | AMK KW26 (4-in-1) | not yet |
 
 ## How a build picks one
 
@@ -19,7 +22,7 @@ sets `-D VEHICLE_<NAME>` and the car's CAN library (`custom_vehicle`),
 generated from that car's DBC in `protocols/can` by `scripts/can_lib.py`,
 with the same `car.h` API whichever car it is.
 `[vehicle]` says which one the envs build. `include/vehicle.hpp` describes
-all five as data:
+all seven as data:
 - each motor's position;
 - its inverter kind;
 - the motor (`include/motors.hpp`, kmslap's numbers);
@@ -36,7 +39,12 @@ drive.
 
 `env:native_4wd_dti` runs `test/4wd_dti/` with the 4wd_dti CAN library;
 `env:native` ignores that folder. `env:teensy41_4wd_dti` builds its
-firmware. CI does all three.
+firmware. CI does all three. The next-gen car `ng_4wd_dti` has the same
+drivetrain and CAN; only what the VCU believes about the car differs
+(`include/car_model.hpp`: mass, CG, wheelbase; the wheel circumference in
+`parameters.hpp`). `env:native_ng_4wd_dti` runs the same suites on it,
+`env:teensy41_ng_4wd_dti` builds it, and `nix build .#sil-ng_4wd_dti` is
+its SIL VCU (big-sim).
 
 ## Inverters
 

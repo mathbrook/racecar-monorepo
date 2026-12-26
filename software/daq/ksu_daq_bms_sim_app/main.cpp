@@ -12,10 +12,11 @@
 // which the plant node sends on a virtual car.
 //
 // With --acu it also stands in for the ACU, for a VCU on the virtual car: the IMD and BMS
-// relays closed (0x06A) and precharge done (0x069), every 96 ms. Always healthy for now;
-// the shutdown circuit and precharge aren't modelled.
+// relays closed (0x06A) and precharge (0x069), every 96 ms, from the shared ACU model (sim/devices).
+// Always healthy and the tractive system always requested for now: no faults are injected.
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/core/signals.hpp"
+#include "ksu_daq/models/acu.hpp"
 #include "ksu_daq/models/pack.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
 
@@ -24,9 +25,12 @@
 #include <spdlog/fmt/ranges.h>
 #include <spdlog/spdlog.h>
 
+#include "ksu_autonomy/lockstep.hpp"
+
 #include <getopt.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cmath>
@@ -76,6 +80,10 @@ struct Options {
   double cooling_sd = 0.10;
   double soc_sd = 0.002;
   bool acu = false;
+  // With --clock NAME: a member of the sim's clock in lockstep (software/autonomy lockstep.hpp), on
+  // the stack's transport
+  std::string clock;
+  ksu_autonomy::SessionOptions transport;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -84,7 +92,7 @@ void usage(const char* program, std::ostream& out) {
       << "  -c, --can-interface NAME  send on this interface (repeatable: the accumulator and DAQ buses)\n"
       << "      --params FILE         vehicle parameters (default the " KSU_VEHICLE " build's)\n"
       << "      --current A           fixed pack current, + discharging (default 0)\n"
-      << "      --current-from IF     the inverter's DC bus current on IF instead (Cascadia M166)\n"
+      << "      --current-from IF     the inverters' DC bus current on IF instead (Cascadia M166, or the DTIs' summed)\n"
       << "      --soc F               starting charge, 0-1 (default 0.9)\n"
       << "      --temp C              starting temperature (default 25)\n"
       << "      --sensors N           temperature sensors, spread over the cells (default one per cell)\n"
@@ -94,7 +102,10 @@ void usage(const char* program, std::ostream& out) {
       << "      --cooling-sd F        cell cooling spread (default 0.10; from another pack)\n"
       << "      --soc-sd F            starting charge spread (default 0.002)\n"
       << "      --no-spread           identical cells: the pack is exactly kmslap's lumped one\n"
-      << "      --acu                 also be the ACU: relays closed, precharge done\n"
+      << "      --acu                 also be the ACU: relays closed, precharge, then online\n"
+      << "      --clock NAME          step on the sim's clock in lockstep as member NAME, not the wall clock\n"
+      << "                            (sim/AUTONOMY.md \"The clock\"); the clock's transport: --run NAME,\n"
+      << "                            --connect LOC, --listen LOC, --no-scout\n"
       << "  -h, --help                show this help\n";
 }
 
@@ -105,7 +116,8 @@ bool parse(const char* text, T& out) {
   return err == std::errc() && end == view.data() + view.size();
 }
 
-enum Long { Params = 1000, Current, CurrentFrom, Soc, Temp, Sensors, Seed, CapSd, ResSd, CoolSd, SocSd, NoSpread, Acu };
+enum Long { Params = 1000, Current, CurrentFrom, Soc, Temp, Sensors, Seed, CapSd, ResSd, CoolSd, SocSd, NoSpread, Acu,
+            ClockOpt, RunOpt, ConnectOpt, ListenOpt, NoScoutOpt };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -123,6 +135,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"soc-sd", required_argument, nullptr, SocSd},
     {"no-spread", no_argument, nullptr, NoSpread},
     {"acu", no_argument, nullptr, Acu},
+    {"clock", required_argument, nullptr, ClockOpt},
+    {"run", required_argument, nullptr, RunOpt},
+    {"connect", required_argument, nullptr, ConnectOpt},
+    {"listen", required_argument, nullptr, ListenOpt},
+    {"no-scout", no_argument, nullptr, NoScoutOpt},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0},
   };
@@ -178,6 +195,21 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         break;
       case Acu:
         o.acu = true;
+        break;
+      case ClockOpt:
+        o.clock = optarg;
+        break;
+      case RunOpt:
+        o.transport.run = optarg;
+        break;
+      case ConnectOpt:
+        o.transport.connect.emplace_back(optarg);
+        break;
+      case ListenOpt:
+        o.transport.listen.emplace_back(optarg);
+        break;
+      case NoScoutOpt:
+        o.transport.scout = false;
         break;
       case 'h':
         usage(argv[0], std::cout);
@@ -293,6 +325,14 @@ class Bus {
     }
     return n;
   }
+  // Every frame sent so far, by interface: for the sim's clock
+  ksu_autonomy::lockstep::FrameCounts sent() const {
+    ksu_autonomy::lockstep::FrameCounts n;
+    for (const auto& s : senders_) {
+      n[s->interface()] += s->sent();
+    }
+    return n;
+  }
 
  private:
   std::vector<std::unique_ptr<SocketCanSender>> senders_;
@@ -342,20 +382,30 @@ void send_summary(Bus& bus, const Pack& pack, bool with_soc) {
   }
 }
 
-// The ACU with nothing wrong: both shutdown relays closed, the IMD at its normal 10 Hz and
-// ~5%, precharge done
-void send_acu(Bus& bus) {
+// The ACU's two frames from the shared model (sim/devices Acu): the shutdown relays and the IMD,
+// and the precharge sequence
+void send_acu(Bus& bus, const ksu_daq::models::AcuOutputs& acu) {
   ksu::can::acu_shutdown_status s;
-  s.acu_imd_relay_state = true;
-  s.acu_bms_relay_state = true;
-  s.acu_imd_gpio_state = true;
-  s.acu_bms_gpio_state = true;
-  s.acu_imd_pwm_frequency = 10;
-  s.acu_imd_pwm_duty = 5;
+  s.acu_imd_relay_state = acu.imd_relay_closed;
+  s.acu_bms_relay_state = acu.bms_relay_closed;
+  s.acu_imd_gpio_state = acu.imd_gpio_ok;
+  s.acu_bms_gpio_state = acu.bms_gpio_ok;
+  s.acu_imd_pwm_frequency = acu.imd_pwm_hz;
+  s.acu_imd_pwm_duty = acu.imd_pwm_duty;
   bus.send(s);
   ksu::can::precharge_status p;
-  p.precharge_state = 2;  // online
+  p.precharge_state = static_cast<uint8_t>(acu.precharge_state);
+  p.precharge_errorCode = static_cast<uint8_t>(acu.error);
   bus.send(p);
+}
+
+// The accumulator's voltage at its terminals
+double pack_terminal_volts(const Pack& pack) {
+  double v = 0;
+  for (const auto& c : pack.cells()) {
+    v += pack.voltage(c);
+  }
+  return v;
 }
 
 void send_charge_limit(Bus& bus, const Pack& pack) {
@@ -451,6 +501,7 @@ int main(int argc, char** argv) {
   // The pack current: fixed, or the inverter's DC bus current as it reports it
   std::atomic<double> inverter_current{0};
   std::atomic<bool> heard_inverter{false};
+  std::array<std::atomic<double>, 4> hub_current{};  // the hub cars' DTIs, each
   std::unique_ptr<SocketCanReader> reader;
   if (!o.current_from.empty()) {
 #ifdef KSU_CAN_HAS_M166_Current_Info
@@ -461,10 +512,39 @@ int main(int argc, char** argv) {
         heard_inverter.store(true);
       }
     });
-    reader->start();
+    if (o.clock.empty()) {
+      reader->start();
+    } else {
+      reader->open();
+    }
     spdlog::info("pack current: the inverter's DC bus current on {}", o.current_from);
+#elif defined(KSU_CAN_HAS_inv_fl_ac_dc_current)
+    // The hub cars: the four DTI HV500s' DC currents, summed (each the latest it sent)
+    reader = std::make_unique<SocketCanReader>(o.current_from, [&](const CanFrame& f) {
+      if (!f.extended) {
+        return;
+      }
+#define KSU_DTI_DC(w, pos)                                                                    \
+  if (ksu::can::inv_##pos##_ac_dc_current m; f.id == m.kId && m.decode(f.data.data(), f.len)) { \
+    hub_current[w].store(m.Actual_DCCurrent);                                                 \
+    inverter_current.store(hub_current[0].load() + hub_current[1].load() + hub_current[2].load() + \
+                           hub_current[3].load());                                            \
+    heard_inverter.store(true);                                                               \
+  }
+      KSU_DTI_DC(0, fl)
+      KSU_DTI_DC(1, fr)
+      KSU_DTI_DC(2, rl)
+      KSU_DTI_DC(3, rr)
+#undef KSU_DTI_DC
+    });
+    if (o.clock.empty()) {
+      reader->start();
+    } else {
+      reader->open();
+    }
+    spdlog::info("pack current: the four DTI HV500s' DC currents on {}, summed", o.current_from);
 #else
-    spdlog::critical("--current-from requires Cascadia M166 frames, which {} doesn't have yet", KSU_VEHICLE);
+    spdlog::critical("--current-from requires the Cascadia's M166 or the DTIs' DC currents, which {} doesn't have yet", KSU_VEHICLE);
     return 2;
 #endif
   } else {
@@ -472,22 +552,60 @@ int main(int argc, char** argv) {
   }
 
   Bus bus(o.interfaces);
+  // With --clock: a member of the sim's clock, stepping every kTickNs of its time
+  std::unique_ptr<ksu_autonomy::Session> session;
+  std::unique_ptr<ksu_autonomy::lockstep::Member> member;
+  if (!o.clock.empty()) {
+    auto transport = o.transport;
+    transport.lossless = true;
+    try {
+      session = std::make_unique<ksu_autonomy::Session>(transport);
+      member = std::make_unique<ksu_autonomy::lockstep::Member>(*session, o.clock);
+    } catch (const std::exception& e) {
+      spdlog::critical("--clock {}: {}", o.clock, e.what());
+      return 1;
+    }
+    member->join();
+    spdlog::info("on the sim's clock under {}, as {}", session->prefix(), o.clock);
+  }
+  std::optional<ksu_autonomy::lockstep::Tick> clock_tick;
   int64_t next = monotonic_ns();
   uint64_t tick = 0;
   int voltage_group = 0, temp_group = 0;
+  ksu_daq::models::Acu acu;
   int sig = 0;
   while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
-    next += kTickNs;
-    const timespec wake{static_cast<time_t>(next / 1'000'000'000), static_cast<long>(next % 1'000'000'000)};
-    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
+    if (member) {
+      // The clock's next tick for it, and every frame on the inverter bus sent before it
+      clock_tick = member->next(std::chrono::milliseconds(100));
+      if (!clock_tick) {
+        continue;
+      }
+      if (reader) {
+        const auto it = clock_tick->frames.find(o.current_from);
+        reader->drain(it == clock_tick->frames.end() ? 0 : it->second);
+      }
+    } else {
+      next += kTickNs;
+      const timespec wake{static_cast<time_t>(next / 1'000'000'000), static_cast<long>(next % 1'000'000'000)};
+      clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr);
+    }
 
     pack.step(o.current_from.empty() ? o.current_a : inverter_current.load(), kTickNs / 1e9);
     send_summary(bus, pack, tick % 12 == 0);
     if (tick % 100 == 0) {
       send_charge_limit(bus, pack);
     }
-    if (o.acu && tick % 12 == 0) {
-      send_acu(bus);
+    if (o.acu) {
+      // Nothing is wrong and the tractive system is always requested, so the ACU precharges at
+      // start and then stays online; its model does the sequence
+      ksu_daq::models::AcuInputs in;
+      in.ts_request = true;
+      in.pack_v = pack_terminal_volts(pack);
+      acu.step(kTickNs / 1e9, in);
+      if (tick % 12 == 0) {
+        send_acu(bus, acu.out());
+      }
     }
     // Every cell frame once per kCellFramesTicks ticks, a few each tick
     const int frames = voltage_groups + temp_groups;
@@ -510,6 +628,9 @@ int main(int argc, char** argv) {
                    bus.failed() > 0 ? fmt::format("; {} frames not sent", bus.failed()) : "");
     }
     ++tick;
+    if (member) {
+      member->ack(*clock_tick, clock_tick->t_ns + uint64_t(kTickNs), bus.sent());
+    }
   }
 
   spdlog::info("{}: stopping", strsignal(sig));

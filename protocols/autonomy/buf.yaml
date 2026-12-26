@@ -1,0 +1,8 @@
+# buf lint (STANDARD) runs in software/autonomy's flake checks
+version: v2
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

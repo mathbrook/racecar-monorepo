@@ -18,22 +18,28 @@ namespace ksu_daq::sim {
 
 struct Plan {
   std::vector<double> s, x, y, heading, k, v, a_target, steer_ff, beta_ff, yaw_ff;
-  double length = 0;  // of the closed loop
+  double length = 0;  // of the closed loop, or the open line
   double lap_time = 0;
+  // A lap (closed), or a line from a start to a stop (open: the DV events' plans, kmslap
+  // export-dv), with where along it the finish is (-1: none given)
+  bool closed = true;
+  double s_finish = -1;
   // follower gains (the plan's follower.gains). lateral: "lqr" (the speed-scheduled LQR below)
   // or "pid" (k_lateral, k_heading, k_yaw), each with the plan's feedforward and the integral
   std::string lateral = "lqr";
   double k_lateral = 0.08, k_heading = 1.0, k_yaw = 0.06;
   double k_lateral_i = 0.05, speed_preview = 0.3, speed_kp = 2, speed_ki = 1, accel_max = 6, brake_max = 16;
-  double peak_torque = 230, max_steering_wheel = 2.0943951023931953, slide_lo = 0.12217304763960307,
+  double steer_preview = 0;  // s of travel the steer feedforward looks ahead (0: the plan's leads)
+  double peak_torque = 240, max_steering_wheel = 2.0943951023931953, slide_lo = 0.12217304763960307,
          slide_hi = 0.20943951023931956;
   // the LQR's gains [speed][ay fraction][e_lat, e_lat_rate, e_head, yaw error], and the
   // lateral acceleration the tires give at each speed
   std::vector<double> lqr_speeds, lqr_fracs, ay_peak_speeds, ay_peak;
   std::vector<std::vector<std::array<double, 4>>> lqr;
 
-  // json_path is the plan's .json; the .csv beside it has the line
-  static std::optional<Plan> load(const std::string& json_path, std::string& error);
+  // json_path is the plan's .json; the .csv beside it has the line. with_line false: only the
+  // follower's gains from the .json, the line left empty (for a stack that plans its own)
+  static std::optional<Plan> load(const std::string& json_path, std::string& error, bool with_line = true);
 };
 
 struct DriverObs {
@@ -54,6 +60,12 @@ class PlanFollower {
 
   DriverCommand operator()(double t, const DriverObs& obs);
 
+  // Follows a new line from here on (a stack planning as it goes): the integrals carry over,
+  // the nearest point is searched again from the line's start
+  void set_plan(Plan plan) {
+    plan_ = std::move(plan);
+    i_ = 0;
+  }
   const Plan& plan() const { return plan_; }
   size_t index() const { return i_; }
   double lateral_error() const { return e_lat_; }

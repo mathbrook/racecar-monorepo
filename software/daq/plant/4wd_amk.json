@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "vehicle": "4wd_amk",
- "generated_by": "kmslap export-plant, python-data-analysis e2296c2, CasADi 3.8.2",
+ "generated_by": "kmslap export-plant, python-data-analysis 0b1e7ce, CasADi 3.8.2",
  "c_file": "car_step_amk.c",
  "function": "car_step_amk",
  "call": "int f(const double** arg, double** res, long long* iw, double* w, int mem); arg = {state, inputs, params}, res = {next_state, outputs}; sizes from f_work(); returns 0 on success. casadi_int = long long",
@@ -447,7 +447,7 @@
    "name": "final_drive",
    "value": 4.18,
    "unit": "1",
-   "meaning": "motor rev / wheel rev: the VCU's GEAR_RATIO (kms-vcu include/parameters.hpp); not measured"
+   "meaning": "motor rev / wheel rev: the VCU's GEAR_RATIO (firmware/vcu/include/parameters.hpp); not measured"
   },
   {
    "index": 6,
@@ -915,5 +915,5 @@
    "hub_cmd_rr"
   ]
  },
- "driver_mapping": "drive(): road wheel steer = steering wheel angle / steer_ratio; brake_torque = brake pedal (0..1) x max_brake_torque; the pedal goes to the VCU, whose pedal map without TC is pedal x 230 N m (the EMRAX peak)"
+ "driver_mapping": "drive(): road wheel steer = steering wheel angle / steer_ratio; brake_torque = brake pedal (0..1) x max_brake_torque; the pedal goes to the VCU, whose pedal map without TC is pedal x 240 N m (MAX_TORQUE_LIMIT_NM, the EMRAX datasheet peak)"
 }

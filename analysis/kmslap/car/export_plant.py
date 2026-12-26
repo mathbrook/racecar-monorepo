@@ -32,11 +32,12 @@ import casadi as ca
 import numpy as np
 
 from kmslap import dirs
-from kmslap.car.drivetrain import VARIANTS, variant
+from kmslap.car.drivetrain import VARIANTS, base_car, variant
 from kmslap.car.params import provenance
 
 CFLAGS = ["-O2", "-ffp-contract=off", "-fPIC", "-shared"]
 BEST_LATERAL = {"ac18": "lqr", "michigan2026": "pid"}
+DV_STEER_PREVIEW = 0.1      # s: the DV plans' steer looks this far ahead (the stack's steering lag)
 HOLD = 10                   # steps each scripted input is held (2 ms at the sim's dt)
 SECONDS = 3.0
 
@@ -222,7 +223,8 @@ def _doc(names, doc):
 def plant_json(name: str, hub_kind: str, params, state0) -> dict:
     from kmslap.car.export import _rev
     from kmslap.models import twotrack
-    pdoc = {**PARAM_DOC, **{k: (provenance(k)["unit"], provenance(k)["note"]) for k in twotrack.CAR_PARAMS}}
+    cls = type(base_car(name))
+    pdoc = {**PARAM_DOC, **{k: (provenance(k, cls)["unit"], provenance(k, cls)["note"]) for k in twotrack.CAR_PARAMS}}
     return {
         "schema": 1, "vehicle": name,
         "generated_by": f"kmslap export-plant, python-data-analysis {_rev()}, CasADi {ca.__version__}",
@@ -248,7 +250,7 @@ def plant_json(name: str, hub_kind: str, params, state0) -> dict:
                         "vcu_to_inverters": ["torque_cmd", "hub_cmd_fl", "hub_cmd_fr", "hub_cmd_rl", "hub_cmd_rr"]},
         "driver_mapping": "drive(): road wheel steer = steering wheel angle / steer_ratio; brake_torque = "
                           "brake pedal (0..1) x max_brake_torque; the pedal goes to the VCU, whose pedal "
-                          "map without TC is pedal x 230 N m (the EMRAX peak)",
+                          "map without TC is pedal x 240 N m (MAX_TORQUE_LIMIT_NM, the EMRAX datasheet peak)",
     }
 
 
@@ -324,8 +326,7 @@ def write_plan(track_name: str, drivetrain: str, grip: float, margin: float, ste
     speed-scheduled LQR gains, so a driver can be built the same way. As kmslap laptime
     plans and drives it: a car with hub motors with regen (the brake pedal's first 0.9
     regen only), at the pack's soc; the rear-drive car without."""
-    from kmslap.car.export import _csv, _rev
-    from kmslap.driving.follower import PathFollower, lateral_lqr_gains, peak_lateral_accel
+    from kmslap.driving.follower import PathFollower
     from kmslap.events import track as T
     from kmslap.events.laptime import plan
     from kmslap.events.laptime import regen_power, regen_wheel_torque
@@ -344,12 +345,29 @@ def write_plan(track_name: str, drivetrain: str, grip: float, margin: float, ste
         kw = dict(regen_travel=0.9, regen_wheel_torque=regen_wheel_torque(car, pol),
                   regen_power=regen_power(car, Pack(PACKS["cosmx600v"]), soc))
     f = PathFollower.for_plan(p, car=car, lateral=lateral, **kw)
-    line = p.line
-    base = out / "plans" / f"{track_name}_{drivetrain}"
+    info = {"grip": grip, "margin_m": margin, "node_step_m": step, "regen": regen, "soc": soc,
+            "lap_time_s": p.lap_time,
+            "converged": bool(p.stats["success"]), "solver": "models/mintime_dt (double-track min-time OCP)",
+            "closed": bool(p.line.closed), "line_length_m": float(p.line.length)}
+    driven = ("ac18 rwd_emrax grip 0.85, margin 0.25, 1 m nodes, LQR: plan 57.64 s, driven flying lap 59.11 s, "
+              "0 cones" if (track_name, drivetrain, grip, margin, step, lateral)
+              == ("ac18", "rwd_emrax", 0.85, 0.25, 1.0, "lqr") else None)
+    paths = plan_files(out / "plans" / f"{track_name}_{drivetrain}", track_name, drivetrain, car, f, p.line, p.v,
+                       p.steer_full, p.beta_full, p.yaw_ff, info, driven)
+    print(f"  plans/{track_name}_{drivetrain}.csv, .json (plan {p.lap_time:.2f} s, converged {p.stats['success']})")
+    return paths
+
+
+def plan_files(base: Path, track_name: str, drivetrain: str, car, f, line, v, steer_ff, beta_ff, yaw_ff,
+               info: dict, driven: str | None = None) -> list[Path]:
+    """A plan's two files, as ksu_daq's PlanFollower reads them: <base>.csv, the line and its
+    speeds and feedforward per point; <base>.json, the plan's settings (info) and the
+    follower's gains, with the speed-scheduled LQR's."""
+    from kmslap.car.export import _csv, _rev
+    from kmslap.driving.follower import lateral_lqr_gains, peak_lateral_accel
     _csv(base.with_suffix(".csv"), ["s", "x", "y", "heading", "curvature", "v", "a_target", "steer_ff",
                                     "beta_ff", "yaw_ff"],
-         zip(line.s, line.x, line.y, line.heading, line.k, p.v, f._a_target, p.steer_full, p.beta_full,
-             p.yaw_ff))
+         zip(line.s, line.x, line.y, line.heading, line.k, v, f._a_target, steer_ff, beta_ff, yaw_ff))
     gains = {k: getattr(f, k) for k in ("steer_preview", "k_lateral", "k_lateral_i", "k_heading", "k_yaw",
                                         "speed_preview", "max_steering_wheel", "speed_kp", "speed_ki",
                                         "accel_max", "brake_max", "peak_torque", "slide_lift", "lateral",
@@ -358,10 +376,7 @@ def write_plan(track_name: str, drivetrain: str, grip: float, margin: float, ste
     doc = {
         "schema": 1, "track": track_name, "drivetrain": drivetrain,
         "generated_by": f"kmslap export-plan, python-data-analysis {_rev()}",
-        "plan": {"grip": grip, "margin_m": margin, "node_step_m": step, "regen": regen, "soc": soc,
-                 "lap_time_s": p.lap_time,
-                 "converged": bool(p.stats["success"]), "solver": "models/mintime_dt (double-track min-time OCP)",
-                 "closed": bool(line.closed), "line_length_m": float(line.length)},
+        "plan": info,
         "columns": {
             "s": "m, arc length along the line", "x": "m, track frame (x east, y north)", "y": "m",
             "heading": "rad, the line's tangent, unwrapped", "curvature": "1/m, + left",
@@ -392,13 +407,101 @@ def write_plan(track_name: str, drivetrain: str, grip: float, margin: float, ste
                             "regen_wheel_torque (less regen_power x r / v at speed) it's regen only, brake = "
                             "regen_travel x brake_t / regen_wheel_torque, past it regen_travel + (1 - regen_travel) "
                             "x the rest / max_brake_torque"},
-        "driven_in_kmslap": "ac18 rwd_emrax grip 0.85, margin 0.25, 1 m nodes, LQR: plan 57.64 s, driven "
-                            "flying lap 59.11 s, 0 cones" if (track_name, drivetrain, grip, margin, step, lateral)
-                            == ("ac18", "rwd_emrax", 0.85, 0.25, 1.0, "lqr") else None,
+        "driven_in_kmslap": driven,
     }
     base.with_suffix(".json").write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"  plans/{base.name}.csv, .json (plan {p.lap_time:.2f} s, converged {p.stats['success']})")
     return [base.with_suffix(".csv"), base.with_suffix(".json")]
+
+
+def dv_track_json(t, origin) -> dict:
+    """A DV track (events/dv_tracks.py) as tracks/<name>.json: track_json's fields, its
+    centerline being the line the car drives from where it's staged (so the plant starts
+    the car there), each cone's colour, and the event's timing lines and stop."""
+    from kmslap.events import dv_tracks as D
+    from kmslap.events import track as T
+    c = t.line
+    nx, ny = T.normals(c)
+    return {"name": t.name, "title": t.name.replace("_", " "), "kind": t.kind, "closed": False,
+            "frame": "x east, y north, m, from origin (lon, lat), WGS84 equirectangular",
+            "origin_lon_lat": list(origin),
+            "centerline": {"x": c.x.tolist(), "y": c.y.tolist(), "s": c.s.tolist(), "heading": c.heading.tolist()},
+            "w_left": t.w_left.tolist(), "w_right": t.w_right.tolist(),
+            "left_edge": {"x": (c.x + t.w_left * nx).tolist(), "y": (c.y + t.w_left * ny).tolist()},
+            "right_edge": {"x": (c.x - t.w_right * nx).tolist(), "y": (c.y - t.w_right * ny).tolist()},
+            "cones": [{"x": k.x, "y": k.y, "color": k.color, "role": k.role,
+                       "side": {"blue": "left", "yellow": "right"}.get(k.color, "")} for k in t.cones],
+            "cone_radius_m": 0.114,
+            "lines": [{"name": ln.name, "a": list(ln.a), "b": list(ln.b), "s": list(ln.s)} for ln in t.lines],
+            "s_finish": t.s_finish, "stop_within_m": t.stop_within,
+            **({"s_ebs_m": t.s_ebs, "ebs_speed_ms": D.EBS_SPEED} if t.s_ebs >= 0 else {}),
+            "note": f"{t.note}. The centerline is the line driven, from where the car's staged to past "
+                    "where it must have stopped; s along it"}
+
+
+def _hub_pedal(car) -> dict:
+    """A hub car's pedal scale, as PathFollower.for_plan has it: full pedal is all its motors'
+    torque, in N m at the wheels / (final_drive x driveline_eff) (the next-gen car's 1 x 1:
+    wheel N m, the VCU's units). {} for the rear-drive car (its 240 N m)."""
+    if not (car.hub_front or car.hub_rear):
+        return {}
+    from kmslap.car.drivetrain import HubMotor
+    n_hub = 2 * car.hub_front + 2 * car.hub_rear
+    wheel = n_hub * HubMotor(car.hub_motor).peak_torque * car.hub_ratio * car.hub_gear_eff
+    return {"peak_torque": wheel / (car.final_drive * car.driveline_eff)}
+
+
+def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
+    """The DV tracks (acceleration, skidpad, an autocross course per seed) and a plan for
+    each: tracks/dv_<event>.json and plans/dv_<event>_<drivetrain>.{csv,json}.
+
+    The plans aren't minimum-time (the solvers want a loop): the line as the track gives
+    it, its speeds from the car's grip (kmslap's speed_profile: from a standstill, braking
+    to a stop halfway into the stop zone), and the feedforward the steady-state
+    single-track car on its tires at those speeds (steady_state_feedforward: the understeer on
+    top of the kinematic L k). The follower's gains are the plans' usual, with its LQR, but its
+    steer looks DV_STEER_PREVIEW ahead: a steady-state steer doesn't lead, as a minimum-time
+    plan's does, and the stack's steering lags (the CAN round trip, the actuator's rate)."""
+    from kmslap.driving.follower import PathFollower, peak_lateral_accel, power_limited_accel, steady_state_feedforward
+    from kmslap.driving.paths import speed_profile
+    from kmslap.events import dv_tracks as D
+    from kmslap.events import track as T
+    car = variant(drivetrain)
+    origin = T.michigan_ac18().origin      # the DV tracks sit at the ac18 course's place on the earth
+    a_lat = grip * peak_lateral_accel(car, v=15.0)
+    tracks = [D.acceleration(car), D.ebs_test(car), D.inspection(car), D.skidpad(car)] + [D.autocross(car, s) for s in seeds]
+    paths = []
+    for t in tracks:
+        p = out / "tracks" / f"{t.name}.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(dv_track_json(t, origin)) + "\n")
+        paths.append(p)
+        if t.kind == "inspection":      # the car doesn't go anywhere: no plan
+            print(f"  {t.name}: tracks/{t.name}.json ({len(t.cones)} cones)")
+            continue
+
+        line = t.line
+        stop_at = t.s_finish + t.stop_within / 2
+        v = speed_profile(line, a_lat, power_limited_accel(car, PathFollower.accel_max), 0.6 * PathFollower.brake_max, v_start=0.0)
+        if t.kind == "ebs-test":
+            v = np.minimum(v, D.EBS_PLAN_SPEED)        # accelerate to 40 km/h and hold it
+        v[line.s >= stop_at] = 0.0
+        for i in range(len(v) - 2, -1, -1):        # brake to that stop
+            v[i] = min(v[i], np.sqrt(v[i + 1] ** 2 + 2 * 0.6 * PathFollower.brake_max * (line.s[i + 1] - line.s[i])))
+        steer_ff, beta_ff, yaw_ff = steady_state_feedforward(car, line.k, v)
+        f = PathFollower(line, speed=v, car=car, lateral="lqr", steer_ff=steer_ff, beta_ff=beta_ff, yaw_ff=yaw_ff,
+                         **_hub_pedal(car),
+                         steer_preview=DV_STEER_PREVIEW, k_lateral=0.08, k_heading=1.0)
+        moving = v > 0.05
+        run_time = float(np.sum(np.diff(line.s)[moving[:-1]] / np.maximum(v[:-1][moving[:-1]], 0.05)))
+        info = {"grip": grip, "regen": False, "soc": 1.0, "lap_time_s": run_time, "converged": True,
+                "solver": "kmslap speed_profile (quasi-steady), steady-state feedforward",
+                "closed": False, "line_length_m": float(line.length), "kind": t.kind,
+                "s_finish": t.s_finish, "s_stop": t.s_stop}
+        paths += plan_files(out / "plans" / f"{t.name}_{drivetrain}", t.name, drivetrain, car, f, line, v,
+                            steer_ff, beta_ff, yaw_ff, info)
+        print(f"  {t.name}: tracks/{t.name}.json, plans/{t.name}_{drivetrain}.csv, .json "
+              f"({len(t.cones)} cones, {line.length:.0f} m driven, about {run_time:.1f} s)")
+    return paths
 
 
 def run(names=None, out: str | None = None):

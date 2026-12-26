@@ -51,17 +51,59 @@ void VCU::tick(uint32_t now) {
   if (updater)
     updater->poll(now);
 
-  // Traction control runs all the time, so its estimates (speed, accel
-  // bias while parked) are ready when the driver is. Only ready to drive
-  // has a torque request for it to work on
-  driver_nm = current_state == READY_TO_DRIVE
-                  ? pedals->get_torque_request(pedals->get_travel(),
-                                               drivetrain->max_request())
-                  : 0.0;
   // The split by axle load needs the car's motion: none if VectorNav's
   // quiet, which leaves it at the static weight
   const bool vn_fresh = in.vn_velocity.fresh(now);
   drivetrain->set_motion(vn_fresh ? vn_speed : 0, vn_fresh ? vn_accel : 0);
+
+  // The Driverless System Status (docs/driverless.md): the board's and the
+  // sim's inputs, plus the stack's command, the TS and whether the car's
+  // stopped (VectorNav's speed; not stopped while it's quiet). Before the
+  // torque: a stack that's gone quiet stops driving this same pass
+  {
+    dv::Inputs dvi = dv_hardware;
+    dvi.stack_alive = in.dv_command.valid(now);
+    dvi.stack_finished =
+        dvi.stack_alive && in.dv_command.msg.dv_mission_finished;
+    dvi.ts_active = current_state == TRACTIVE_SYSTEM_ENERGIZED ||
+                    current_state == TRACTIVE_SYSTEM_ENABLED ||
+                    current_state == READY_TO_DRIVE;
+    dvi.vehicle_ready = current_state == READY_TO_DRIVE;
+    dvi.standstill = vn_fresh && vn_speed < dv::STANDSTILL_SPEED_MS &&
+                     vn_speed > -dv::STANDSTILL_SPEED_MS;
+    dv_out = driverless.step(dvi, now);
+
+    // In Driverless Mode ready to drive is only by Go (DD.3.2.2): a car
+    // that got there by the RTD button before the DSMS went on, or whose Go
+    // is no longer held, goes back to energized. No torque this pass
+    // The same when Go took it there and the Driverless System no longer
+    // holds it, or Driverless Mode ended (the DSMS off, the mission
+    // switched): the RTD button's rules (EV.10.6.2) were never met
+    const bool dv_mode =
+        dv_hardware.dsms_on && dv::driverless(dv_hardware.mission);
+    const bool live = current_state == TRACTIVE_SYSTEM_ENABLED ||
+                      current_state == READY_TO_DRIVE;
+    if (live && (dv_mode ? !dv_out.ready_to_drive : rtd_by_go))
+      leave_ready_to_drive();
+    if (current_state != TRACTIVE_SYSTEM_ENABLED &&
+        current_state != READY_TO_DRIVE)
+      rtd_by_go = false;
+  }
+
+  // Traction control runs all the time, so its estimates (speed, accel
+  // bias while parked) are ready when the driver is. Only ready to drive
+  // has a torque request for it to work on: the pedal's, or in Driverless
+  // Mode the stack's while the Driverless System lets it drive, never the
+  // pedal's (no driver). Either way the same limits, traction control and
+  // the Pi's ceiling follow
+  driver_nm = 0.0;
+  if (current_state == READY_TO_DRIVE) {
+    if (dv_out.stack_drives)
+      driver_nm = dv_torque_request();
+    else if (!dv_hardware.dsms_on)
+      driver_nm = pedals->get_torque_request(pedals->get_travel(),
+                                             drivetrain->max_request());
+  }
 
   // Regen (docs/regen.md), on a car with regen brake travel: the brake
   // pedal's share of the most, in ready to drive only. EV.3.3.3: none at
@@ -96,6 +138,10 @@ void VCU::tick(uint32_t now) {
   // Each of ours when the spec's rate says it's due
   if (out.pi_status.due(now))
     send_pi_status_message();
+  if (out.dv_status.due(now))
+    send_dv_status_message();
+  if (out.dv_actuators.due(now))
+    send_dv_actuators_message();
   if (out.motor_torque.due(now) && drivetrain->count() > 1)
     send_motor_torque_message();
   if (out.status.due(now))
@@ -173,6 +219,7 @@ void VCU::tick(uint32_t now) {
     // try_ts_enabled is just looking for the brake and RTD button
     if (try_ts_enabled()) {
       if (set_state(TRACTIVE_SYSTEM_ENABLED)) {
+        rtd_by_go = dv_hardware.dsms_on && dv::driverless(dv_hardware.mission);
         hal::logln("Entering TRACTIVE_SYSTEM_ENABLED");
         hal::logln("Car is preping to Rip");
       } else {

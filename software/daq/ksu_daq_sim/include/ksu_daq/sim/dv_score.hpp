@@ -1,0 +1,125 @@
+#pragma once
+
+// A driverless run scored as the officials would (FSAE Driverless 2026), from the truth the
+// plant has: where the car is, the track's cones, lines and stop zone (a DV track from kmslap
+// export-dv), and the VCU's Driverless System Status. For big-sim --mission --check.
+//
+//   - Ready within 1 min of staging (DD.3.1.5)
+//   - the time: the starting line to the finish (acceleration, autocross); skidpad's four
+//     laps from the start/stop line, in order, laps 2 and 4 timed (D.10.2.3)
+//   - cones down or out (DOO): any the car's footprint touches
+//   - off course (OC, DD.2.1.2): all four wheels outside the track's edges
+//   - the stop (DD.2.1.3): stopped in the stop zone past the finish, and Finished within 30 s
+//     of stopping; otherwise an unsafe stop
+//
+// The EBS test (DI.2.2) is scored on its own terms: 40 km/h reached within 20 m of staging, the
+// remote stop pressed (the plant decides when: ebs_stop_due), stopped within 8.5 m of where it was
+// pressed, and ended in Emergency. DO.1.1: the remote stop opening the shutdown circuit is
+// Emergency, never Finished.
+//
+// The inspection (DO.1.3) goes nowhere: Finished 25-30 s after Go, the steering swept both ways
+// and the drivetrain turning slowly while the car stays put (observe() gives it the steering
+// and the wheels).
+//
+// A run passes when it's Finished (the EBS test: Emergency) with none of these wrong and no
+// cones down.
+
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "ksu_daq/sim/track.hpp"
+
+namespace ksu_daq::sim {
+
+// The VCU's Driverless System Status (vcu_dv_status's vcu_dv_state)
+enum class DvStatus { kOff = 0, kReady = 1, kDriving = 2, kEmergency = 3, kFinished = 4 };
+
+struct DvScoreResult {
+  std::optional<double> ready_after_s;  // staging to Ready
+  std::optional<double> run_time_s;     // start to finish (skidpad: the timed laps' mean)
+  std::vector<double> lap_times_s;      // skidpad: its four laps
+  std::set<size_t> cones;               // down or out, by index in the track's cones
+  std::optional<double> off_course_at_s;  // along the line, the first time
+  std::optional<double> stopped_at_m;   // along the line, past the finish
+  std::optional<double> finished_after_stop_s;
+  std::optional<double> reached_ebs_speed_at_m;  // ebs-test: along the line, first at 40 km/h
+  std::optional<double> stop_pressed_at_m;        // ebs-test: along the line
+  // inspection: Go (Driving) to Finished, the front wheels' angle either way and its zero
+  // crossings while Driving, the drivetrain's fastest wheel speed, and how far the car strayed
+  std::optional<double> go_to_finished_s;
+  double steer_min_deg = 0, steer_max_deg = 0;
+  int steer_crossings = 0;
+  double wheel_speed_peak_ms = 0;
+  double moved_m = 0;
+  DvStatus final_status = DvStatus::kOff;
+  std::vector<std::string> failures;
+  bool passed() const { return failures.empty(); }
+};
+
+class DvScore {
+ public:
+  // half_length, half_width: the car's footprint for cones; wheel_half_track: its wheels'
+  // offset from the centre, for off course
+  DvScore(const Track& track, double half_length = 1.4, double half_width = 0.7,
+          double wheel_half_track = 0.61);
+
+  // Every step of the run: the time since staging, the car's pose and speed, the VCU's status
+  void step(double t, double x, double y, double psi, double speed, DvStatus status);
+
+  // The run's over: Finished or Emergency for a while, or no Finished within 30 s of
+  // stopping, or not Ready within the minute
+  bool done() const { return done_; }
+  // The result so far (and its failures, once done)
+  DvScoreResult result() const;
+
+  double along() const { return s_; }  // m along the line, where the car is
+
+  // ebs-test: the remote stop is due: Driving, past the 20 m and at 40 km/h, and not yet
+  // pressed. The plant then presses Stop and says so
+  bool ebs_stop_due() const;
+  void stop_pressed();
+
+  // inspection: before each step, the front wheels' angle (deg) and the drivetrain's wheel speed
+  // (m/s at the tire), which the track and the VCU's status can't show
+  void observe(double steer_deg, double wheel_speed_ms);
+
+  static constexpr double kReadyWithinS = 60;     // DD.3.1.5
+  static constexpr double kFinishedWithinS = 30;  // DD.2.1.3 b
+  static constexpr double kStoppedBelow = 0.1;    // m/s
+  // The inspection: Finished this long after Go (DO.1.3.2); the steering swept at least this far
+  // either way, in at least this many crossings; the drivetrain turning between these (the rules
+  // say slowly, with no figure) with the car staying within kStaysWithinM
+  static constexpr double kInspectionMinS = 25, kInspectionMaxS = 30;
+  static constexpr double kSweepDeg = 15, kSweepSide = 5;  // a side counts past kSweepSide
+  static constexpr int kSweepCrossings = 4;
+  static constexpr double kWheelsMinMs = 0.1, kWheelsSlowMs = 2.0;
+  static constexpr double kStaysWithinM = 0.1;
+  static constexpr double kSettleS = 1;          // Finished or Emergency this long: the end
+
+ private:
+  void cross_lines(double t, double s_after);
+
+  const Track& track_;
+  double half_length_, half_width_, wheel_half_track_;
+  size_t i_ = 0;     // the nearest centerline point, searching forward
+  double s_ = 0;     // ...and how far along that is
+  std::vector<double> crossings_t_;  // each timing-line crossing, in order along the line
+  std::vector<double> crossings_s_;
+  size_t next_crossing_ = 0;
+  std::optional<double> stopped_t_;
+  std::optional<double> stop_pressed_s_;
+  double speed_ = 0;
+  DvStatus status_ = DvStatus::kOff;
+  double steer_deg_ = 0, wheel_speed_ms_ = 0;  // observe()
+  int steer_side_ = 0;                         // the side the steering last swung past kSweepSide
+  std::optional<double> go_t_, finished_t_, x0_, y0_;
+  double settled_since_ = -1;
+  DvStatus last_status_ = DvStatus::kOff;
+  bool done_ = false;
+  double t_ = 0;
+  DvScoreResult r_;
+};
+
+}  // namespace ksu_daq::sim

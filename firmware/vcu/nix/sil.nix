@@ -4,7 +4,7 @@
 # sil`, built with plain gcc so it builds in the Nix sandbox:
 #
 #   nix build .#sil && ./result/bin/vcu-sil --healthy-ts
-#   nix build .#sil-4wd_dti
+#   nix build .#sil-4wd_dti      # or .#sil-ng_4wd_dti
 #
 # Its OTA key is the dev key (keys/ota-dev.pub), as `pio run -e sil` has it.
 # codec: protocols/can's `nix build .#codec`, every car's CAN codec (header-only).
@@ -15,6 +15,7 @@ let
   define = {
     rwd_emrax = "VEHICLE_RWD_EMRAX";
     "4wd_dti" = "VEHICLE_4WD_DTI";
+    ng_4wd_dti = "VEHICLE_NG_4WD_DTI";
   }.${vehicle};
   car = "${codec}/${vehicle}";
 
@@ -26,15 +27,16 @@ stdenv.mkDerivation {
   pname = "vcu-sil-${vehicle}";
   version = "0";
 
-  # Rooted at firmware/ so lib/ksu-fw-common, a symlink to ../../common,
-  # resolves inside the source
+  # Rooted at the repo so lib/ksu-fw-common, a symlink to ../../common,
+  # and lib/ksu_devices, one to sim/devices, resolve inside the source
   src = lib.fileset.toSource {
-    root = ../..;
+    root = ../../..;
     fileset = lib.fileset.unions [
       ../include ../src ../sil ../lib ../keys/ota-dev.pub ../../common
+      ../../../sim/devices
     ];
   };
-  sourceRoot = "source/vcu";
+  sourceRoot = "source/firmware/vcu";
 
   buildPhase = ''
     runHook preBuild
@@ -50,9 +52,12 @@ stdenv.mkDerivation {
       -D${define} -DVCU_OTA_PUBLIC_KEY=$key
       -Iinclude -Isrc -I${car} -I${codec}/include
       ${lib.concatMapStringsSep " " (l: "-Ilib/${l}") libs}
+      -Ilib/ksu_devices/include
     )
 
-    sources=(src/*.cpp sil/sil_main.cpp)
+    # sim/devices (lib/ksu_devices): the models the SIL shares with the virtual car; its
+    # library.json says which sources PlatformIO takes
+    sources=(src/*.cpp sil/sil_main.cpp lib/ksu_devices/src/cascadia_cm.cpp lib/ksu_devices/src/acu.cpp)
     for l in ${lib.concatStringsSep " " libs}; do
       sources+=(lib/$l/*.c lib/$l/*.cpp)
     done

@@ -15,6 +15,7 @@ commit.
 | `sim/` | **The big sim**: the VCU's firmware driving the virtual car, autodrive laps, CI's lap check | [README](sim/README.md) |
 | `analysis/` | kmslap: vehicle models, lap time optimisation, accel, log analysis; exports the plant and plans the sim runs | [README](analysis/README.md) |
 | `hardware/vcu/` | The VCU's Altium project (rev5), in Git LFS | |
+| `hardware/vehicle-computer/` | The next car's computer board (STM32H7 MCU + CM5 + Orin NX + BSPD): design and KiCad 10 project | [DESIGN](hardware/vehicle-computer/DESIGN.md) |
 
 What's open is in [BACKLOG.md](BACKLOG.md).
 

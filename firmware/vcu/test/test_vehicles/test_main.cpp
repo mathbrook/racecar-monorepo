@@ -11,11 +11,12 @@
 
 using namespace vehicle;
 
-TEST_CASE("the five vehicles, named as in kmslap and ksu-ms-dbc") {
+TEST_CASE("the seven vehicles, named as in kmslap and ksu-ms-dbc") {
   const char *names[] = {"rwd_emrax", "awd_emrax_dti", "awd_emrax_amk",
-                         "4wd_dti", "4wd_amk"};
-  REQUIRE(sizeof ALL / sizeof ALL[0] == 5);
-  for (size_t i = 0; i < 5; i++)
+                         "4wd_dti",   "4wd_amk",       "ng_4wd_dti",
+                         "ng_4wd_amk"};
+  REQUIRE(sizeof ALL / sizeof ALL[0] == 7);
+  for (size_t i = 0; i < 7; i++)
     CHECK(std::string(ALL[i].name) == names[i]);
 }
 
@@ -99,6 +100,6 @@ TEST_CASE("a hub motor's torque curve is kmslap's: peak torque to peak power, "
   CHECK(motors::max_torque_nm(m, -15000) == doctest::Approx(35000 / omega));
   CHECK(motors::max_torque_nm(m, 20000) == 0);
   CHECK(motors::max_torque_nm(m, 25000) == 0);
-  // The EMRAX's 100 kW is over its 230 N m until past 4150 rpm
-  CHECK(motors::max_torque_nm(motors::EMRAX_228_HV, 4000) == 230.0);
+  // The EMRAX's 100 kW is over its 240 N m until past 3980 rpm
+  CHECK(motors::max_torque_nm(motors::EMRAX_228_HV, 3500) == 240.0);
 }

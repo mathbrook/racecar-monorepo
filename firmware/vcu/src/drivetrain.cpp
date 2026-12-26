@@ -74,7 +74,7 @@ bool Drivetrain::any_enabled() {
 
 double Drivetrain::torque_limit_for(size_t i) const {
   // The Cascadia's has always been MAX_TORQUE_LIMIT_NM (the EMRAX's
-  // datasheet says 230); the hub motors' is their peak
+  // datasheet says 240 for a few seconds); the hub motors' is their peak
   return drives[i].inverter == InverterKind::CASCADIA_PM100
              ? MAX_TORQUE_LIMIT_NM
              : drives[i].motor->peak_torque_nm;

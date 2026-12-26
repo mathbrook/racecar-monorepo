@@ -26,6 +26,10 @@ remote_app = typer.Typer(no_args_is_help=True, help="Run jobs on another machine
 cluster_app = typer.Typer(no_args_is_help=True, help="Spread jobs over machines (ops.cluster).")
 app.add_typer(remote_app, name="remote")
 app.add_typer(cluster_app, name="cluster")
+from kmslap.accumulator.cli import app as _accumulator_app  # noqa: E402  light: typer only
+app.add_typer(_accumulator_app, name="accumulator")
+from kmslap.chassis.cli import app as _chassis_app  # noqa: E402  light: typer only
+app.add_typer(_chassis_app, name="chassis")
 
 Out = Annotated[Optional[str], typer.Option(help="where to write (default: out/<command>/ in the repo)")]
 
@@ -69,7 +73,7 @@ class TrackName(str, Enum):
 
 # car/drivetrain.VARIANTS and vcu/torque_control.MODES, here so the CLI stays light
 Drivetrain = Enum("Drivetrain", {k: k for k in ("rwd_emrax", "awd_emrax_dti", "awd_emrax_amk", "4wd_dti",
-                                                "4wd_amk")}, type=str)
+                                                "4wd_amk", "ng_4wd_dti", "ng_4wd_amk")}, type=str)
 TorqueMode = Enum("TorqueMode", {k: k for k in ("fixed", "load", "yaw", "qp", "qp_lc")}, type=str)
 
 
@@ -334,6 +338,20 @@ def export_plan(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
                lateral.value if lateral else None, soc)
 
 
+@app.command("export-dv")
+def export_dv(seed: Annotated[Optional[list[int]], typer.Option("--seed", help="an autocross course per seed "
+                                                                 "(repeatable; default 1, 2, 3)")] = None,
+              drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
+              grip: Annotated[float, typer.Option(help="the plans' fraction of the tires' grip")] = 0.7,
+              out: Out = None):
+    """The FSAE Driverless tracks for ksu_daq's plant and the stack's driver: acceleration
+    and skidpad from the rules' layouts, the EBS test, generated autocross courses, each with its cones
+    coloured and a plan to drive it (tracks/dv_*.json, plans/dv_*_<drivetrain>.{csv,json})."""
+    from pathlib import Path
+    from kmslap.car.export_plant import write_dv
+    write_dv(seed or [1, 2, 3], drivetrain.value, grip, Path(_into(dirs.out("export-dv", out))))
+
+
 @app.command("torque-bench")
 def torque_bench(car: Annotated[list[Drivetrain], typer.Option("--car", "-c", help="variants (repeatable)")] = [],
                  mode: Annotated[list[TorqueMode], typer.Option("--mode", "-m", help="modes (repeatable)")] = [],
@@ -377,6 +395,13 @@ def dyno(out: Out = None):
     """Dyno pulls vs the inverter logs and the motor model (validation.dyno)."""
     from kmslap.validation.dyno import run_all
     run_all(_into(dirs.out("dyno", out)))
+
+
+@app.command()
+def overpeak(out: Out = None):
+    """Commands above the old 230 N m peak in the dyno logs vs the plant's model (validation.overpeak)."""
+    from kmslap.validation.overpeak import run_all
+    run_all(_into(dirs.out("overpeak", out)))
 
 
 @app.command()

@@ -3,13 +3,23 @@
 // (vcu_pi_status). A process of its own, apart from the logger, so a stuck logger can't
 // starve it (kms-vcu docs/pi-supervisor.md).
 //
-// For now the controller is the simplest one that exercises the whole path: a fixed ceiling,
-// asking for control throughout. The default, 240 Nm, is the VCU's own MAX_TORQUE_LIMIT_NM,
-// so it takes no torque away. A real controller (kms-vcu lib/vcu_control, or kmslap's) would
-// work from the status the reader keeps and go in the control loop.
+// Four controllers, --controller:
+//   slip   slip-based traction control: kmslap's controller, the VCU's own lib/vcu_control,
+//          from what the DAQ bus carries (ksu_daq/control/slip_controller.hpp). The ceiling is its
+//          torque while it takes some away, else the maximum
+//   fixed  (default) one ceiling for the whole run (--ceiling, default 240 Nm, the VCU's own
+//          MAX_TORQUE_LIMIT_NM, so it takes no torque away): the simplest that exercises the path
+//   qp, yaw  the hub motor cars: torque vectoring, each hub motor's torque on
+//          pi_motor_torque_command (0x011) instead of a ceiling: kmslap's qp allocation or its
+//          yaw rate control (ksu_daq/control/hub_torque_controller.hpp)
 #include "ksu_daq/comms/socket_can.hpp"
+#include "ksu_daq/control/hub_torque_controller.hpp"
 #include "ksu_daq/control/pi_command.hpp"
+#include "ksu_daq/control/slip_controller.hpp"
 #include "ksu_daq/core/signals.hpp"
+#include "ksu_daq/models/vehicle_params.hpp"
+
+#include "ksu_autonomy/lockstep.hpp"
 
 #include <spdlog/spdlog.h>
 
@@ -19,11 +29,15 @@
 #include <sys/mman.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,24 +50,54 @@ using ksu_daq::comms::SocketCanReader;
 using ksu_daq::comms::SocketCanSender;
 using namespace ksu_daq::control;
 
+enum class Controller { kFixed, kSlip, kQp, kYaw };
+
 struct Options {
   std::string interface = "can0";
+  Controller controller = Controller::kFixed;
+  bool slip = false;  // --controller slip
+  std::string params = std::string(KSU_DAQ_SHARE_DIR) + "/vehicle_params/" KSU_VEHICLE ".toml";
+  // qp, yaw: the hub motor and the tyre (vehicle_params/torque_control/<vehicle>.toml)
+  std::string calibration = std::string(KSU_DAQ_SHARE_DIR) + "/vehicle_params/torque_control/" KSU_VEHICLE ".toml";
+  std::optional<HubTorqueController::Steering> steering;  // --steer-center and --steer-rad-per-count
+  double steer_center = 2048;
+  double steer_rad_per_count = 0;
   double ceiling_nm = 240;
+  bool ceiling_given = false;  // --ceiling: only the fixed controller takes it
   bool engage = true;
   unsigned rate_hz = 100;
   int rt_priority = 0;
+  std::string summary_file;  // --summary: where the end-of-run summary also goes
   std::chrono::seconds stats_interval{60};
+  // With --clock NAME: a member of the sim's clock in lockstep (software/autonomy lockstep.hpp), on
+  // the stack's transport
+  std::string clock;
+  ksu_autonomy::SessionOptions transport;
 };
 
 void usage(const char* program, std::ostream& out) {
   out << "Usage: " << program << " [options]\n"
       << "\n"
       << "  -c, --can-interface NAME   the DAQ bus (default can0)\n"
-      << "      --ceiling NM           torque ceiling to send (default 240, the VCU's maximum)\n"
+      << "      --controller NAME      fixed (default): the same ceiling throughout, --ceiling;\n"
+      << "                             slip: traction control on the slip it sees on the bus;\n"
+      << "                             qp or yaw (hub motor cars): torque vectoring, each motor's torque\n"
+      << "      --params FILE          slip, qp, yaw: the vehicle's parameters (default vehicle_params/" KSU_VEHICLE ".toml)\n"
+      << "      --calibration FILE     qp, yaw: the hub motor and tyre (default\n"
+      << "                             vehicle_params/torque_control/" KSU_VEHICLE ".toml)\n"
+      << "      --steer-center COUNTS  qp, yaw: the steering pot's raw count straight ahead (default 2048)\n"
+      << "      --steer-rad-per-count X  ...and road wheel radians per count, + left. Without it the pot isn't\n"
+      << "                             used: the steer is the stack's only (dv_drive_command)\n"
+      << "      --ceiling NM           fixed: the ceiling to send (default 240, the VCU's maximum)\n"
       << "      --no-engage            send frames without asking for control\n"
       << "      --rate HZ              frames per second (default 100; the VCU falls back after 30 ms)\n"
       << "      --rt-priority N        run the control loop SCHED_FIFO at this priority (1-99)\n"
+      << "      --summary FILE         also write the end-of-run summary here (key=value lines), for a run whose\n"
+      << "                             log is cut off as it stops (sim/big-sim.nix)\n"
       << "  -s, --stats-interval SEC   seconds between log lines with counts (default 60, 0 = off)\n"
+      << "      --clock NAME           step on the sim's clock in lockstep as member NAME, not the wall clock\n"
+      << "                             (sim/AUTONOMY.md \"The clock\"); the clock's transport: --run NAME,\n"
+      << "                             --connect LOC, --listen LOC, --no-scout\n"
       << "  -h, --help                 show this help\n";
 }
 
@@ -64,16 +108,28 @@ bool parse(const char* text, T& out) {
   return err == std::errc() && end == view.data() + view.size();
 }
 
-enum Long { Ceiling = 1000, NoEngage, Rate, RtPriority };
+enum Long { Ceiling = 1000, ControllerOpt, ParamsOpt, NoEngage, Rate, RtPriority, ClockOpt, RunOpt, ConnectOpt,
+            ListenOpt, NoScoutOpt, CalibrationOpt, SteerCenterOpt, SteerScaleOpt, SummaryOpt };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
     {"can-interface", required_argument, nullptr, 'c'},
     {"ceiling", required_argument, nullptr, Ceiling},
+    {"controller", required_argument, nullptr, ControllerOpt},
+    {"params", required_argument, nullptr, ParamsOpt},
+    {"calibration", required_argument, nullptr, CalibrationOpt},
+    {"steer-center", required_argument, nullptr, SteerCenterOpt},
+    {"steer-rad-per-count", required_argument, nullptr, SteerScaleOpt},
     {"no-engage", no_argument, nullptr, NoEngage},
     {"rate", required_argument, nullptr, Rate},
     {"rt-priority", required_argument, nullptr, RtPriority},
+    {"summary", required_argument, nullptr, SummaryOpt},
     {"stats-interval", required_argument, nullptr, 's'},
+    {"clock", required_argument, nullptr, ClockOpt},
+    {"run", required_argument, nullptr, RunOpt},
+    {"connect", required_argument, nullptr, ConnectOpt},
+    {"listen", required_argument, nullptr, ListenOpt},
+    {"no-scout", no_argument, nullptr, NoScoutOpt},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0},
   };
@@ -91,8 +147,42 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         o.interface = optarg;
         break;
       case Ceiling:
+        o.ceiling_given = true;
         if (!parse(optarg, o.ceiling_nm) || o.ceiling_nm < 0 || o.ceiling_nm > 6553.5) {
           return fail("--ceiling takes newton-meters, 0 to 6553.5");
+        }
+        break;
+      case ControllerOpt: {
+        const std::string_view name(optarg);
+        if (name == "slip") {
+          o.controller = Controller::kSlip;
+        } else if (name == "fixed") {
+          o.controller = Controller::kFixed;
+        } else if (name == "qp") {
+          o.controller = Controller::kQp;
+        } else if (name == "yaw") {
+          o.controller = Controller::kYaw;
+        } else {
+          return fail("--controller takes fixed, slip, qp or yaw");
+        }
+        o.slip = o.controller == Controller::kSlip;
+        break;
+      }
+      case ParamsOpt:
+        o.params = optarg;
+        break;
+      case CalibrationOpt:
+        o.calibration = optarg;
+        break;
+      case SteerCenterOpt:
+        if (!parse(optarg, o.steer_center) || !(o.steer_center >= 0 && o.steer_center <= 65535)) {
+          return fail("--steer-center takes the pot's raw count, 0 to 65535");
+        }
+        break;
+      case SteerScaleOpt:
+        if (!parse(optarg, o.steer_rad_per_count) || !std::isfinite(o.steer_rad_per_count) ||
+            o.steer_rad_per_count == 0) {
+          return fail("--steer-rad-per-count takes road wheel radians per count, not 0");
         }
         break;
       case NoEngage:
@@ -102,6 +192,9 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         if (!parse(optarg, o.rate_hz) || o.rate_hz < 1 || o.rate_hz > 1000) {
           return fail("--rate takes 1 to 1000 Hz");
         }
+        break;
+      case SummaryOpt:
+        o.summary_file = optarg;
         break;
       case RtPriority:
         if (!parse(optarg, o.rt_priority) || o.rt_priority < 1 || o.rt_priority > 99) {
@@ -116,6 +209,21 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         o.stats_interval = std::chrono::seconds(seconds);
         break;
       }
+      case ClockOpt:
+        o.clock = optarg;
+        break;
+      case RunOpt:
+        o.transport.run = optarg;
+        break;
+      case ConnectOpt:
+        o.transport.connect.emplace_back(optarg);
+        break;
+      case ListenOpt:
+        o.transport.listen.emplace_back(optarg);
+        break;
+      case NoScoutOpt:
+        o.transport.scout = false;
+        break;
       case 'h':
         usage(argv[0], std::cout);
         exit_code = 0;
@@ -129,14 +237,26 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   if (optind < argc) {
     return fail(std::string("unexpected argument '") + argv[optind] + "'");
   }
+  if (o.steer_rad_per_count != 0) {
+    o.steering = HubTorqueController::Steering{o.steer_center, o.steer_rad_per_count};
+  }
   return o;
 }
 
+// With --clock, the sim's time (its tick's) stands in for the monotonic clock: set by the control loop
+std::atomic<int64_t> g_sim_ns{-1};
+
 int64_t monotonic_ns() {
+  if (const int64_t sim = g_sim_ns.load(std::memory_order_relaxed); sim >= 0) {
+    return sim;
+  }
   timespec ts{};
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return int64_t{ts.tv_sec} * 1'000'000'000 + ts.tv_nsec;
 }
+
+// For the controller's freshness checks: wraps every 71 minutes, which the unsigned differences take in stride
+uint32_t now_us() { return static_cast<uint32_t>(monotonic_ns() / 1'000); }
 
 timespec to_timespec(int64_t ns) {
   return {static_cast<time_t>(ns / 1'000'000'000), static_cast<long>(ns % 1'000'000'000)};
@@ -152,9 +272,78 @@ int main(int argc, char** argv) {
   if (!options) {
     return exit_code;
   }
-  const Options o = *options;
-  spdlog::info("ksu_daq_control on {}: ceiling {} Nm, {}, {} Hz", o.interface, o.ceiling_nm,
-               o.engage ? "asking for control" : "not asking for control", o.rate_hz);
+  Options o = *options;
+  // The slip controller's car model, from the vehicle's parameters. The reader's thread feeds it and the
+  // control loop steps it, with no lock between them: the SCHED_FIFO loop never waits for the reader
+  std::unique_ptr<SlipController> slip;
+  if (o.slip) {
+    std::string error;
+    const auto params = ksu_daq::models::VehicleParams::load(o.params, error);
+    if (params) {
+      slip = SlipController::create(*params, 1'000'000 / o.rate_hz, error);
+    }
+    if (!slip) {
+      spdlog::critical("--controller slip: {}", error);
+      return 1;
+    }
+    if (o.ceiling_given) {
+      spdlog::warn("--ceiling {} is ignored by --controller slip (the ceiling is the controller's, or the VCU's maximum)",
+                   o.ceiling_nm);
+    }
+    if (!SlipController::sees_motor()) {
+      // A hub car: the VCU takes the ceiling as all the wheels' torque, so the EMRAX's 240 N m
+      // would cap the four hubs together at a quarter of what they make
+      spdlog::warn("this build's CAN has no inverter motor speed (M165), a hub car: --controller slip can't "
+                   "control, and its {} Nm ceiling would cap all the wheels' torque, so it doesn't ask for "
+                   "control (the VCU drives alone)",
+                   SlipController::kMaxCeilingNm);
+      o.engage = false;
+    }
+    spdlog::info("ksu_daq_control on {}: slip control ({}), {}, {} Hz", o.interface, o.params,
+                 o.engage ? "asking for control" : "not asking for control", o.rate_hz);
+  }
+  // Torque vectoring (the hub motor cars): the same, fed by the reader and stepped by the control loop
+  std::unique_ptr<HubTorqueController> hub;
+  const bool vectoring = o.controller == Controller::kQp || o.controller == Controller::kYaw;
+  if (vectoring) {
+    std::string error;
+    std::optional<TorqueCar> car;
+    const auto params = ksu_daq::models::VehicleParams::load(o.params, error);
+    const auto calibration =
+      params ? ksu_daq::models::VehicleParams::load(o.calibration, error) : std::nullopt;
+    if (calibration) {
+      car = TorqueCar::from(*params, *calibration, error);
+    }
+    if (car) {
+      HubTorqueController::Options options;
+      options.mode = o.controller == Controller::kQp ? TorqueVectoring::Mode::kQp : TorqueVectoring::Mode::kYaw;
+      options.period_us = 1'000'000 / o.rate_hz;
+      options.steering = o.steering;
+      hub = HubTorqueController::create(*car, options);
+    }
+    if (!hub) {
+      spdlog::critical("--controller {}: {}", o.controller == Controller::kQp ? "qp" : "yaw",
+                       error.empty() ? "not a hub motor car" : error);
+      return 1;
+    }
+    if (o.ceiling_given) {
+      spdlog::warn("--ceiling {} is ignored by torque vectoring (it sends each motor's torque)", o.ceiling_nm);
+    }
+    spdlog::info("ksu_daq_control on {}: torque vectoring, {} ({}, {}), steer from {}, {}, {} Hz", o.interface,
+                 o.controller == Controller::kQp ? "qp allocation" : "yaw rate control", o.params, o.calibration,
+                 o.steering ? "the stack or the pot" : "the stack only",
+                 o.engage ? "asking for control" : "not asking for control", o.rate_hz);
+  } else if (!o.slip) {
+    if (!SlipController::sees_motor()) {
+      // A hub car: one ceiling over all four wheels is the EMRAX's way (its 240 N m would cap
+      // them together); torque vectoring (qp, yaw) is the hub cars' controller
+      spdlog::warn("a hub car (no M165): --controller fixed doesn't ask for control (the VCU drives alone); "
+                   "--controller qp or yaw controls the hub motors");
+      o.engage = false;
+    }
+    spdlog::info("ksu_daq_control on {}: fixed ceiling {} Nm, {}, {} Hz", o.interface, o.ceiling_nm,
+                 o.engage ? "asking for control" : "not asking for control", o.rate_hz);
+  }
 
   if (o.rt_priority > 0 && mlockall(MCL_CURRENT | MCL_FUTURE) != 0) {
     spdlog::warn("can't lock memory ({}): page faults may delay the control loop", std::strerror(errno));
@@ -165,6 +354,12 @@ int main(int argc, char** argv) {
   std::atomic<uint64_t> status_raw{0};
   std::atomic<uint64_t> status_frames{0};
   SocketCanReader reader(o.interface, [&](const CanFrame& frame) {
+    if (slip && !frame.extended && SlipController::wants(frame.id)) {
+      slip->on_frame(frame.id, frame.data.data(), frame.len, now_us());
+    }
+    if (hub && !frame.extended && HubTorqueController::wants(frame.id)) {
+      hub->on_frame(frame.id, frame.data.data(), frame.len, now_us());
+    }
     if (!frame.extended && frame.id == vcu_pi_status_id() && frame.len == 8) {
       uint64_t raw = 0;
       std::memcpy(&raw, frame.data.data(), sizeof(raw));
@@ -174,9 +369,44 @@ int main(int argc, char** argv) {
   });
 
   SocketCanSender sender(o.interface);
+  // With --clock: a member of the sim's clock. The control loop takes every tick (the reader drained
+  // on it, at its time) and sends at its rate in the sim's time
+  std::unique_ptr<ksu_autonomy::Session> session;
+  std::unique_ptr<ksu_autonomy::lockstep::Member> member;
+  if (!o.clock.empty()) {
+    auto transport = o.transport;
+    transport.lossless = true;
+    try {
+      session = std::make_unique<ksu_autonomy::Session>(transport);
+      member = std::make_unique<ksu_autonomy::lockstep::Member>(*session, o.clock);
+    } catch (const std::exception& e) {
+      spdlog::critical("--clock {}: {}", o.clock, e.what());
+      return 1;
+    }
+    reader.open();
+    member->join();
+    spdlog::info("on the sim's clock under {}, as {}", session->prefix(), o.clock);
+  }
   std::atomic<int> sched_error{-1};  // -1 until the loop has set itself up
   std::atomic<int64_t> max_late_ns{0};
   std::atomic<uint64_t> overruns{0};
+  // What the controller did, for the summary: the control loop's own until it's joined
+  struct Summary {
+    uint64_t sent = 0;
+    double peak_slip = 0, min_ceiling_nm = SlipController::kMaxCeilingNm;
+    // Torque vectoring: steps it asked for control in, with a yaw rate target, and the largest yaw
+    // rate error (rad/s) and QP iterations in them
+    uint64_t engaged = 0, targeted = 0, not_optimal = 0;
+    double peak_yaw_error = 0, sum_sq_yaw_error = 0;
+    int most_iterations = 0;
+  } summary;
+  // ...and for the log while it is taking torque away
+  std::atomic<uint64_t> reducing{0};
+  std::atomic<uint8_t> reasons{0};  // why it isn't controlling, for the log (SlipController::Reason)
+  std::atomic<float> last_ceiling_nm{0}, last_slip{0};
+  // Torque vectoring, for the log: the latest step's
+  std::atomic<float> last_yaw_rate{0}, last_yaw_ref{0}, last_yaw_moment{0};
+  std::atomic<bool> last_has_steer{false};
 
   std::jthread control([&](std::stop_token stop) {
     if (o.rt_priority > 0) {
@@ -189,15 +419,48 @@ int main(int argc, char** argv) {
 
     const int64_t period = 1'000'000'000 / o.rate_hz;
     uint8_t counter = 0;
+    double ceiling_nm = o.ceiling_nm;
+    std::array<double, 4> motor_nm{};  // torque vectoring: each hub motor's
     const auto send = [&](bool engage) {
-      const auto data = pi_torque_command(o.ceiling_nm, engage, counter);
+      // Torque vectoring sends each motor's torque, the others the ceiling
+      const auto data = hub ? pi_motor_torque_command(motor_nm, engage, counter)
+                            : pi_torque_command(ceiling_nm, engage, counter);
+      const uint32_t id = hub ? pi_motor_torque_command_id() : pi_torque_command_id();
       // Only a frame that went out moves the counter on, so the VCU sees it step by 1
-      if (sender.send(pi_torque_command_id(), false, data.data(), data.size())) {
+      if (sender.send(id, false, data.data(), data.size())) {
         ++counter;
       }
     };
+    bool engage = o.engage;
 
     int64_t next = monotonic_ns();
+    // Lockstep: each tick acked once its step is done (the next wait), and the reader drained on
+    // each; back when the sim's time reaches the next period. False once stopped
+    std::optional<ksu_autonomy::lockstep::Tick> tick;
+    bool first = true;
+    const auto wait_for_tick = [&](std::stop_token& stop) {
+      for (;;) {
+        if (tick) {
+          member->ack(*tick, tick->t_ns + 1'000'000, {{o.interface, sender.sent()}});
+          tick.reset();
+        }
+        if (stop.stop_requested()) {
+          return false;
+        }
+        tick = member->next(std::chrono::milliseconds(100));
+        if (!tick) {
+          continue;
+        }
+        g_sim_ns.store(int64_t(tick->t_ns));
+        const auto it = tick->frames.find(o.interface);
+        reader.drain(it == tick->frames.end() ? 0 : it->second);
+        if (first || int64_t(tick->t_ns) >= next) {
+          next = (first ? int64_t(tick->t_ns) : next) + period;
+          first = false;
+          return true;
+        }
+      }
+    };
     const auto wait_for_period = [&] {
       next += period;
       const timespec wake = to_timespec(next);
@@ -215,18 +478,63 @@ int main(int argc, char** argv) {
     };
 
     while (!stop.stop_requested()) {
-      wait_for_period();
-      send(o.engage);
+      if (member) {
+        if (!wait_for_tick(stop)) {
+          return;  // the sim's over: no hand-back on a clock that's gone
+        }
+      } else {
+        wait_for_period();
+      }
+      if (slip) {
+        const SlipController::Result r = slip->step(now_us());
+        reasons.store(r.reasons, std::memory_order_relaxed);
+        ceiling_nm = r.ceiling_nm;
+        ++summary.sent;
+        if (r.reducing) {
+          reducing.fetch_add(1, std::memory_order_relaxed);
+          last_ceiling_nm.store(float(r.ceiling_nm), std::memory_order_relaxed);
+          last_slip.store(r.slip, std::memory_order_relaxed);
+        }
+        summary.peak_slip = std::max(summary.peak_slip, double(r.slip));
+        summary.min_ceiling_nm = std::min(summary.min_ceiling_nm, r.ceiling_nm);
+      }
+      if (hub) {
+        // Blind (its inputs aren't all fresh), it doesn't ask for control: the VCU's own split
+        const HubTorqueController::Result r = hub->step(now_us());
+        reasons.store(r.reasons, std::memory_order_relaxed);
+        motor_nm = r.motor_nm;
+        engage = o.engage && r.engage;
+        ++summary.sent;
+        if (r.engage) {
+          ++summary.engaged;
+          summary.most_iterations = std::max(summary.most_iterations, r.qp_iterations);
+          summary.not_optimal += !r.qp_optimal;
+          if (r.has_steer || r.has_request) {
+            ++summary.targeted;
+            const double yaw_error = r.yaw_ref - r.yaw_rate;
+            summary.peak_yaw_error = std::max(summary.peak_yaw_error, std::abs(yaw_error));
+            summary.sum_sq_yaw_error += yaw_error * yaw_error;
+          }
+        }
+        last_yaw_rate.store(float(r.yaw_rate), std::memory_order_relaxed);
+        last_yaw_ref.store(float(r.yaw_ref), std::memory_order_relaxed);
+        last_yaw_moment.store(float(r.yaw_moment), std::memory_order_relaxed);
+        last_has_steer.store(r.has_steer || r.has_request, std::memory_order_relaxed);
+      }
+      send(engage);
     }
     // Hand control back by saying so for a moment (the VCU's status then says why it took
     // over), rather than by going silent
     for (unsigned i = 0; i < std::max(1u, o.rate_hz / 10); ++i) {
       wait_for_period();
+      motor_nm = {};
       send(false);
     }
   });
 
-  reader.start();
+  if (!member) {
+    reader.start();
+  }
 
   while (sched_error.load() < 0) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -245,6 +553,9 @@ int main(int argc, char** argv) {
   auto quiet_since = std::chrono::steady_clock::now();
   bool quiet_warned = false;
   auto next_stats = std::chrono::steady_clock::now() + o.stats_interval;
+  auto next_reducing_log = std::chrono::steady_clock::now();
+  uint64_t reducing_logged = 0;
+  uint8_t reasons_logged = 0;
   int sig = 0;
   while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(100))) == 0) {
     const auto now = std::chrono::steady_clock::now();
@@ -283,6 +594,62 @@ int main(int argc, char** argv) {
       failed_seen = sender.failed();
     }
 
+    // Why it isn't controlling, when that changes. A gear ratio fault stays until the inputs drop out and
+    // return, or the process restarts: the VCU's TC keeps its own until it is chosen again
+    if (slip) {
+      const uint8_t now_reasons = reasons.load(std::memory_order_relaxed);
+      if (now_reasons != reasons_logged) {
+        if (now_reasons == 0) {
+          spdlog::info("slip control: controlling");
+        } else if (now_reasons & SlipController::kGearRatio) {
+          spdlog::error(
+            "slip control: the motor and wheel speeds disagree with the final drive; the ceiling stays at the "
+            "maximum until its inputs drop out and return");
+        } else {
+          spdlog::info("slip control: not controlling (reasons {:#x}: 1 no VectorNav, 2 no motor speed, 4 no "
+                       "vcu_pi_status)",
+                       now_reasons);
+        }
+        reasons_logged = now_reasons;
+      }
+    }
+
+    // Torque vectoring: whether it asks for control, when that changes
+    if (hub) {
+      const uint8_t now_reasons = reasons.load(std::memory_order_relaxed);
+      if (now_reasons != reasons_logged) {
+        if (now_reasons == 0) {
+          spdlog::info("torque vectoring: controlling");
+        } else {
+          spdlog::info("torque vectoring: not asking for control (reasons {:#x}: 1 no wheel speeds, 2 no VectorNav, "
+                       "4 no vcu_pi_status, 8 not a number)",
+                       now_reasons);
+        }
+        reasons_logged = now_reasons;
+      }
+    }
+    // ...and once a second while it is, where the yaw rate is against its target
+    if (hub && now >= next_reducing_log) {
+      next_reducing_log = now + std::chrono::seconds(1);
+      if (reasons.load(std::memory_order_relaxed) == 0 && last_has_steer.load(std::memory_order_relaxed)) {
+        spdlog::debug("torque vectoring: yaw rate {:.3f} rad/s, target {:.3f}, yaw moment {:.0f} N m",
+                      last_yaw_rate.load(std::memory_order_relaxed), last_yaw_ref.load(std::memory_order_relaxed),
+                      last_yaw_moment.load(std::memory_order_relaxed));
+      }
+    }
+
+    // While traction control takes torque away: once a second, what it did in it
+    if (slip && now >= next_reducing_log) {
+      next_reducing_log = now + std::chrono::seconds(1);
+      const uint64_t n = reducing.load(std::memory_order_relaxed);
+      if (n != reducing_logged) {
+        spdlog::info("slip control: ceiling below the maximum for {} frames (now {:.1f} Nm, rear slip {:.3f})",
+                     n - reducing_logged, last_ceiling_nm.load(std::memory_order_relaxed),
+                     last_slip.load(std::memory_order_relaxed));
+        reducing_logged = n;
+      }
+    }
+
     if (o.stats_interval.count() > 0 && now >= next_stats) {
       next_stats = now + o.stats_interval;
       spdlog::info("{}: {} sent, {} not sent, {} vcu_pi_status; loop up to {:.2f} ms late, {} overruns", o.interface,
@@ -294,6 +661,40 @@ int main(int argc, char** argv) {
   spdlog::info("{}: stopping", strsignal(sig));
   control.request_stop();
   control.join();
+  if (slip) {
+    spdlog::info("slip control: ceiling below the maximum for {} of {} frames (lowest {:.1f} Nm), rear slip up to {:.3f}",
+                 reducing.load(), summary.sent, summary.min_ceiling_nm, summary.peak_slip);
+  }
+  if (hub) {
+    spdlog::info("torque vectoring: asked for control in {} of {} frames, {} with a yaw rate target (error up to "
+                 "{:.3f} rad/s, rms {:.3f}); QP up to {} iterations, {} not converged",
+                 summary.engaged, summary.sent, summary.targeted, summary.peak_yaw_error,
+                 summary.targeted ? std::sqrt(summary.sum_sq_yaw_error / double(summary.targeted)) : 0.0,
+                 summary.most_iterations,
+                 summary.not_optimal);
+  }
+  // The same, in a file: whatever runs this may cut the log off as it stops it (big-sim's pipe
+  // through sed gets the same SIGTERM), and this is after the loop has exited on the signal,
+  // not in the handler
+  if (!o.summary_file.empty()) {
+    std::ofstream file(o.summary_file, std::ios::trunc);
+    const double rms = summary.targeted ? std::sqrt(summary.sum_sq_yaw_error / double(summary.targeted)) : 0;
+    file << "controller=" << (o.slip ? "slip" : hub ? (o.controller == Controller::kQp ? "qp" : "yaw") : "fixed") << "\n"
+         << "frames_sent=" << sender.sent() << "\n"
+         << "rate_hz=" << o.rate_hz << "\n"
+         << "steps=" << summary.sent << "\n"
+         << "steps_with_authority=" << summary.engaged << "\n"
+         << "steps_with_yaw_target=" << summary.targeted << "\n"
+         << "yaw_error_rms_rad_s=" << rms << "\n"
+         << "yaw_error_peak_rad_s=" << summary.peak_yaw_error << "\n"
+         << "qp_most_iterations=" << summary.most_iterations << "\n"
+         << "qp_not_converged=" << summary.not_optimal << "\n"
+         << "slip_peak=" << summary.peak_slip << "\n"
+         << "slip_reducing_steps=" << reducing.load() << "\n";
+    if (!file) {
+      spdlog::error("--summary {}: couldn't write it", o.summary_file);
+    }
+  }
   reader.stop();
   return 0;
 }

@@ -234,6 +234,60 @@ void Car::repeat_status() {
   }
 }
 
+#if VEHICLE_HAS_CASCADIA
+void Car::step_inverter_model() {
+  // The newest M192 since the last step: the model takes one per step, as the
+  // plant does
+  ksu_daq::models::CmCommand command;
+  bool have = false, clear = false;
+  const auto &tx = inv().tx;
+  // tx may have been cleared since (the SIL does, each loop): take what is
+  // still there of what is new, by the bus's running total
+  const size_t unseen =
+      size_t(std::min<uint64_t>(inv().tx_total - inverter_cursor, tx.size()));
+  inverter_cursor = inv().tx_total;
+  for (size_t i = tx.size() - unseen; i < tx.size(); i++) {
+    if (inverter_model_deaf)
+      continue;
+    ksu::can::M193_Read_Write_Param_Command p;
+    if (tx[i].id == p.kId && from_frame(tx[i], p) &&
+        p.VCU_INV_Parameter_Address == 0x14 && p.VCU_INV_Parameter_Data == 0)
+      clear = true; // Clear Faults (5.6.2)
+    ksu::can::M192_Command_Message m;
+    if (tx[i].id != m.kId || !from_frame(tx[i], m))
+      continue;
+    command.torque_nm = m.VCU_INV_Torque_Command;
+    command.torque_limit_nm = m.VCU_INV_Torque_Limit_Command;
+    command.enable = m.VCU_INV_Inverter_Enable;
+    command.direction = m.VCU_INV_Direction_Command;
+    command.counter = uint8_t(m.VCU_INV_Rolling_Counter);
+    have = true;
+  }
+  ksu_daq::models::CmInputs in;
+  in.command = have ? &command : nullptr;
+  in.dc_bus_v = other.voltage.INV_DC_Bus_Voltage;
+  in.clear_faults = clear;
+  const ksu_daq::models::CmOutputs &out = cascadia.step(0.001, in);
+
+  if (!inverter_talking || sim::now() % 10 != 0)
+    return;
+  ksu::can::M170_Internal_States states;
+  states.INV_VSM_State = uint8_t(out.vsm_state);
+  states.INV_Inverter_State = out.inverter_state;
+  states.INV_Inverter_Enable_State = out.enable_state;
+  states.INV_Inverter_Enable_Lockout = out.enable_lockout;
+  states.INV_Direction_Command = out.direction;
+  inv().inject(to_frame(states));
+  ksu::can::M171_Fault_Codes faults;
+  faults.INV_Run_Fault_Lo = out.run_fault_lo;
+  faults.INV_Run_Fault_Hi = out.run_fault_hi;
+  faults.INV_Post_Fault_Lo = out.post_fault_lo;
+  faults.INV_Post_Fault_Hi = out.post_fault_hi;
+  inv().inject(to_frame(faults));
+  inverter_torque_feedback(out.torque_nm);
+}
+#endif
+
 void Car::acu_status(bool imd_ok, bool bms_ok) {
   other.acu.acu_imd_relay_state = imd_ok;
   other.acu.acu_bms_relay_state = bms_ok;
@@ -337,10 +391,14 @@ void Car::set_parameter(uint8_t target, uint32_t value) {
   send(inv(), other.parameter);
 }
 
-void Car::drive_to_rtd() {
+void Car::drive_to_ts_active() {
   run_for(10); // STARTUP -> TS_DISABLED
   make_ts_healthy();
   run_for(10); // -> TS_ENERGIZED
+}
+
+void Car::drive_to_rtd() {
+  drive_to_ts_active();
   set_hydraulic_brake(0.5);
   dash_rtd_button(true);
   run_until(READY_TO_DRIVE, 3000); // -> TS_ENABLED, buzzer, -> READY_TO_DRIVE

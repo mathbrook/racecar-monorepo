@@ -270,8 +270,8 @@ def generate_all_motors(voltage:float=302.4):
     data_list = {
     "emrax208mvtorquecurve":generate_power_curve(EMRAX208MV,160,7000,10,voltage),
     "emrax208hvtorquecurve":generate_power_curve(EMRAX208HV,160,7000,10,voltage),
-    "emrax228mvtorquecurve":generate_power_curve(EMRAX228MV,230,6500,10,voltage),
-    "emrax228hvtorquecurve":generate_power_curve(EMRAX228HV,230,6500,10,voltage)
+    "emrax228mvtorquecurve":generate_power_curve(EMRAX228MV,240,6500,10,voltage),
+    "emrax228hvtorquecurve":generate_power_curve(EMRAX228HV,240,6500,10,voltage)
     }
     return data_list
 def main():

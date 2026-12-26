@@ -23,7 +23,27 @@
 //
 // Nothing for SIM_INPUTS_TIMEOUT_MS: the pedals read released, so a
 // simulated driver that dies doesn't leave the throttle down.
+//
+// SIM_DV_INPUTS (0x702), apart from the two above: the Driverless System's
+// hardware (docs/driverless.md), into VCU::dv_hardware, from the big sim's
+// stub actuators
+//   0    the mission switch (dv::Mission)
+//   1    bit 0 the DSMS on, 1 the DSB's monitoring good, 2 the brakes
+//        engaged, 3 the remote stop's Go, 4 the remote stop has opened the
+//        shutdown circuit, 5 the steering good
+//   2    the EBS (dv::Ebs)
+//   3-7  0
+// Nothing for SIM_INPUTS_TIMEOUT_MS: all of it back to off (DSMS off, EBS
+// unavailable), which with the DV relay closed is an Emergency.
+//
+// And out, the other way: SIM_VCU_OUTPUTS (0x710), what the VCU's pins would
+// do, sent by the SIL every 10 ms
+//   0    bit 0 the DV relay closed, 1 the status light lit, 2 the alert sound
+//   1    the status light's colour (dv::Light)
+//   2-7  0
 #include <stdint.h>
+
+#include <driverless.hpp>
 
 #include "sim_car.hpp"
 
@@ -31,7 +51,25 @@ namespace sim {
 
 constexpr uint32_t SIM_DRIVER_INPUTS = 0x700;
 constexpr uint32_t SIM_RAW_INPUTS = 0x701;
+constexpr uint32_t SIM_DV_INPUTS = 0x702;
+constexpr uint32_t SIM_VCU_OUTPUTS = 0x710;
 constexpr uint32_t SIM_INPUTS_TIMEOUT_MS = 500;
+
+inline void encode_dv(const dv::Inputs &in, uint8_t out[8]) {
+  for (int i = 0; i < 8; i++)
+    out[i] = 0;
+  out[0] = uint8_t(in.mission);
+  out[1] = uint8_t(in.dsms_on << 0 | in.dsb_ok << 1 | in.brakes_engaged << 2 |
+                   in.go << 3 | in.remote_stop << 4 | in.steering_ok << 5);
+  out[2] = uint8_t(in.ebs);
+}
+
+inline void encode_outputs(const dv::Outputs &o, uint8_t out[8]) {
+  for (int i = 0; i < 8; i++)
+    out[i] = 0;
+  out[0] = uint8_t(o.close_relay << 0 | o.light_lit << 1 | o.alert_sound << 2);
+  out[1] = uint8_t(o.light);
+}
 
 struct DriverInputs {
   double throttle = 0, brake = 0; // 0..1 of their travel
@@ -70,6 +108,23 @@ class SimInputs {
 public:
   // A frame from the inputs' interface. False if it isn't one of ours
   bool on_frame(const can_message &m, uint32_t now_ms) {
+    if (!m.is_extended && m.length == 8 && m.id == SIM_DV_INPUTS) {
+      const uint8_t bits = m.buf.byte[1];
+      dv = dv::Inputs{};
+      dv.mission = dv::Mission(m.buf.byte[0] & 7);
+      dv.dsms_on = bits & 1;
+      dv.dsb_ok = bits & 2;
+      dv.brakes_engaged = bits & 4;
+      dv.go = bits & 8;
+      dv.remote_stop = bits & 16;
+      dv.steering_ok = bits & 32;
+      dv.ebs = m.buf.byte[2] <= uint8_t(dv::Ebs::ACTIVATED)
+                   ? dv::Ebs(m.buf.byte[2])
+                   : dv::Ebs::UNAVAILABLE;
+      dv_heard = true;
+      dv_last_ms = now_ms;
+      return true;
+    }
     if (m.is_extended || m.length != 8 ||
         (m.id != SIM_DRIVER_INPUTS && m.id != SIM_RAW_INPUTS))
       return false;
@@ -92,6 +147,8 @@ public:
 
   // Before each tick: the inputs in force onto the car's ADC readings
   void apply(Car &car, uint32_t now_ms) {
+    // The Driverless System's hardware: as last heard, or all off
+    car.vcu.dv_hardware = dv_fresh(now_ms) ? dv : dv::Inputs{};
     if (!fresh(now_ms)) {
       car.set_throttle(0);
       car.set_brake(0);
@@ -116,10 +173,16 @@ public:
   bool fresh(uint32_t now_ms) const {
     return heard && now_ms - last_ms <= SIM_INPUTS_TIMEOUT_MS;
   }
+  bool dv_fresh(uint32_t now_ms) const {
+    return dv_heard && now_ms - dv_last_ms <= SIM_INPUTS_TIMEOUT_MS;
+  }
 
 private:
   bool heard = false, raw_mode = false;
   uint32_t last_ms = 0;
+  bool dv_heard = false;
+  uint32_t dv_last_ms = 0;
+  dv::Inputs dv;
   DriverInputs driver;
   RawInputs raw;
 };

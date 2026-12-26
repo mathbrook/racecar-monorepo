@@ -16,7 +16,51 @@
         "type": "github"
       }
     },
+    "autonomy_protos": {
+      "flake": false,
+      "locked": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
+    },
+    "autonomy_src": {
+      "flake": false,
+      "locked": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
+    },
     "can": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/can",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "can_2": {
       "inputs": {
         "nixpkgs": "nixpkgs"
       },
@@ -60,13 +104,17 @@
     },
     "data_acq": {
       "inputs": {
+        "autonomy_protos": "autonomy_protos",
+        "autonomy_src": "autonomy_src",
         "can_pkg_flake": [
-          "ksu-ms-dbc"
+          "can"
         ],
+        "devices_src": "devices_src",
         "kms-vcu": "kms-vcu",
         "nixpkgs": [
           "nixpkgs"
-        ]
+        ],
+        "vcu_control_src": "vcu_control_src"
       },
       "locked": {
         "path": "../daq",
@@ -96,6 +144,20 @@
         "repo": "data_offload_app",
         "type": "github"
       }
+    },
+    "devices_src": {
+      "flake": false,
+      "locked": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
     },
     "flake-compat": {
       "locked": {
@@ -170,7 +232,7 @@
     },
     "kms-vcu": {
       "inputs": {
-        "can": "can",
+        "can": "can_2",
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs_2"
       },
@@ -185,22 +247,6 @@
       "parent": [
         "data_acq"
       ]
-    },
-    "ksu-ms-dbc": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "path": "../../protocols/can",
-        "type": "path"
-      },
-      "original": {
-        "path": "../../protocols/can",
-        "type": "path"
-      },
-      "parent": []
     },
     "nixos-images": {
       "inputs": {
@@ -332,10 +378,10 @@
     },
     "root": {
       "inputs": {
+        "can": "can",
         "data_acq": "data_acq",
         "data_offload_app": "data_offload_app",
         "jetpack": "jetpack",
-        "ksu-ms-dbc": "ksu-ms-dbc",
         "nixos-raspberrypi": "nixos-raspberrypi",
         "nixpkgs": [
           "nixos-raspberrypi",
@@ -372,6 +418,20 @@
         "repo": "default",
         "type": "github"
       }
+    },
+    "vcu_control_src": {
+      "flake": false,
+      "locked": {
+        "path": "../../firmware/vcu/lib/vcu_control",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../firmware/vcu/lib/vcu_control",
+        "type": "path"
+      },
+      "parent": [
+        "data_acq"
+      ]
     }
   },
   "root": "root",

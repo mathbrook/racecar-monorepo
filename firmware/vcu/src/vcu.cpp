@@ -19,6 +19,11 @@ VCU::VCU(Pedals *pedals, Drivetrain *drivetrain, Accumulator *accumulator,
 }
 
 bool VCU::try_ts_enabled() {
+  // Driverless Mode: ready to drive only by the remote stop's Go, after 5 s
+  // in Ready (DD.3.2.2). The Driverless System has checked the DSB's brakes
+  // for Ready; the RTD button does nothing (nobody's in the car)
+  if (dv_hardware.dsms_on && dv::driverless(dv_hardware.mission))
+    return dv_out.ready_to_drive;
   // EV.10.6.2: the mechanical brakes engaged, so past any regen travel
   if (RTD_button_pressed &&
       (pedals->hydraulic_travel() > MINIMUM_BRAKE_FOR_RTD)) {
@@ -87,6 +92,14 @@ void VCU::drop_out() {
   current_state = TRACTIVE_SYSTEM_DISABLED;
   hal::digital_write(LOWSIDE1, false);
   hal::digital_write(LOWSIDE2, false);
+}
+
+void VCU::leave_ready_to_drive() {
+  drivetrain->set_enable(false);
+  drivetrain->set_torque_limits(false);
+  buzzer_active = false;
+  hal::digital_write(BUZZER, false);
+  current_state = TRACTIVE_SYSTEM_ENERGIZED;
 }
 
 bool VCU::set_state(state target_state) {
@@ -388,6 +401,8 @@ void VCU::update_daq_can(uint32_t now) {
       pi.on_frame(msg_in.buf.byte, msg_in.length, now);
     else if (msg_in.id == ksu::can::pi_motor_torque_command::kId)
       pi.on_motor_frame(msg_in.buf.byte, msg_in.length, now, hub_positions());
+    else if (msg_in.id == ksu::can::dv_drive_command::kId && !msg_in.is_extended)
+      in.dv_command.on_frame(msg_in.buf.byte, msg_in.length, now);
     else
       update_vehicle_sensors(msg_in);
   }
@@ -657,4 +672,47 @@ void VCU::send_traction_control_message() {
   m.vcu_tc_scale = traction.scale();
   m.vcu_tc_grip = traction.grip();
   daq_can->send_controller_message(frame(out.traction));
+}
+
+void VCU::send_dv_status_message() {
+  auto &m = out.dv_status.msg;
+  const dv::Mission mission = driverless.mission() != dv::Mission::NONE
+                                  ? driverless.mission()
+                                  : dv_hardware.mission;
+  m.vcu_dv_state = uint8_t(dv_out.status);
+  m.vcu_dv_mission = uint8_t(mission);
+  m.vcu_dv_reason = uint8_t(driverless.reason());
+  m.vcu_dv_relay_closed = dv_out.close_relay;
+  m.vcu_dv_stack_drives = dv_out.stack_drives;
+  m.vcu_dv_hold_brakes = dv_out.hold_brakes;
+  m.vcu_dv_ebs = uint8_t(dv_hardware.ebs);
+  m.vcu_dv_dsms = dv_hardware.dsms_on;
+  m.vcu_dv_remote_stop = dv_hardware.remote_stop;
+  m.vcu_dv_go = dv_hardware.go;
+  m.vcu_dv_stack_alive = in.dv_command.valid(now_ms);
+  m.vcu_dv_rejected_frames = in.dv_command.bad_frames();
+  daq_can->send_controller_message(frame(out.dv_status));
+}
+
+void VCU::send_dv_actuators_message() {
+  auto clamp = [](double v, double lo, double hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  };
+  const auto &cmd = in.dv_command.msg;
+  auto &m = out.dv_actuators.msg;
+  m.vcu_dv_steering_enable = dv_out.stack_drives;
+  m.vcu_dv_steering_target =
+      dv_out.stack_drives ? clamp(cmd.dv_steering_angle, -dv::STEER_LIMIT_DEG,
+                                  dv::STEER_LIMIT_DEG)
+                          : 0.0;
+  m.vcu_dv_brake_target = dv_out.stack_drives ? cmd.dv_brake_pressure
+                          : dv_out.hold_brakes ? dv::HOLD_BRAKE_BAR
+                                               : 0.0;
+  inv_can->send_controller_message(frame(out.dv_actuators));
+}
+
+double VCU::dv_torque_request() const {
+  const double nm = in.dv_command.msg.dv_torque_request;
+  const double most = drivetrain->max_request();
+  return nm < 0 ? 0 : (nm > most ? most : nm);
 }

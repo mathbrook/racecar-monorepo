@@ -7,6 +7,8 @@
 let
   cfg = config.services.ksu_daq;
   cfgControl = config.services.ksu_daq_control;
+  # Torque vectoring sends each motor's torque, not a ceiling
+  vectoring = builtins.elem cfgControl.controller [ "qp" "yaw" ];
   chronySock = "/run/ksu_daq/chrony.sock";
 in
 {
@@ -110,10 +112,36 @@ in
       description = "The DAQ bus, the one the VCU's supervisor listens on.";
     };
 
+    controller = lib.mkOption {
+      type = lib.types.enum [ "fixed" "slip" "qp" "yaw" ];
+      default = "fixed";
+      description = ''
+        fixed: one ceiling (ceilingNm). slip: slip-based traction control, kmslap's controller as the VCU
+        runs it, from what the DAQ bus carries (software/daq README); the car's parameters come from its
+        build's vehicle_params. qp, yaw: the hub motor cars' torque vectoring, each motor's torque
+        (pi_motor_torque_command). Not yet tried on the car, so not the default.
+      '';
+    };
+
+    steerCenter = lib.mkOption {
+      type = lib.types.numbers.between 0 65535;
+      default = 2048;
+      description = "qp, yaw: the steering pot's raw count (an1_steeringpot) with the wheels straight.";
+    };
+
+    steerRadPerCount = lib.mkOption {
+      type = lib.types.nullOr lib.types.float;
+      default = null;
+      description = ''
+        qp, yaw: road wheel radians per raw count of the steering pot, + left. null: the pot isn't
+        calibrated, so not used (the steer is the stack's only, in driverless).
+      '';
+    };
+
     ceilingNm = lib.mkOption {
       type = lib.types.numbers.between 0 240;
       default = 240;
-      description = "The fixed ceiling to send. 240, the VCU's MAX_TORQUE_LIMIT_NM, takes no torque away.";
+      description = "The fixed ceiling to send (controller = fixed). 240, the VCU's MAX_TORQUE_LIMIT_NM, takes no torque away.";
     };
 
     engage = lib.mkOption {
@@ -144,9 +172,14 @@ in
           ExecStart = lib.escapeShellArgs ([
             "${cfgControl.package}/bin/ksu_daq_control"
             "--can-interface" cfgControl.canInterface
-            "--ceiling" (toString cfgControl.ceilingNm)
+            "--controller" cfgControl.controller
             "--rt-priority" (toString cfgControl.rtPriority)
-          ] ++ lib.optional (!cfgControl.engage) "--no-engage");
+          ] ++ lib.optionals (!vectoring) [ "--ceiling" (toString cfgControl.ceilingNm) ]
+            ++ lib.optionals (vectoring && cfgControl.steerRadPerCount != null) [
+              "--steer-center" (toString cfgControl.steerCenter)
+              "--steer-rad-per-count" (toString cfgControl.steerRadPerCount)
+            ]
+            ++ lib.optional (!cfgControl.engage) "--no-engage");
           User = cfgControl.user;
           # Lets it make its control loop SCHED_FIFO and lock its memory as any user
           LimitRTPRIO = cfgControl.rtPriority;

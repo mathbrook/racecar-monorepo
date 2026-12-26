@@ -9,6 +9,8 @@ namespace {
 // 40e0100), the values its accel sim swept and checked, except what the VCU
 // knows better: final drive, tire radius and torque limit come from
 // parameters.hpp, and wheel speeds come over CAN (ws_teeth = 0).
+// software/daq/ksu_daq_control/src/slip_controller.cpp keeps a copy of this tuning (the Pi's slip control):
+// when one changes, change the other.
 vcu_config_t config(uint8_t mode) {
   vcu_config_t c{};
   c.mode = mode;

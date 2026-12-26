@@ -25,7 +25,12 @@
 #define INVERTER_CHARGE_LIMIT 60
 #define INVERTER_DISCHARGE_LIMIT 600
 
+// The next-gen car's 0.225 m rolling radius (kmslap car/nextgen.py)
+#if defined(VEHICLE_NG_4WD_DTI) || defined(VEHICLE_NG_4WD_AMK)
+#define WHEEL_CIRCUMFRANCE_M 1.413717
+#else
 #define WHEEL_CIRCUMFRANCE_M 1.435608
+#endif
 // Motor revs per wheel rev. Traction control's slip depends on it, and its
 // gear ratio check (motor rpm against the rear wheel speed nodes) turns TC
 // off if the car doesn't match. kmslap's car model takes it from here. Not

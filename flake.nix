@@ -16,14 +16,29 @@
     vcu.url = "path:./firmware/vcu";
     daq.url = "path:./software/daq";
     os.url = "path:./software/os";
+    autonomy.url = "path:./software/autonomy";
+    devices = {
+      url = "path:./sim/devices";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     nixpkgs.follows = "daq/nixpkgs";
   };
 
-  outputs = { nixpkgs, can, vcu, daq, os, ... }:
+  outputs = { self, nixpkgs, can, vcu, daq, os, autonomy, devices, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       prefixed = prefix: nixpkgs.lib.mapAttrs' (n: v: nixpkgs.lib.nameValuePair "${prefix}-${n}" v);
+      cars = (builtins.fromTOML (builtins.readFile "${can}/spec/cars.toml")).cars;
+      defaultVehicle = nixpkgs.lib.findFirst (v: cars.${v}.default or false) (builtins.head (builtins.attrNames cars)) (builtins.attrNames cars);
+      # The big sim's car: cars.toml's sim_default (the next-gen 4WD), else the default
+      simVehicle = nixpkgs.lib.findFirst (v: cars.${v}.sim_default or false) defaultVehicle (builtins.attrNames cars);
+      bigSim = vehicle: pkgs.callPackage ./sim/big-sim.nix {
+        inherit vehicle;
+        ksu_daq = daq.packages.${system}."ksu_daq-${vehicle}";
+        vcu-sil = vcu.packages.${system}."sil-${vehicle}";
+        inherit (autonomy.packages.${system}) ksu_autonomy;
+      };
     in
     {
       # Everything CI builds that Nix can, in one place: `nix flake check`.
@@ -42,12 +57,30 @@
         vcu-sil = vcu.packages.${system}.sil;
         vcu-sil-4wd_dti = vcu.packages.${system}."sil-4wd_dti";
         os-virtual = os.packages.${system}.virtual;
-      } // prefixed "daq" daq.checks.${system};
+        devices = devices.packages.${system}.default;
+        devices-python = devices.packages.${system}.python;
+      } // prefixed "daq" daq.checks.${system}
+        // prefixed "autonomy" autonomy.checks.${system};
 
-      # The VCU's firmware driving the virtual car: `nix run .#big-sim` (sim/README.md)
-      packages.${system}.big-sim = pkgs.callPackage ./sim/big-sim.nix {
-        inherit (daq.packages.${system}) ksu_daq;
-        vcu-sil = vcu.packages.${system}.sil;
+      # The VCU's firmware driving the virtual car: `nix run .#big-sim` (sim/README.md). One vehicle
+      # (spec/cars.toml's sim_default, or big-sim-<vehicle>: big-sim-rwd_emrax for today's car) picks
+      # both the SIL VCU and the car computer, and big-sim.nix asserts they were built for it.
+      packages.${system} = {
+        big-sim = bigSim simVehicle;
+      } // nixpkgs.lib.mapAttrs' (v: _: nixpkgs.lib.nameValuePair "big-sim-${v}" (bigSim v))
+        # not 4wd_dti: today's car with hubs swapped in, superseded by the next-gen ng_4wd_dti (no
+        # plans; its daq and VCU builds stay)
+        (nixpkgs.lib.filterAttrs (v: _: v != "4wd_dti" && vcu.packages.${system} ? "sil-${v}"
+          && daq.packages.${system} ? "ksu_daq-${v}") cars);
+
+      # The course sweep: generated autocross courses, each scored on the sim's clock (sim/sweep.py)
+      apps.${system}.sweep = {
+        type = "app";
+        program = "${pkgs.writeShellScript "sweep" ''
+          export BIG_SIM=${nixpkgs.lib.getExe self.packages.${system}.big-sim}
+          export PATH=${nixpkgs.lib.makeBinPath [ pkgs.python3 pkgs.git pkgs.nix ]}:$PATH
+          exec python3 ${./sim/sweep.py} "$@"
+        ''}";
       };
 
       # Repo-wide tools. Each project's own devshell is in its directory.

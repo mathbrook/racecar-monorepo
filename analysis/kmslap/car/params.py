@@ -31,9 +31,10 @@ def _p(default, unit: str, source: str, note: str = ""):
     return field(default=default, metadata={"unit": unit, "source": source, "note": note})
 
 
-def provenance(name: str) -> dict:
-    """{"unit", "source", "note"} of a Car field."""
-    return dict(Car.__dataclass_fields__[name].metadata)
+def provenance(name: str, cls: type = None) -> dict:
+    """{"unit", "source", "note"} of a Car field (as cls, a Car subclass such as
+    nextgen.NextGen, defines it; Car's by default)."""
+    return dict((cls or Car).__dataclass_fields__[name].metadata)
 
 
 @dataclass

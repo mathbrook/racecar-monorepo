@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         check: [ksu_daq-rwd_emrax, ksu_daq-awd_emrax_amk, ksu_daq-awd_emrax_dti,
-                ksu_daq-4wd_amk, ksu_daq-4wd_dti, vm-test]
+                ksu_daq-4wd_amk, ksu_daq-4wd_dti, ksu_daq-ng_4wd_amk, ksu_daq-ng_4wd_dti, vm-test]
     defaults:
       run:
         working-directory: software/daq
@@ -33,3 +33,19 @@ jobs:
 
       - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
         run: nix build --accept-flake-config -L .#checks.x86_64-linux.${{ matrix.check }}
+
+  # The device models on their own: the library and its tests, and the Python module
+  # (software/daq runs their kmslap parity tests in its builds)
+  devices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: sim/devices
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: nix flake check
+        run: nix flake check --accept-flake-config -L
+      - name: nix build .#default .#python
+        run: nix build --accept-flake-config -L .#default .#python

@@ -1,0 +1,837 @@
+# Autonomy in the sim
+
+The goal: `nix run .#big-sim -- --autonomous` runs a driverless mission with nobody
+driving. An autonomy stack sees the track only through virtual sensors (a stereo camera,
+a LiDAR, the VectorNav, the wheel speeds), decides where to go, and drives the virtual
+car through the VCU's real firmware over CAN. The missions are checked on a laptop with
+one command each; CI builds, lints and runs every mission on the sim's clock (below).
+
+This is the plan, started 2026-11-30. Progress is at the end.
+
+## What CI runs, and what it doesn't
+
+CI never runs anything rendered: that runs on a laptop. `nix run .#big-sim -- --mission NAME`
+exits with pass or fail, the same way `--laps` does. Since #435 CI runs whole missions too, on
+the sim's clock (`--fast`, The clock below): each scored, in seconds. CI runs:
+
+- builds for x86 and aarch64 (the Pi and the Orin), with warnings as errors;
+- unit tests: the transport, the protos, the VCU's Driverless System Status and its
+  missions' logic (natively, as `firmware/vcu` is tested now), the stack's stages on
+  canned inputs;
+- linting: clang-format, and `buf lint` on the protos;
+- smoke tests that take seconds: the stack starts, a message round-trips through Zenoh
+  into an MCAP and back out through replay, and the sim reaches Ready, then Driving;
+- the missions, `big-sim --fast --mission NAME --check` (acceleration, skidpad, autocross, the
+  EBS test, inspection, autocross on the stack's own map) and two faults to Emergency
+  (`remote-stop`, `stack-silent`), and one of them run twice to show it's the same run
+  (`sim/determinism.sh`). In `_sim.yml`; real time stays on the laptop.
+
+## Use tools that exist
+
+We don't write a 3D renderer, a physics engine or a sensor simulator. If a tool doesn't
+work, we find a way to run it (a container, another machine over Zenoh's `tcp/`, another
+packaging) or we pick another existing tool. We don't replace it with our own. The glue
+that's ours: the plant's pose going into the renderer, the Zenoh bridge, the scorer.
+
+## The rules: FSAE Driverless 2027
+
+The Formula SAE Driverless Supplement 2027 (V1.0, 7 Oct 2026, which supersedes the 2026 one) and SAE's Driverless
+Roadmap (30 Sept 2025). The class is optional and scored separately from Electric for
+2026-2029. In 2030, DV acceleration and skidpad count toward the 1000 points, and a
+Driverless Cup adds trackdrive. It runs on the team's current car (DA.2.1.2), so the same
+car carries a driver and the Driverless System. What the sim has to cover:
+
+- **Missions (DO.1.2.1):** inspection, manual driving, the EBS test, acceleration, skidpad
+  and autocross. Trackdrive is optional (DO.1.2.1) and not run as an event (DD.4.6). The
+  mission is picked on the car, never from an external device (DO.1.2.2), and the car
+  shows it (DO.1.4).
+  - Inspection: wheels off, spin the drivetrain slowly and sine-sweep the steering, then
+    Finished after 25-30 s (DO.1.3).
+  - EBS test: 40 km/h within 20 m, then the remote stop; stop within 8.5 m (DI.2.2).
+  - Acceleration: staged 0.30 m behind the line; after the finish, stop within 75 m in
+    the exit lane and go to Finished (DD.4.2).
+  - Skidpad: staged 15 m behind the line, the laps in the right order; stop within 25 m
+    (DD.4.3).
+  - Autocross: one lap of a track nobody has mapped (no map data, DD.1.2.4). 200-500 m,
+    straights of at most 80 m, at least 3 m wide, turns down to a 9 m diameter, staged
+    6 m behind the line; stop within 30 m (DD.4.4, DD.4.5).
+  - Every mission must reach Finished within 30 s of stopping, or it's an unsafe stop and
+    DQ for that run (DD.2.1.3).
+- **The track (DD.1):** small blue cones on the left, small yellow on the right, small
+  orange for entry and exit lanes, large orange around the start, finish and timing
+  lines. Small cones are 228 x 228 x 325 mm, large 285 x 285 x 505 mm. There may be stray
+  markings and spare cones nearby (DD.1.2.1).
+- **Mounting (DT.2.4):** every Driverless System Component (sensors, cameras and the like,
+  not antennas, DT.2.4.1) sits inside the volume of the chassis and tires' outside
+  surfaces, or where aero devices may go (DT.2.4.2, T.7.5-T.7.7). Checked in
+  `analysis/kmslap/chassis/rules.py`.
+- **Inspection (DI):** to run in Driverless Mode the car passes technical inspection,
+  Driverless inspection and the EBS test (DI.1.1). After approval only sensor
+  adjustment, actuator (de)coupling and approved sensor covers may change (DI.3.1);
+  removing or installing Driverless parts voids it (DI.3.2). Post inspection (DI.4): a
+  car that scored points in any Driverless Dynamic event must still complete the
+  inspection mission afterwards, or it is a DQ (DI.3.1 changes are allowed).
+- **Component summary (DS.1.2):** the team lists the components that are part of the
+  Driverless System and serve no other function on the car. They aren't judged at Cost
+  and may guide Design. Submission details are on the Event Website.
+- **The Driverless System Status (DO.1.1, its flowchart):**
+  - If the EBS isn't activated (released, or the startup check not passed):
+    - Ready to drive: Driving.
+    - Not ready to drive, but a mission selected, the DSMS on, the DSB checks good, the
+      tractive system active and the brake engaged: Ready.
+    - Otherwise: Off.
+  - If the EBS is activated:
+    - Mission finished, car at a standstill, shutdown circuit not opened by the remote
+      stop: Finished.
+    - Otherwise: Emergency.
+  - The status lights show it: off, yellow steady (Ready), yellow flashing (Driving), blue
+    steady (Finished), blue flashing (Emergency). An alert sound plays for 8-10 s in
+    Emergency (DT.1.4).
+- **Starting:**
+  - The DSMS cuts the Driverless System from steering, braking and propulsion. Sensors
+    and processing may keep running (DT.1.1.3).
+  - Ready to drive comes only from the remote stop's Go, after at least 5 s in Ready
+    (DD.3.2.2).
+  - The car has 1 min from staging to reach Ready (DD.3.1.5).
+  - Steering may actuate only when ready to drive (DT.2.2.2).
+  - DSMS on means nobody in the car; the DSO may activate the tractive system, but no
+    other manual step is done at the vehicle (DT.1.1.4). Nothing in the start may need a
+    person aboard or a switch flipped by hand.
+  - Sensor/actuator power: with the DSMS or the low-voltage master switch off, power to
+    every steering and brake actuator is removed (DT.2.1). The DSMS itself is direct
+    acting, not through a relay or logic (DT.1.1.1.b). A hardware requirement; the VCU
+    can't meet it in software alone.
+  - The car must not start moving until it has been in Driving for 3 s (DD.3.2.3), and a
+    run that hasn't started within 30 s of Go is a DNF (DD.3.2.4). Both are new in 2027.
+- **Braking:**
+  - The DSB must pass a startup check (it builds pressure) before Ready, and is
+    monitored after that (DT.3.1.3).
+  - The EBS triggers on a DSB fault or a loss of power. From the shutdown circuit
+    opening, deceleration starts within 200 ms and averages over 10 m/s² (DT.3.2).
+- **The remote stop (DT.3.3):** the standard Remote Stop System. Stop opens the shutdown
+  circuit; Go starts the selected mission. During a run it is the only thing that may
+  send to the car; one-way telemetry off the car is allowed (DO.2.2).
+- **The shutdown circuit (DT.4, DO.2.3):** a Driverless System relay (normally open; the
+  system closes it in Driverless Mode only once the brakes hold pressure), the remote
+  stop relay (bypassed in Manual Mode), and the EBS relay (opens with the isolation
+  relays).
+
+The relays, the DSMS and the remote stop are hardware. The sim models their logic and
+their signals so the VCU's state machine can be tested against them.
+
+## Principles
+
+- **The plant stays the physics.** kmslap's double-track model is checked against kmslap
+  and lapped. The sensor sim draws the world from the plant's pose; it never runs
+  physics of its own. Gazebo's physics would be a second car that disagrees with the first.
+- **The stack sees only what the car would.** Sensor streams, and CAN: the VectorNav, the
+  wheel speeds, the VCU's status. Ground truth (the car's true pose, where the cones really
+  are) goes to the scorer and Foxglove, never to the stack. Each step below removes a piece
+  of ground truth the stack starts out with.
+- **The VCU stays in charge.** The stack asks; the VCU decides, as the Pi supervisor does
+  today (`firmware/vcu/docs/pi-supervisor.md`): bounded requests, a rolling counter and a
+  CRC, a timeout. The VCU runs the Driverless System Status, and only it commands the
+  actuators. If the stack goes quiet while driving, the VCU opens the shutdown circuit
+  and the EBS stops the car.
+- **Same binaries, sim or car.** The stack doesn't know it's in a sim. What changes is where
+  its sensor streams come from.
+
+## Sensors
+
+No published survey counts what FS driverless teams fit, but the published setups follow
+one pattern: a ZED 2/2i stereo camera and a spinning LiDAR.
+
+- AGH Racing: ZED 2i and an Ouster OS1-128.
+- IIT Bombay: two ZED 2i and a Velodyne VLP-16, on a Jetson Orin AGX.
+- ASU: a ZED and a VLP-32.
+- UMD Racing: stereo only, adding a Hesai Pandar 64.
+- AMZ: three cameras and a LiDAR.
+
+Velodyne is part of Ouster now, so new spinning LiDARs mostly come from Ouster or Hesai.
+What we simulate:
+
+- **Camera: Stereolabs ZED 2i.**
+  - Two 1920x1080 sensors, 30 Hz at 1080p or 60 Hz at 720p, a 12 cm baseline, about
+    110° x 70° field of view, and an IMU.
+  - Its depth needs the ZED SDK, which needs CUDA (the Orin). Without CUDA it's a UVC
+    camera giving the raw stereo pair.
+  - Detectors trained on FSOCO, the shared FS cone dataset, are the usual way to find
+    cones in its images.
+- **LiDAR: Ouster OS1, 64 or 128 channels.**
+  - 360° horizontal, 45° vertical, 10 or 20 Hz, 1024 or 2048 columns, Ethernet.
+  - Hesai's Pandar XT32 is the cheaper alternative. Hesai is on the US Defense
+    Department's 1260H list, which may matter to the university.
+- **Already on the car:** the VectorNav (GNSS/INS) and the wheel speeds, on CAN, which the
+  plant already sends.
+
+The models use these sensors' numbers, kept in one configuration file, so a different
+choice later changes the numbers and not the code.
+
+Sources: [AGH, IEEE](https://ieeexplore.ieee.org/document/10604539/),
+[IIT Bombay, arXiv 2408.06113](https://arxiv.org/html/2408.06113),
+[ASU, FS-AI 2024](https://www.researchgate.net/publication/382694852_Autonomous_Driving_Software_for_FS-AI_2024_-_ASU_Racing_Team),
+[UMD Racing and Hesai](https://www.mybotshop.de/Autonomous-Racing-Formula-Student-Driverless-Hesai-Pandar-64-Sensor-Fusion-with-FPGA-Acceleration-UMD-Racing-Magdeburg-Sponsored-by-MyBotShop),
+[Lund on AMZ](https://lup.lub.lu.se/student-papers/record/9069372/file/9069373.pdf),
+[Arrabona Racing, MDPI](https://www.mdpi.com/2673-4591/113/1/27),
+[ZED 2i with YOLOv11 on FSOCO, arXiv 2512.03886](https://arxiv.org/html/2512.03886v2).
+
+## The computer
+
+The stack builds and runs on both car computers, from the same NixOS module:
+
+- **The Orin NX** (CUDA): the ZED SDK's depth, TensorRT cone detection.
+- **The Pi 5:** the CPU paths only. LiDAR cones (ground removal, clustering), coloured
+  by a small classifier on the camera's crops around each cluster, through ONNX Runtime.
+  The x86 sim and the QEMU VM use these same CPU paths.
+
+Each stage picks its implementation from the configuration (`cuda` or `cpu`), and the
+interfaces between stages don't change. The Orin is the likely car computer: whether the
+Pi keeps up gets measured in step 4.
+
+## Transport: Zenoh and protobuf, after drivebrain
+
+HyTech's drivebrain (`hytech-racing/drivebrain`, `drivebrain_comms/src/SimComms.cpp`) sends
+every message as a two-part ZeroMQ frame: the protobuf type's full name, then its bytes.
+The receiver looks the type up in the descriptor pool, logs it to MCAP and hands it on. Its
+`tests/replay/mcap_replay.py` pushes a recorded MCAP back through the same socket at the
+recorded pace. So a log from the car replays into the stack exactly as the sim feeds it.
+We keep that frame shape, on Zenoh (`zenoh-cpp` over `zenoh-c`, 1.10.1) instead of ZeroMQ:
+
+- The frame is a sample: the **topic** is the key expression `ksu/<run>/<topic>` (the default
+  run is named `default`, so prefixes never nest), the **type** is the sample's encoding
+  (`application/protobuf;ksu.autonomy.v1.ConeArray`) and the **bytes** are the payload.
+  The topic still picks the stream, so two streams of one type (the left and right cameras)
+  stay apart, and the type still lets the recorder, replay and Foxglove read the bytes.
+  `Envelope`, `decode()` and the MCAP files are as they were.
+- The protos live in `protocols/autonomy`, beside the CAN spec, compiled by the stack's
+  build and checked by `buf lint`. Images and point clouds use Foxglove's schemas
+  (`foxglove.CompressedImage`, `foxglove.PointCloud`), so Foxglove shows them as they are.
+- Every message goes into the MCAP with its schema, as the logger does for CAN today.
+  Replay is one tool for the sim's recordings and the car's.
+
+Why Zenoh over ZeroMQ:
+
+- **Shared memory** for the big payloads (camera images, point clouds, step 4) between
+  programs on one machine: Zenoh has it built in, ZeroMQ copies through a socket. Not wired
+  yet: today's messages are small, and `Envelope` owns a `std::string`. zenoh-c is built
+  with SHM, so it is a follow-up for step 4.
+- **Discovery.** Peers on a machine find each other by multicast scouting, with no
+  endpoint to agree on, no bind/connect roles and no socket files to clean up.
+- **Cross machine to the Orin** is the same API: `--connect tcp/ORIN:7447` on the laptop
+  (the sensor sim on its GPU) and `--listen tcp/0.0.0.0:7447` on the Orin. Locators are
+  explicit, so nothing relies on multicast across a network.
+
+Runs are kept apart by the key prefix: `--run NAME` (or `$KSU_RUN`) gives `ksu/NAME/...`,
+and peers that do see each other exchange nothing outside their prefix. Where multicast
+doesn't work (the Nix sandbox, the VM test) tests and big-sim pass `--no-scout` and explicit
+loopback locators: big-sim gives every run a unique run name and a free port the stack
+listens on, which the plant and the recorder connect to. Run names and topics are validated
+at startup (no empty or doubled `/`, none of `* $ ? #`). A session listens on loopback only
+(`tcp/127.0.0.1:0`) unless `--listen` says otherwise, so nothing is open to the network by
+default; across machines give `--listen tcp/0.0.0.0:7447` on one side and `--connect` on the
+other. big-sim's recorder takes everything under the run's prefix, so its `stack_*.mcap` now
+holds the plant's `perception/*` cones as well as `state/estimate`. A replay waits for a
+matching subscriber before its first message (`--wait`, default 5 s) so none are lost.
+
+Where we differ from drivebrain:
+
+- Pub/sub with short queues instead of PUSH/PULL with a 10000-deep queue: `receive()` is a
+  bounded, 100-deep drop-oldest queue (as ZeroMQ's high-water mark was), and a receive that keeps only the newest message per topic
+  (`Subscriber::receive_latest`): a late camera frame is worth less than the next one.
+- No singletons; one `Session` per program, from its command line.
+- drivebrain has no license file, so we read it for ideas and copy no code.
+
+Gazebo's own messages (gz-msgs) are protobuf too, so its bridge only repackages them.
+
+## Beyond pub/sub (planned 2026-12-25)
+
+Zenoh has more than pub/sub: queries with replies, stored keys, liveliness tokens and an
+admin space. Streams (sensors, the estimate) stay pub/sub; the rest moves to what fits it.
+In this order, each on tq:
+
+1. **The sim's clock drives the stack (#435 and #441, done 2026-12-25: The clock,
+   below).** The plant owns the clock
+   (`ksu/<run>/clock`); every node advances only when the clock does, and a node waiting
+   on its inputs holds the clock back. On the car the clock is the wall clock and node code
+   doesn't change. The VCU SIL gets a stepped mode (its harness only; the firmware logic is
+   ticked by the clock instead of a timer). This makes runs faster than real time, the same
+   seed gives the same run, CI runs whole missions, and one command scores many generated
+   autocross courses. Gazebo needs lockstep anyway (The clock, below).
+2. **Supervision (#436, done 2026-12-25: Supervision, below).** Each node declares a liveliness
+   token; the stack's supervisor
+   sees a node die at once and degrades (perception gone: slow down and creep). The admin
+   space gives a live graph of the nodes and who publishes what. **The safety path stays
+   on CAN:** the VCU's stack-alive check (DD.3.2.2) never depends on Zenoh.
+3. **The cone map as keys (#437).** `ksu/<run>/map/cones/<id>`, one per cone: the mapper
+   writes changes, and a late joiner (Foxglove, the Orin back from a dropped link) reads
+   the current map instead of waiting. The recorder becomes a storage on `ksu/<run>/**` and
+   still writes MCAP. Parameters as queryable keys only when live tuning is wanted.
+4. **The stack as a declared graph (#438).** One file of nodes, their topics and where
+   each runs (laptop, Orin, Pi), and one launcher. dora-rs's idea, not the framework; after
+   step 4's perception nodes exist.
+
+## Supervision
+
+Each node of the stack holds a Zenoh liveliness token while it runs (`liveliness.hpp`): the key
+`ksu/<run>/@alive/<node>/<zid>` (the zid is the Zenoh session's own id, which ties the admin space's entries to the node), where node is `driver`, `recorder`, `stack` (the heartbeat program),
+`replay`, `plant`, and one `perception/<sensor>` per cone sensor (`perception/zed2i`,
+`perception/os1`: the plant's cone publisher, until the real nodes exist). A program that exits or
+dies closes its session, and every watcher sees its tokens go at once, with no timeout. `@alive`
+is a verbatim chunk, so `ksu/<run>/**` (the recorder's) never matches it, and a token is not a
+sample, so nothing is recorded. The sim's clock members (`clock/member/<name>`, The clock) use the
+same watcher code (`LivelinessWatcher`), with their own keys.
+
+```mermaid
+flowchart LR
+    plant["plant<br/>(@alive/plant,<br/>@alive/perception/zed2i,<br/>@alive/perception/os1)"] -- "perception/*/cones" --> driver
+    subgraph driver["driver (@alive/driver)"]
+        watch["NodeWatch<br/>perception tokens"] --> sup
+        msgs["cone messages<br/>(age)"] --> sup["Supervisor<br/>nominal / creep / stopped"]
+        sup -- "limit(): torque cut,<br/>brakes above the creep speed" --> cmd["dv_drive_command<br/>100 Hz, always"]
+    end
+    sup -- "supervisor/status<br/>SupervisorStatus" --> rec["recorder, plant, Foxglove"]
+    cmd -- "CAN: DAQ bus" --> vcu["VCU: stack-alive check<br/>(DD.3.2.2), on CAN only"]
+    admin["Zenoh admin space<br/>(publishers, subscribers, tokens)"] --> graph["ksu_autonomy_graph"]
+```
+
+**The supervisor** (`supervisor.hpp`, the driver's, `--map` only: the driver that drives on a
+known plan doesn't need perception) is a state machine on two inputs: the perception nodes'
+tokens (`NodeWatch`, `perception` and what is under it) and the cone messages' age. Perception is
+lost when a token that was there has gone while none is left (at once, though the last message is
+fresh), or no cone message has come for `--lost-after` (0.5 s: five scans of the OS1's 10 Hz).
+Before the first message there is nothing to supervise (no map, no line, the car doesn't drive).
+
+| Mode | When | The driver |
+|---|---|---|
+| nominal | perception there | drives as the line asks |
+| creep | perception lost | the speed held to `--creep-mps` (2 m/s): torque cut above it and faded under it, brakes above it (8 bar per m/s over, at most 40); steering as the line asks |
+| stopped | in creep for `--creep-budget-s` (4 s) or `--creep-budget-m` (30 m, braking from speed counts), whichever first | brakes held at 50 bar (a finished mission's), no torque |
+
+Back to nominal when a token is there and three messages have come in a row, from creep or from
+stopped alike: from stopped the car goes straight to nominal and launches from standstill, the
+follower's own limits (6 m/s^2) governing the launch. A budget a loss has spent stays spent after
+the resume, and refills only once perception has been healthy for 2 s (a burst-and-gap perception
+can't cycle between creep and nominal for ever); 3 losses within 10 s go straight to stopped. The reason (`perception lost: no
+cones for 0.52 s`, `... its liveliness token is gone`, `... the creep budget (4 s, 30 m) is spent,
+stopping`) is logged (`[stack] ... supervisor: creep: ...`) and published with the mode, the
+perception's age and the budgets used on `supervisor/status` (`SupervisorStatus`, on a change and
+every second), where the recorder and Foxglove have it.
+
+**It never touches the safety path.** The supervisor lowers what the driver asks for and never
+raises it. `dv_drive_command` goes out at 100 Hz with its counter and CRC in every mode, as the
+driver always sent it, so the VCU hears the same live stack; it is the VCU's check on that frame
+(DD.3.2.2, `firmware/vcu/docs/driverless.md`) that trips on a dead stack, not this, and the VCU
+has no Zenoh. The supervisor only has the car slow and stop in good order for a perception that
+is gone, before anything else would.
+
+**The graph** (`ksu_autonomy_graph`, text or `--json`, `--watch SEC`): every session of ours enables
+Zenoh's admin space (`adminspace/enabled`), which lists, per session, the publishers and subscribers
+its neighbours declared to it, with the sessions that declared them (`@/<zid>/<whatami>/<kind>/<key>`). The tool
+reads the `@alive` tokens through a liveliness subscriber (the admin space lists no token a session learned that way, so the zid is in the key) and asks the admin space for everything else under `ksu/<run>/`, joins them by session, and prints
+each program (named by its token) with its topics, then each topic's writers and readers (a
+subscription's pattern, the recorder's `**` too, matched). So `Publisher` declares a Zenoh
+publisher per topic (`transport.cpp`): a bare `put` isn't in the admin space. A program with
+several tokens (the plant) is one program: the graph is by session, not by token. The sim's clock
+keys are left out without `--clock`. Pure parts and their tests: `graph.hpp`.
+
+    $ ksu_autonomy_graph --run default
+    run default: 3 programs
+    driver  (session 5f0d2a4e)
+      publishes:  map/cones, planner/path, state/estimate, supervisor/status
+      subscribes: perception/os1/cones, perception/zed2i/cones
+    ...
+
+**The faults** (`big-sim --mission autocross --map --fault perception-lost[-long]`, sim/README.md):
+the plant stops publishing cones 8 s into Driving; for the long one it also withdraws its sensors'
+tokens. The plant, as the scorer, watches the car (its own truth) and `supervisor/status`:
+the car must slow for the loss (at least 1.5 m/s below its speed then), the supervisor must report
+creep with a reason; a short loss (2.5 s) must not stop the car, a long one (10 s) must stop it;
+then the cones come back and the car must be nominal and speeding up again within 8 s, and the VCU
+must not go to Emergency at any point. `PerceptionLossCheck`'s state machine has its own unit
+tests (`software/daq/tests/perception_fault_test.cpp`), and the supervisor's
+(`software/autonomy/tests/supervisor_test.cpp`).
+
+## Driving the car: the interface
+
+Today the Pi can only take torque away (a ceiling on the driver's request). Driverless
+needs it to drive, steer and brake. Everything below goes into `protocols/can`'s spec, on
+the buses the car has today, until the CAN FD car changes them:
+
+- **The stack -> the VCU (DAQ bus):** `dv_drive_command` at 100 Hz: a torque request, a
+  steering angle, a brake pressure, a rolling counter and a CRC, as `pi_torque_command`
+  has.
+- **The VCU -> the stack:** `dv_status`: the Driverless System Status, the selected
+  mission, why it last went to Emergency, and the actuators' state.
+- **The VCU -> the actuators (INV bus, the VCU's own):** commands only while the status
+  allows it.
+- **The dash -> the VCU:** the mission selection, and the DSMS's position.
+
+The VCU runs the Driverless System Status, the missions' start and finish, the startup
+check and the watchdogs. In Driving, the stack's torque request stands in for the pedal,
+inside the VCU's own limits. It's tested natively like everything else in
+`firmware/vcu`.
+
+### Stub actuators
+
+No hardware is designed yet. Each stub is deliberately simple: a command, a first-order
+response with a rate limit, its state reported back. They live in the plant, since they
+act on its physics, and any real design replaces the numbers, not the interface.
+
+| Stub | Takes | Does | Reports |
+|---|---|---|---|
+| Steering actuator | an angle target and enable, from the VCU | slews the steering at a rate limit; idle when not enabled, so the driver steers | the angle, enabled, a fault |
+| Brake actuator (the DSB) | a pressure target, from the VCU | builds pressure with a first-order lag; adds to the driver's brake | the pressure, a fault |
+| EBS | the shutdown circuit's state | when it opens: full pressure after a delay (under 200 ms), whatever the DSB says; off when released | armed, triggered, the pressure |
+| Remote stop | Go and Stop from a key, the gamepad or a Foxglove service | Stop opens the shutdown circuit; Go is sent to the VCU | a heartbeat, the last button |
+| DSMS and mission switch | the sim's command line, or a Foxglove service | the switch position and the selected mission | their state |
+
+The sim's faults (an actuator that sticks, a lost heartbeat, a stack that stops sending)
+are flags on these stubs, so the tests can check that each one ends in Emergency.
+
+## The clock
+
+On the car, and in the big sim by default, everything runs on the wall clock: the plant
+(`realtime_ns`), the SIL (`hal::millis`), the controller, the stack. `big-sim --fast` runs on
+the sim's clock instead (#435): the plant owns it and every other program steps only when it
+ticks, so a run goes as fast as the programs can step (5 to 7 times real time on a laptop,
+Progress below) and the same run is the same run each time. Gazebo's rendering (step 4) steps
+on the same clock, so a run that renders slowly is the same run, only slower.
+
+```mermaid
+sequenceDiagram
+    participant P as plant (the clock)
+    participant M as each member (vcu, bms, control, logger, stack)
+    Note over P,M: before step 0 each member opens its CAN sockets, then declares<br/>its liveliness token ksu/RUN/clock/member/NAME. The plant waits for all
+    loop every 1 ms of sim time, step k
+        P->>P: wait for the acks of step k-1 from the members due then (or their leaving)
+        P->>P: drain its CAN sockets to the counts, then step k (5 x 0.2 ms), send its frames
+        P->>M: ksu/RUN/clock "k T_k bus=N ..." (every frame on each bus so far)
+        M->>M: drain each CAN socket to N less its own, sorted by ID, at time T_k
+        M->>M: its step at T_k (the VCU's tick, the 100 Hz loop when due ...), send its frames
+        M->>P: ksu/RUN/clock/ack/NAME "k NEXT_NS bus=SENT ..."
+    end
+```
+
+- **One clock, the plant's.** Each tick is a millisecond of sim time, the plant's own loop (its
+  5 steps of 0.2 ms). The tick goes out on `ksu/<run>/clock` (Zenoh, the stack's transport, the
+  run's prefix): the step, its time T (ns since the Unix epoch: the wall clock at the plant's
+  start plus the steps, so the stamps read as dates) and, for each CAN interface, every frame
+  sent on it so far by anyone. Text, one line: `STEP T_NS vcan_daq=N vcan_inv=N ...`.
+- **The barrier is the acks.** After its step each member puts `STEP NEXT_NS IF=SENT ...` on
+  `ksu/<run>/clock/ack/<name>`: the frames it has sent so far on each interface, and when it
+  next wants to step. The plant starts the next tick once every member due at this one has
+  acked it; a member that isn't due (the BMS sim steps every 8 ms) isn't waited for. A member
+  still working holds the clock back. Ticks and acks are put lossless (congestion control
+  Block) and express, and with `--fast` every publish on the transport is lossless
+  (`SessionOptions::lossless`), so nothing a run depends on is dropped.
+- **The CAN frames still go over vcan, deterministically.** vcan delivers to every other socket
+  on the bus at once, but when it does relative to a reader is the kernel's affair. So the counts:
+  before its step a member reads each socket until it has the tick's count for that bus less the
+  frames that socket sent itself, waiting if the kernel hasn't delivered them yet. Those are
+  exactly the frames sent before the step: the plant's of this tick, the others' of the last.
+  Their order across senders is then made canonical: sorted by ID (standard before extended),
+  each ID's frames in their order (one sender's). The plant drains its sockets the same way at
+  the start of each tick. Frames from the members' step k reach the plant at its step k+1 and
+  each other at k+1, as about a millisecond's latency does in real time. A frame that never comes
+  (the socket's queue overflowed, `SO_RXQ_OVFL`, or nothing within 10 s) would leave every later
+  step short of it, so it ends that program at once (exit 3, the bus and how many of how many
+  frames), and the plant fails the run (below). The queues are big enough without privileges:
+  readers ask `SO_RCVBUF` 1 MiB (8 MiB with `SO_RCVBUFFORCE` where allowed, the private
+  namespace), which `net.core.rmem_max` caps at about 400 kB on a stock kernel (212992, doubled),
+  room for about 440 frames; the DAQ bus carries about 3.4 frames per ms and every member but the
+  BMS sim (8 ms, on the inverter bus) drains each ms.
+- **Zenoh's own messages** (the cones the plant's sensors report, to the stack) are published
+  before the tick that follows them, on the same link, so the stack has them when the tick comes.
+- **Each member steps on the clock** (each with `--clock NAME` and the transport's flags):
+  - the VCU's SIL (`firmware/vcu` `sil/sil_main.cpp --clock-fds IN OUT`): only its harness
+    changes, the firmware's logic doesn't. It reads a tick line, drains its four buses to the
+    counts, sets `hal::millis` to the tick's time and ticks the VCU once, and answers. It doesn't
+    link Zenoh (a PlatformIO project, built for the Teensy too): `ksu_autonomy_clock_pipe` is its
+    Zenoh side and runs it with the ticks on fd 3 and the acks on fd 4;
+  - the BMS sim and the ACU (`ksu_daq_bms_sim --clock bms`): its 8 ms step;
+  - the Pi's controller (`ksu_daq_control --clock control`): its reader drained each tick, its
+    100 Hz loop on the sim's time;
+  - the logger (`ksu_daq --clock logger`): each tick's frames stamped with its time;
+  - the stack's driver (`ksu_autonomy_driver --clock stack`): its reader drained each tick, its
+    100 Hz loop and its estimator on the sim's time (`set_sim_now`: `now_ns()` is the tick's);
+  - the stack's recorder (`ksu_autonomy_record --sim-clock`) follows the clock without holding it
+    back, stamping with its latest tick. It doesn't subscribe the clock's own keys into its queue
+    (`Subscriber`'s `exclude`): a few of them a millisecond would crowd out the stack's messages.
+- **A dead member doesn't hang the clock.** Each member holds a liveliness token
+  (`ksu/<run>/clock/member/<name>`) while it runs; when its process dies its session closes and
+  the plant drops it from the barrier at once (`--fault stack-silent`: the stack is killed, the
+  plant goes on, the VCU sees the silence and goes to Emergency 70 ms later, 60 ms in real time). A
+  member that is alive but hasn't acked in `--clock-timeout` (10 s) is dropped too. Either way the
+  run isn't the one it would have been, so the plant stops and fails it (exit 1, `FAIL: the sim's
+  clock: vcu exited at 12.345 s`), except for the stack killed on purpose by `--fault stack-silent`.
+- On the car nothing changes: without `--clock` every program reads the wall clock as before, and
+  the code paths are the old ones. The topology changes only with `--fast`: the plant listens
+  and every other program connects to it.
+- `sim/determinism.sh ARGS` runs `big-sim --fast ARGS` twice and diffs every line the plant logs
+  (each event at its sim time, the score). CI runs it on the mapped autocross.
+- The course sweep (#441, done 2026-12-25): `nix run .#sweep` (sim/README.md, "The course sweep").
+
+## Steps
+
+0. **A spike.** Check that Gazebo (gz Harmonic) runs from Nix. It isn't in nixpkgs;
+   `nix-ros-overlay` packages it as the ROS jazzy vendor packages (`gz-sim-vendor` and
+   the rest). It needs to render a camera image and a LiDAR scan of a track's cones
+   headless, with EGL, on a laptop. If Nix can't run it, Gazebo runs from OSRF's own
+   packages in a container and reaches the sim over Zenoh's `tcp/`; the stack never knows which.
+1. **The stack's skeleton** (`software/autonomy`, C++ like `software/daq`): the Zenoh
+   transport, the protos, MCAP logging and replay, building for x86, the Pi and the Orin.
+   Check: unit tests, and a smoke test where a replay round-trips.
+2. **The Driverless System, with perfect knowledge.**
+   - The CAN messages above; the VCU's Driverless System Status and missions; the stub
+     actuators and the remote stop in the plant.
+   - The DV tracks, generated: acceleration and skidpad from the rules' layouts, and
+     autocross courses in blue and yellow (ac18's edges, and generated 200-500 m courses
+     within DD.4.4.1).
+   - Autodrive's path follower moves out of the plant into the stack, fed the true pose
+     and the known track, commanding over CAN.
+   - Checks: `big-sim --mission NAME` takes each mission (the EBS test, acceleration,
+     skidpad, autocross) from start to Finished, and each injected fault to Emergency, on
+     a laptop. In CI: the status machine's unit tests, and a smoke test that the sim
+     reaches Ready, then Driving.
+3. **A cone sensor, and the stack's own state.**
+   - The plant reports the cones in view, the way perception would: the field of view,
+     range, colour, noise, missed cones, stray ones. It's a filter over the track's cone
+     list, not a renderer.
+   - The stack estimates its own state from the VectorNav and the wheel speeds, maps the
+     cones, and plans as it goes. No true pose and no known track. Existing libraries
+     do the estimation and mapping (an EKF, a factor graph like GTSAM) before any of ours.
+   - Check, on a laptop: autocross on generated tracks, scored as the event: the time,
+     cones, off course, the stop. Plus the other missions.
+4. **Rendered sensors, in Gazebo.**
+   - Gazebo, posed from the plant every step, with the world generated from the track,
+     renders the ZED 2i pair and the OS1 (its `gpu_lidar`), bridged to Zenoh.
+   - The lockstep clock, if the laptop can't render in real time.
+   - LiDAR cones: ground removal and clustering with PCL, not our own.
+   - Camera cones: an FSOCO-trained detector, ONNX on the CPU in the sim, TensorRT on
+     the Orin.
+   - Check, on a laptop: the step 3 missions on rendered sensors, cone recall against
+     ground truth, and how long each stage takes on the Pi (fed from recordings).
+5. **The virtualized stack.** The stack runs in the `virtual` NixOS host (QEMU), from the
+   same module as `orin-nx` and `pi5`, so the sim runs what the car deploys. The sensors
+   reach it over TCP. CAN into the VM needs a way through (cannelloni, or the vm-test's
+   in-VM vcan).
+6. **The car.** The actuators, the remote stop, the DSMS, the status lights and the
+   sensors and their mounts, on the bench, then the car. Steps 2-5 fix the interfaces the
+   hardware has to meet.
+
+The big sim's own steps (`README.md`) carry on alongside. Its step 3 (device models) is
+where the stub actuators live with the Cascadia and ACU models.
+
+## Prior art
+
+- HyTech's drivebrain: the transport and replay above, and its cone inference (PR #53,
+  `cuda_modules/`).
+- FSOCO: the FS teams' shared, labelled cone image dataset.
+- EUFS sim (Edinburgh) and AMZ's FSSIM: Formula Student Driverless simulators on Gazebo.
+  Worth reading for the sensor models and the mission checks; check each one's license
+  before taking anything.
+
+## Progress
+
+### 2026-11-30: step 1's skeleton, step 0 on the laptop
+
+- `software/autonomy`: the ZeroMQ transport (`[topic, type, bytes]`), MCAP recording and
+  replay, the stack (a heartbeat so far). The messages are in `protocols/autonomy`. 10 unit
+  tests and a 5 s smoke test (record, replay, record again, the same messages, decoded),
+  passing on x86 and on aarch64 (under QEMU). CI: `_autonomy.yml`, x86 and a native arm
+  runner, plus clang-format and `buf lint`.
+- Gazebo from `nix-ros-overlay` (jazzy's `gz-sim-vendor`, gz sim 8.15): **step 0 done on
+  the laptop.** `nix run ./sim/gazebo#spike` renders a world of cones headless with EGL:
+  the camera's frames show the blue and yellow cones, the LiDAR sends 1024 x 64 scans. The
+  GLX path (on the display) works too. What it took:
+  - Gazebo's own mesa, not the system's: the NixOS system's driver is built against glibc
+    2.44, Gazebo's closure is on 2.42, so the driver wouldn't load (no GLX config, no EGL,
+    a crash making the render window). `sim/gazebo/gz.nix` sets it, as nixGL would.
+  - `LD_LIBRARY_PATH` for gz-transport's `gz topic` helper, which has no RUNPATH.
+  - It builds from source the first time (about 30 min): ros.cachix.org didn't have it.
+  Not tried yet: WSL on the desktop, and an NVIDIA GPU.
+
+### 2026-12-01: step 2, the Driverless System Status
+
+- `firmware/vcu/include/driverless.hpp`: the Driverless System Status (DO.1.1.1's
+  flowchart) and the VCU's half of a run. It closes the DV relay once the brakes hold
+  pressure, and takes Go only after 5 s in Ready. It hands the actuators to the stack
+  only in Driving, and ends the inspection mission at 26 s. A mission is finished at a
+  standstill (by opening the relay, so the EBS activating is Finished). It also drives
+  the status lights and the alert sound.
+- Every fault opens the relay and ends in Emergency, with the reason kept for
+  `dv_status`: the remote stop, the stack going quiet, the DSB, the steering, the DSMS or
+  mission switch moving, the brakes letting go, or the EBS activating on its own.
+  Emergency holds until the EBS is released, and the relay closes once per DSMS cycle.
+- The state machine is plain inputs and outputs, tested against a small bench (the
+  circuit, the EBS, the DSB, the TS), each test citing its rule.
+- On CAN: `dv_drive_command` (0x12, from the stack, CRC and counter, 50 ms stale) and
+  `vcu_dv_status` (0xCF), on the DAQ bus.
+- In the VCU: it steps the state machine every pass, before the torque. In Driving, the
+  stack's torque replaces the pedal (held to the drivetrain's most), with the same brake
+  rule, traction control, Pi ceiling and limits after it. With the DSMS on, the pedal
+  makes no torque. The hardware not on CAN yet comes in through `VCU::dv_hardware`. Test
+  cases run missions through the whole firmware over CAN.
+- Diagrams: `firmware/vcu/docs/driverless.md` (mermaid, kept up to date as this goes).
+- The stub actuators and remote stop, in the plant (`software/daq`
+  `ksu_daq/sim/dv_hardware.hpp`, unit tested):
+  - The hardware: the steering, the DSB, the EBS with its startup check, the remote stop,
+    and the DSMS and mission switch, with faults as flags.
+  - How they reach the VCU: `vcu_dv_actuators` (0xD0, inverter bus) carries its commands,
+    and two sim-only frames on `vcan_sim` carry the rest: the hardware's state in, the
+    VCU's pins out.
+  - The run: `big-sim --mission NAME [--go-after S] [--stop-at S]`. Checked by hand: a run
+    reaches Ready, and Stop opens the circuit and the EBS activates at once. Nothing waits
+    to decide; what takes time is the pressure building, held to DT.3.2's 200 ms.
+- The stack's first driver, `ksu_autonomy_driver` (`software/autonomy`, on the DAQ bus):
+  - What it drives with: autodrive's path follower on the lap plan, and the pose from the
+    VectorNav, which the plant sends exactly. It's built from daq's own sources, not a copy.
+  - What it does: it drives while `vcu_dv_status` says it may, then says the mission's
+    finished.
+  - Run by hand, `big-sim --mission autocross`: Go, a standing lap of ac18 in about 66 s
+    within 0.2 m of the line, then the VCU's brakes to a standstill, the EBS, Finished.
+  - What it took: the stub steering at 180 deg/s at the wheels. At 60 deg/s, with the CAN
+    round trip, the follower oscillated lock to lock and slalomed down the track.
+- The DV tracks, in kmslap (`analysis/kmslap/events/dv_tracks.py`, `kmslap export-dv`):
+  - Acceleration and skidpad to the FSAE Rules 2024's D.9.1 and D.10 (the 2026 main rules
+    weren't to hand; the DV supplement points at them), with the DV supplement's
+    staging, stops and 17 inner skidpad cones.
+  - Autocross courses generated per seed within DD.4.4.1: random harmonics of the radius
+    round a centre, scaled as small as the 9 m turning diameter and 200-500 m allow, so
+    they have hairpins and chicanes but no cusps.
+  - Cones coloured by DD.1.1. Each track's line runs from where the car is staged to past
+    its stop zone. Eleven tests, one per rule.
+  - Plans: not minimum-time (the solvers want a loop). The speed profile from the car's
+    grip, from a standstill to a stop inside the stop zone, with kinematic feedforward.
+  - The follower takes open lines, and the driver ends a DV event once past the finish
+    and stopped. `big-sim --mission` picks the event's track.
+  - Run by hand: acceleration stops 37 m past the finish (75 allowed); skidpad runs right,
+    right, left, left at about 10 m/s and stops 12 m past the line (25 allowed); autocross
+    laps a generated course in about 35 s within 0.35 m of the line. Each ends Finished.
+- Not done: the EBS test and inspection missions' own runs (they borrow the acceleration
+  track for now), and spare cones near the track (DD.1.2.1).
+
+### 2026-12-21: the missions scored
+
+- `big-sim --mission NAME --check`: the plant scores the run as the officials would
+  (`software/daq` `ksu_daq/sim/dv_score.hpp`, from the plant's truth and `vcu_dv_status`):
+  Ready within the minute (DD.3.1.5), the time between the lines (skidpad: four laps, 2 and
+  4 timed), cones down or out, off course (all four wheels out, DD.2.1.2), the stop inside
+  the zone and Finished within 30 s of it (DD.2.1.3). It stops when the run's over and exits
+  0 if it passed. The scorer's tests drive the exported tracks and break each rule.
+- Skidpad's lanes ran in to 6 m from the centre line, across the circles: they now end
+  where the outer circles meet them (kmslap, with a test that every cone is half a lane
+  off the line).
+- Run by hand: acceleration passes (4.45 s, stopped 36.5 m past the finish); autocross
+  passes (dv_autocross_1, 31.5 s, no cones). **Skidpad fails on 2 cones:** at the
+  crossover from the right circle to the left (lap 2 to 3) the plan's curvature flips at
+  once, the car, still yawing right, runs 0.63 m wide of the left circle and clips the
+  throat where the exit lane meets the outer cones. The laps are 5.8 s, the stop 11.7 m.
+- Skidpad clean (tq #9): three things put the car wide at the crossover.
+  - The line flipped from right lock to left at once. It now blends the two circles over
+    10 m: exact circles outside that, the crossing at the origin, at most about 106 deg/s
+    of steering at the wheels (the stub actuator does 180).
+  - The DV plans' body slip was kinematic, lr k: 5.1 deg on the skidpad where the car
+    holds 1.5. The follower aimed inward of where the car points and sat 0.1-0.35 m
+    outside the line, its integral carrying the wrong sign into the left circle. The plans
+    now take the steady-state single-track car on its tires (kmslap
+    `steady_state_feedforward`). The steer barely changes: this car is near neutral.
+  - Their steer looks 0.1 s ahead (`steer_preview`, which daq's follower now honours) for
+    the stack's steering lag.
+  - Now: within 0.05 m of the line on both circles, about 0.1 m through the crossover,
+    0.43 m from the nearest cone, timed laps 5.76 s. Acceleration, the three autocross
+    courses and autodrive's ac18 lap (59.47 s) still pass.
+
+### 2026-12-21: step 2's checks, in parallel
+
+Worked as a wave of agents on tq tasks, merged one at a time and run again together.
+
+- CI: `big-sim --mission acceleration --smoke`, Ready then Driving in about 7 s (#13).
+- Every mission scored with `--check` (#10, #11):
+  - The EBS test on its own track: 40 km/h at 17 m, Stop pressed at 20 m, stopped 4.5 m
+    after it (8.5 allowed). It ends in Emergency: a remote stop opening the shutdown circuit
+    is Emergency, not Finished (DO.1.1).
+  - Inspection on stands: the steering swept +-25 deg (the stack's `--inspection`), the rear
+    wheels near 30 rpm, the body still, Finished 26 s after Go. The sweep and wheel-speed
+    limits are ours; the rules give no figures.
+- `--fault NAME` (#12): each of the eight faults (remote stop, stack silent, DSB, steering,
+  DSMS off, mission changed, brake released, EBS triggered) ends in Emergency with its
+  reason in 10-60 ms, the EBS braking within 10 ms (DT.3.2: 200 ms).
+- Spare cones beside every DV track with a course (DD.1.2.1), never scored (#14).
+- Step 3 started (#16 split into #50-#53): the plant's cone sensors, a ZED 2i and an OS1 as a
+  filter over the track (`software/daq/sensors/cone_sensors.toml`), publishing ConeArray on
+  the stack's transport (#50). Nothing subscribes yet; state estimation is #51.
+- Not merged yet: the VCU's DV start sequence (#15). A review found ways to stay or get
+  back to ready-to-drive without a fresh Go (a TS loss while Driving; the DSMS or mission
+  switched off during the buzzer); being fixed, then reviewed again.
+- Run together on the merged branch: the smoke test, acceleration, skidpad, autocross, EBS
+  test and inspection `--check`, two faults, and autodrive's ac18 lap (58-61 s): all pass.
+- Next (on tq): #15, then #51-#53 (the stack's own state, a map, autocross on it).
+- Step 3, the map and the plan (#52): `ksu_autonomy_driver --map` maps the plant's cone reports
+  (`ConeMapper`: gated association, a Kalman landmark per cone, colour votes, a cone after 3 scans)
+  and plans the line down the middle of the blue and yellow gates as it goes (`Planner`: smoothed
+  middles, speed from curvature, the start line of large orange cones, the finish and the stop),
+  driven by the same path follower on the stack's own estimate. `big-sim --mission autocross --map`.
+  Stray markings are not a cone type of their own; they are obstacles (decided 2026-12-23).
+  Diagram: `software/autonomy/README.md`. Scoring autocross on this is #53.
+
+### 2026-12-25: step 3, autocross on the stack's own estimate (#53, after #425)
+
+- `big-sim --private --mission autocross --map --check --track dv_autocross_N`, N = 1-3, each
+  with and without `--sensor-noise`: all six pass (time, 0 cones, stopped 17-18 m past the finish,
+  Finished 0.2 s after the stop):
+
+  | track | exact sensors | `--sensor-noise` |
+  |---|---|---|
+  | dv_autocross_1 | 43.45 s | 43.57 s |
+  | dv_autocross_2 | 39.67 s | 39.85 s |
+  | dv_autocross_3 | 35.90 s | 35.81 s |
+
+- Nothing failed, so the scoring needed no fix. #425's gaps in the `MappedDriver` (found in #52's
+  review) are closed first, each with a unit test (`mapping_test.cpp`, `mapped_driver_test.cpp`):
+  no large orange line mapped (the staging pose is the line after 30 m, so the lap still ends and
+  the mission is reported finished, DD.2.1.3); a car staged on or past the line (it counts as
+  crossed); the start line refined until crossed; one side's cones missing (the line goes on by
+  the other side's at the track's width) and both (a 2 m/s creep for up to 20 m, then a stop);
+  scans drained before the estimate is ready. The plan follower's nearest-point window (200) is
+  in software/daq and was left. Flow diagram unchanged (`software/autonomy/README.md`).
+
+### 2026-12-25: strays as obstacles, the planner's gaps (#423, #426)
+
+- Gates are checked: at least the rules' track width (DD.4.4.1, 3 m less 0.3 m for the map's
+  error), within 30% of the last gate's width, the way through within 45 deg of the walk's. A stray
+  read as blue or yellow makes no gate. Cones the walk doesn't go through are obstacles: the line keeps
+  1 m from them (`clearance_m`). Off-course strays change nothing.
+- #425's review gaps closed, each with a unit test (`mapping_test.cpp`): the virtual start line is
+  across the first gate by the staging pose (off the middle or yawed works) and a real orange line
+  confirmed later takes over; the creep budget resets on any real progress of the line's end (1 m);
+  the creep follows the line's end curvature and stops 1 m short of a mapped cone; one-side
+  extrapolation offsets along the chain's local normal, one side at a time; an orange pair must lie
+  across the track the gates make (a stray pair nearer than the real line is passed over).
+  Also fixed: a single gate left 1 m ahead with the rest a gap gave an empty line.
+- `big-sim --private --mission autocross --map --check`, all six pass, 0 cones:
+
+  | track | exact sensors | `--sensor-noise` |
+  |---|---|---|
+  | dv_autocross_1 | 43.58 s | 43.62 s |
+  | dv_autocross_2 | 39.92 s | 40.25 s |
+  | dv_autocross_3 | 36.11 s | 36.34 s |
+
+  Stopped 17.3 m past the finish, Finished 0.2 s after. Flow diagram unchanged except the
+  planner node's label (`software/autonomy/README.md`).
+
+Review fixes (5288697), six autocross `--map --check` big-sims again, all PASS, 0 cones: dv_autocross_1
+43.56 s / 43.55 s (noise), _2 40.04 / 40.13 s, _3 35.86 / 35.88 s (stopped 17.3-18.3 m past the finish).
+A track changing width by more than 30% is followed (a gate square across it with two of its width
+beside it is taken when none of the old width is there); gate width is the gate's own, not across the
+car's yaw; the line's side at a stray is kept and nothing moves at the car; the creep counts only cones
+ahead within 0.9 m and a standing creep ends after 15 s; the orange line's on-track test also holds at
+the walk's ends.
+
+### 2026-12-25: the sim's clock in lockstep, `big-sim --fast` (#435)
+
+- Design as built: The clock, above. The plant ticks `ksu/<run>/clock` every millisecond of sim
+  time with every CAN frame counted so far per bus; the VCU's SIL (through
+  `ksu_autonomy_clock_pipe`), the BMS sim, the controller, the logger and the stack's driver each
+  drain their sockets to those counts, step, and ack; liveliness tokens let a killed member go at
+  once, and a 10 s timeout drops a hung one. The firmware's logic is untouched (`sil_main.cpp`'s
+  harness only); without `--fast` every program runs its old wall-clock path.
+- Every regression command passes both ways. Real time and `--fast` agree (wall time includes
+  about 1.5 s of start-up with `--fast`):
+
+  | run | real time | `--fast` | speed-up | score (`--fast`) |
+  |---|---|---|---|---|
+  | acceleration `--check` | 20.4 s | 4.2 s | 4.9x | 4.45 s, 0 cones, stopped 36.50 m past |
+  | skidpad `--check` | 39.2 s | 7.2 s | 5.5x | 5.75 s (laps 5.79, 5.79, 5.82, 5.71) |
+  | autocross `--check` | 46.6 s | 8.3 s | 5.6x | 31.20 s (31.19 real time) |
+  | autocross `--map --check` | 60.1 s | 10.7 s | 5.6x | 43.60 s (43.70 real time) |
+  | ebs-test `--check` | 13.8 s | 3.2 s | 4.3x | stopped 4.50 m after Stop (5.00 real time) |
+  | inspection `--check` | 37.1 s | 6.7 s | 5.5x | Finished 26.30 s after Go |
+  | `--fault stack-silent` | 11.8 s | 2.7 s | 4.4x | Emergency 70 ms after (60 real time) |
+  | `--laps 1` | 63.5 s | 8.8 s | 7.2x | 59.65 s, 0 cones (59.67 real time) |
+
+- `sim/determinism.sh` runs each twice: every plant line (each event at its sim time, the score)
+  the same, for every command above and `--sensor-noise` too. CI (`_sim.yml`) now runs every
+  mission scored with `--fast`, the two faults, and the determinism check on the mapped autocross.
+- A tick costs about 0.1 ms of wall time, nearly all of it the round trips over Zenoh.
+- Left: the course sweep (#441).
+
+### 2026-12-25: the missions on the next-gen 4WD car (#443, #444)
+
+- The car: kmslap's `car/nextgen.py`, estimated bottom-up (analysis/README.md, "The next-gen
+  car"): 292.5 kg with the driver, CG 0.292 m, wheelbase 1.550 m, four DTI F-MOT hubs. DTI over
+  AMK on kmslap's bench and ac18 lap; the VCU drives DTIs already.
+- `nix run .#big-sim` drives `ng_4wd_dti` now (cars.toml's `sim_default`);
+  `big-sim-rwd_emrax` is today's car. To run it at all: the plant takes the VCU's four DTI
+  commands and answers as a DTI does (ERPM, voltage, DC current), the BMS sim sums the four DC
+  currents, the stack gets the vehicle's parameters, and the car computer's controller doesn't
+  ask for control on a hub car (its slip controller is the EMRAX's, and its 240 N m would cap
+  all four wheels together).
+- Allocation: the VCU's `LOAD` split (by axle load, no yaw control; all the firmware has). The
+  Pi's torque vectoring (#446, `--controller qp`) comes on top.
+- Every regression command passes, `--fast`. Times against rwd_emrax's, and the plant's peak body
+  slip and yaw rate (`/plant/state`):
+
+  | run | rwd_emrax | ng_4wd_dti | peak body slip, yaw rate |
+  |---|--:|--:|---|
+  | acceleration `--check` | 4.45 s | 4.44 s | 0, 0 |
+  | skidpad `--check` | 5.76 s | 5.76 s | 2.4 deg, 77 deg/s |
+  | autocross `--check` | 31.19 s | 30.68 s | 4.5 deg, 74 deg/s |
+  | autocross `--map --check` | 43.5 s | 43.48 s | 4.3 deg, 73 deg/s |
+  | `dv_autocross_2 --map --sensor-noise` | 40.1 s | 40.02 s | 6.2 deg, 78 deg/s |
+  | `dv_autocross_3 --map --sensor-noise` | 35.9 s | 35.84 s | 4.8 deg, 80 deg/s |
+  | ebs-test, inspection, remote-stop, stack-silent | pass | pass | |
+  | `--laps 1` (ac18) | 59.67 s | 57.76 s, 0 cones | 14.2 deg, 111 deg/s |
+
+- The DV times barely move: the DV plans (grip 0.7, 6 m/s^2 at most), not the car, set them. No
+  spin anywhere; ac18's lap slides to 14 deg of body slip and recovers, the one place the load
+  split shows. Faster DV runs want hub-car plans (more acceleration) and the yaw control.
+- After merging #446 and #436: the same results, and `--fault perception-lost` /
+  `perception-lost-long` pass. `--controller fixed` (the VCU's load split alone) against
+  `--controller qp` (#446 on the Pi): acceleration 4.44 / 4.44 s, skidpad 5.76 / 5.76 s, autocross
+  30.68 / 30.90 s, ac18 lap 57.76 / 58.24 s, all clean; peak body slip 0 / 0.7, 2.4 / 2.5,
+  4.5 / 4.9, 14.2 / 14.6 deg. qp doesn't help on these plans yet. Its yaw-rate error isn't known:
+  ksu_daq_control's exit summary doesn't get printed when big-sim stops it.
+
+### 2026-12-25: the course sweep, `nix run .#sweep` (#441)
+
+- `sim/sweep.py` (flake app `sweep`): kmslap generates a course per seed (`export-dv --seed`, within
+  DD.4.4.1) into a scratch directory, and each is run with `big-sim --fast --private --mission
+  autocross --map --check [--sensor-noise]`, one at a time or `--jobs N` (each `--private` run has its
+  own namespace and run name). The plant's score line is parsed into a table (seed, length, time,
+  cones, stop distance, pass or fail and the plant's reason), a summary, `sweep.csv` and `sweep.json`.
+  big-sim gained `--courses DIR` (tracks and plans from DIR, not the repo's) so nothing is written to
+  the repo's data directories.
+- First sweep, seeds 100-129 with `--sensor-noise`: 30 of 30 passed. Courses 245-487 m, times 23.9-48.5 s
+  (median 40.5 s), 0 cones on every course, stopped 17.0-18.6 m past the finish. About 11 s of wall
+  time a course.
+
+### 2026-12-25: supervision, liveliness per node, a live node graph (#436)
+
+- Design as built: Supervision, above. Every node holds `ksu/<run>/@alive/<node>/<zid>`
+  (`liveliness.hpp`, shared with the sim's clock members); the driver's `Supervisor` (`--map`)
+  holds the car to a 2 m/s creep when perception's tokens go (at once) or its cones stop for
+  0.5 s, stops it after 4 s or 30 m, resumes after three messages in a row, and reports on
+  `supervisor/status`. The VCU's stack-alive check is untouched: `dv_drive_command` goes out as
+  it did in every mode.
+- `ksu_autonomy_graph` prints the live graph from the admin space and the tokens (text, `--json`,
+  `--watch`); sessions now enable the admin space and `Publisher` declares a publisher per topic.
+- Faults, `big-sim --fast --mission autocross --map` (the plant's truth, `PerceptionLossCheck`):
+  - `--fault perception-lost` (sensors silent 2.5 s, tokens kept): 11.2 m/s at the cut, creep 0.5 s
+    later on the message age, 2.1 m/s at the lowest, nominal again 40 ms after the cones return, no
+    Emergency.
+  - `--fault perception-lost-long` (sensors dead 10 s, tokens gone): creep 10 ms after the cut, on
+    the token; stopped 4.0 s in (13.9 m crept), held, nominal 40 ms after the sensors return and
+    driving on.
+  - The perception faults are not in the determinism check (CI): a token going is a Zenoh
+    liveliness event, not ordered with the clock's ticks, so the long fault's timing isn't
+    guaranteed the same each run (the check gave the same lines twice by luck of ordering, not
+    design). The mapped autocross scores as before (43.60 s) and stays deterministic.
+  - Sessions enable the admin space only when every listen locator is loopback (the car's
+    `--listen tcp/0.0.0.0` has it off, and the graph shows nothing of such a session).
+- Every regression command passes with `--fast` (acceleration `--smoke`, the five missions
+  `--check`, mapped autocross, `remote-stop`, `stack-silent`, `--laps 1`). CI (`_sim.yml`) runs
+  both new faults.
+- Left: the perception nodes that don't exist yet (step 4) take over the plant's `perception/*`
+  tokens; the stack's other stages (mapper, planner) are in the driver's process and have no
+  token of their own until they are programs.

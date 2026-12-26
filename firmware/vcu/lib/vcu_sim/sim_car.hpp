@@ -8,6 +8,7 @@
 #include <cascadia_pm100.hpp>
 #include <dti_hv500.hpp>
 #include <vehicle.hpp>
+#include <ksu_daq/models/cascadia_cm.hpp> // sim/devices (lib/ksu_devices)
 #include <ota.hpp>
 #include <parameters.hpp>
 #include <pedal_handeler.hpp>
@@ -112,6 +113,12 @@ struct Car : ResetFirst {
     state s = vcu.get_current_state();
     if (transitions.empty() || transitions.back().to != s)
       transitions.push_back({sim::now(), s});
+#if VEHICLE_HAS_CASCADIA
+    // After the VCU, so what it just sent is taken even if the caller clears
+    // tx before the next tick (the SIL does)
+    if (inverter_model)
+      step_inverter_model();
+#endif
   }
 
   // Run the loop at 1 kHz for `ms` of simulated time
@@ -178,6 +185,18 @@ struct Car : ResetFirst {
   void inverter_motor_rpm(int16_t rpm);
   void inverter_bus_current(double amps);
   void inverter_torque_feedback(double nm);
+  // The inverter as the shared CM200DX model (sim/devices CascadiaCm, the one the virtual car
+  // uses too) plays it, from now on: it takes each M192 the VCU sends, runs its state machine
+  // (needs the bus voltage, inverter_bus_voltage) and answers on the inverter bus every 10 ms
+  // with M170 (state), M171 (faults) and M172 (the torque it delivers). The helpers above
+  // still work, and the model's M172 replaces inverter_torque_feedback's
+  bool inverter_model = false;
+  // ...and the VCU's frames stop reaching it (the wire broke)
+  bool inverter_model_deaf = false;
+  ksu_daq::models::CascadiaCm cascadia;
+  const ksu_daq::models::CmOutputs &inverter_state() const {
+    return cascadia.out();
+  }
 #elif VEHICLE_HAS_DTI
   // What hub i's inverter reports, from now on (repeated with the voltage)
   void hub_rpm(size_t i, double rpm) { hub_state[i].rpm = rpm; }
@@ -207,6 +226,8 @@ struct Car : ResetFirst {
 
   // Walk the car from boot to READY_TO_DRIVE the way a driver would
   void drive_to_rtd();
+  // Boot to TS_ENERGIZED: the tractive system active, nobody's pressed RTD
+  void drive_to_ts_active();
 
   //
   //// Decoded views of what the VCU put on the wire
@@ -283,6 +304,10 @@ private:
   std::vector<can_message> repeating;
   uint32_t last_repeat_ms = 0;
   void repeat_status();
+#if VEHICLE_HAS_CASCADIA
+  void step_inverter_model();
+  uint64_t inverter_cursor = 0; // of inv().tx_total: what the model has taken
+#endif
 #if VEHICLE_HAS_DTI
   struct HubState {
     double rpm = 0, dc_amps = 0, volts = 0;

@@ -1,0 +1,580 @@
+// ksu_autonomy_driver: the stack's first driver, on the DAQ bus (sim/AUTONOMY.md, step 2).
+// Reads the VectorNav, the wheel speeds and the VCU's vcu_dv_status; estimates its own state from
+// the first two (sim/AUTONOMY.md, step 3) and publishes it on state/estimate; sends
+// dv_drive_command at 100 Hz, always, so the VCU knows the stack's alive; drives, on its
+// estimate, only while the VCU lets it (stack_drives). With --clock NAME it runs on the sim's clock in
+// lockstep (lockstep.hpp, sim/AUTONOMY.md "The clock"): the bus read on each tick, at its time, and its
+// 100 Hz loop and its estimator on the sim's time, not the wall clock.
+#include "ksu_autonomy/driver.hpp"
+
+#include <spdlog/spdlog.h>
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <numbers>
+#include <optional>
+#include <thread>
+
+#include "ksu/autonomy/v1/cones.pb.h"
+#include "ksu/autonomy/v1/path.pb.h"
+#include "ksu/autonomy/v1/state.pb.h"
+#include "ksu/autonomy/v1/supervisor.pb.h"
+#include "ksu_autonomy/app.hpp"
+#include "ksu_autonomy/clock.hpp"
+#include "ksu_autonomy/liveliness.hpp"
+#include "ksu_autonomy/lockstep.hpp"
+#include "ksu_autonomy/state_estimator.hpp"
+#include "ksu_autonomy/supervisor.hpp"
+#include "ksu_autonomy/transport.hpp"
+#include "ksu_can.hpp"  // the CAN codec (protocols/can)
+#include "ksu_daq/comms/socket_can.hpp"
+#include "ksu_daq/models/vehicle_params.hpp"
+#include "ksu_daq/sim/track.hpp"
+
+#ifndef KSU_AUTONOMY_DATA_DIR
+#define KSU_AUTONOMY_DATA_DIR "."
+#endif
+#ifndef KSU_VEHICLE
+#define KSU_VEHICLE "rwd_emrax"
+#endif
+
+namespace {
+
+constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track FILE] [--plan FILE]
+                           [--params FILE] [--laps N] [--for SEC] [--inspection]
+                           [--raw-pose] [--map] [--clock NAME] [--creep-mps V] [--lost-after SEC]
+                           [--creep-budget-s SEC] [--creep-budget-m M]
+                           [--run NAME] [--connect LOC] [--listen LOC] [--no-scout]
+
+  --can IF       the DAQ bus (default vcan_daq)
+  --map          drive a track it hasn't been given: map the cones the sensors report, plan the
+                 line as it goes, stop past the finish line it maps (autocross). --plan then
+                 gives only the follower's gains
+  --inspection   the inspection mission (DO.1.3): sweep the steering and turn the drivetrain
+                 slowly; no track, plan or parameters
+  --track FILE   the track (default ac18): where its frame sits on the earth
+  --plan FILE    the lap plan (default plans/<track>_)" KSU_VEHICLE R"(.json)
+  --params FILE  the car's parameters (default vehicle_params/)" KSU_VEHICLE R"(.toml)
+  --laps N       laps before the mission's done (default 1)
+  --for SEC      stop after SEC seconds
+  --clock NAME   step on the sim's clock in lockstep as member NAME (sim/AUTONOMY.md "The clock"),
+                 not the wall clock
+
+With --map, the supervisor (supervisor.hpp) holds the driver to a creep when perception is gone:
+its nodes' liveliness tokens (ksu/RUN/@alive/perception/...) or no cones for --lost-after, then a
+stop once the budget is spent; it reports on supervisor/status.
+  --creep-mps V       the speed held to without perception (default 2)
+  --lost-after SEC    no cones for this long is perception lost (default 0.5)
+  --creep-budget-s SEC, --creep-budget-m M
+                      the creep ends in a stop after this long or this far (default 4 s, 30 m)
+)";
+
+using Clock = std::chrono::steady_clock;
+
+// How long a frame from the car is trusted
+constexpr auto kStale = std::chrono::milliseconds(100);
+// How long the estimate may go without a position frame and still be driven on, s
+constexpr double kCoast = 0.5;
+
+constexpr const char* kConeTopics[] = {"perception/zed2i/cones", "perception/os1/cones"};
+
+ksu_autonomy::Colour to_colour(ksu::autonomy::v1::ConeColor c, bool& known) {
+  known = true;
+  switch (c) {
+    case ksu::autonomy::v1::CONE_COLOR_BLUE:
+      return ksu_autonomy::Colour::kBlue;
+    case ksu::autonomy::v1::CONE_COLOR_YELLOW:
+      return ksu_autonomy::Colour::kYellow;
+    case ksu::autonomy::v1::CONE_COLOR_ORANGE:
+      return ksu_autonomy::Colour::kOrange;
+    case ksu::autonomy::v1::CONE_COLOR_ORANGE_LARGE:
+      return ksu_autonomy::Colour::kOrangeLarge;
+    default:
+      known = false;
+      return ksu_autonomy::Colour::kBlue;
+  }
+}
+
+ksu::autonomy::v1::ConeColor to_proto(ksu_autonomy::Colour c) {
+  switch (c) {
+    case ksu_autonomy::Colour::kBlue:
+      return ksu::autonomy::v1::CONE_COLOR_BLUE;
+    case ksu_autonomy::Colour::kYellow:
+      return ksu::autonomy::v1::CONE_COLOR_YELLOW;
+    case ksu_autonomy::Colour::kOrange:
+      return ksu::autonomy::v1::CONE_COLOR_ORANGE;
+    case ksu_autonomy::Colour::kOrangeLarge:
+      return ksu::autonomy::v1::CONE_COLOR_ORANGE_LARGE;
+  }
+  return ksu::autonomy::v1::CONE_COLOR_UNSPECIFIED;
+}
+
+ksu::autonomy::v1::ConeMap to_message(const std::vector<ksu_autonomy::MapCone>& cones, uint32_t seq) {
+  ksu::autonomy::v1::ConeMap m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.mutable_header()->set_frame_id("map");
+  for (const auto& c : cones) {
+    auto* out = m.add_cones();
+    out->mutable_cone()->set_x(c.x);
+    out->mutable_cone()->set_y(c.y);
+    out->mutable_cone()->set_color(to_proto(c.colour));
+    out->mutable_cone()->set_confidence(float(c.colour_share));
+    out->set_observations(uint32_t(c.hits));
+    out->set_std_m(c.std_m);
+  }
+  return m;
+}
+
+ksu::autonomy::v1::PlannedPath to_message(const ksu_autonomy::PlannedLine& line, uint32_t seq) {
+  ksu::autonomy::v1::PlannedPath m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.mutable_header()->set_frame_id("map");
+  for (size_t i = 0; i < line.x.size(); ++i) {
+    auto* p = m.add_points();
+    p->set_x(line.x[i]);
+    p->set_y(line.y[i]);
+    p->set_heading(line.heading[i]);
+    p->set_curvature(line.curvature[i]);
+    p->set_speed(line.speed[i]);
+  }
+  m.set_s_finish(line.s_finish);
+  m.set_s_stop(line.s_stop);
+  return m;
+}
+
+ksu::autonomy::v1::StateEstimate to_message(const ksu_autonomy::StateEstimate& e, uint32_t seq) {
+  ksu::autonomy::v1::StateEstimate m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.mutable_header()->set_frame_id("map");
+  m.set_x(e.x);
+  m.set_y(e.y);
+  m.set_yaw(e.yaw);
+  m.set_vx(e.vx);
+  m.set_vy(e.vy);
+  m.set_yaw_rate(e.yaw_rate);
+  m.set_accel_x(e.accel_x);
+  m.set_accel_y(e.accel_y);
+  m.set_gyro_bias(e.gyro_bias);
+  m.set_x_std(e.x_std);
+  m.set_y_std(e.y_std);
+  m.set_yaw_std(e.yaw_std);
+  m.set_vx_std(e.vx_std);
+  m.set_vy_std(e.vy_std);
+  m.set_yaw_rate_std(e.yaw_rate_std);
+  return m;
+}
+
+ksu::autonomy::v1::SupervisorStatus to_message(const ksu_autonomy::SupervisorStatus& s, uint32_t seq) {
+  ksu::autonomy::v1::SupervisorStatus m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.set_mode(ksu::autonomy::v1::SupervisorStatus::Mode(int(s.mode)));
+  m.set_reason(s.reason);
+  m.set_perception_age_s(s.perception_age_s);
+  m.set_perception_nodes(uint32_t(s.perception_nodes));
+  m.set_degraded_s(s.degraded_s);
+  m.set_degraded_m(s.degraded_m);
+  m.set_speed_limit_mps(s.speed_limit_mps);
+  return m;
+}
+
+// What the car last said, from the reader's thread
+struct Heard {
+  std::mutex mutex;
+  ksu_autonomy::VectorNav vn;
+  std::chrono::steady_clock::time_point vn_at{}, status_at{};
+  bool stack_drives = false;
+  int status = 0;
+  double rl_rpm = 0, rr_rpm = 0;  // the rear wheels (an1_rl_wheelspeed, _rr_), for the inspection
+  // The stack's own state, from what's on the bus
+  std::unique_ptr<ksu_autonomy::StateEstimator> estimator;
+  double wheel_mps[2] = {0, 0};  // the front wheels (the rear ones drive, and slip)
+  double wheel_radius = 0.229;
+  Clock::time_point origin;  // the estimator's t = 0
+  double t(Clock::time_point now) const { return std::chrono::duration<double>(now - origin).count(); }
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  using namespace ksu_autonomy;
+  const std::string data = KSU_AUTONOMY_DATA_DIR;
+  std::string can_if, track_path, plan_path, params_path;
+  int laps = 1;
+  double duration = 0;
+  bool inspection = false;
+  SessionOptions session_opts;
+  std::string clock_name;
+  bool raw_pose = false, map = false;
+  SupervisorConfig supervision;
+  try {
+    Args args(argc, argv,
+              {"can", "track", "plan", "params", "laps", "for", "clock", "creep-mps", "lost-after",
+               "creep-budget-s", "creep-budget-m"},
+              {"help", "inspection", "raw-pose", "map"});
+    supervision.creep_mps = args.get_number("creep-mps", supervision.creep_mps);
+    supervision.lost_after_s = args.get_number("lost-after", supervision.lost_after_s);
+    supervision.creep_budget_s = args.get_number("creep-budget-s", supervision.creep_budget_s);
+    supervision.creep_budget_m = args.get_number("creep-budget-m", supervision.creep_budget_m);
+    if (supervision.creep_mps < 0 || supervision.lost_after_s <= 0 || supervision.creep_budget_s <= 0 ||
+        supervision.creep_budget_m <= 0) {
+      throw std::invalid_argument("the creep's speed, budgets and --lost-after must be positive");
+    }
+    map = args.has("map");
+    inspection = args.has("inspection");
+    if (args.has("help") || !args.positional().empty()) {
+      std::cerr << kUsage << kSessionUsage;
+      return args.has("help") ? 0 : 1;
+    }
+    can_if = args.get("can", "vcan_daq");
+    track_path = args.get("track", data + "/tracks/ac18.json");
+    plan_path = args.get("plan", data + "/plans/ac18_" KSU_VEHICLE ".json");
+    params_path = args.get("params", data + "/vehicle_params/" KSU_VEHICLE ".toml");
+    laps = int(args.get_number("laps", 1));
+    duration = args.get_number("for", 0);
+    session_opts = session_options(args);
+    clock_name = args.get("clock");
+    session_opts.lossless = !clock_name.empty();
+    raw_pose = args.has("raw-pose");
+    if (map && raw_pose) {
+      throw std::invalid_argument("--map maps from the stack's own estimate: not with --raw-pose");
+    }
+  } catch (const std::invalid_argument& e) {
+    std::cerr << e.what() << "\n" << kUsage << kSessionUsage;
+    return 1;
+  }
+
+  std::string error;
+  std::optional<ksu_daq::sim::Track> track;
+  std::optional<Driver> driver;
+  std::optional<MappedDriver> mapped;
+  InspectionDriver inspector;
+  double tire_radius = 0.229;
+  if (!inspection) {
+    // Where the frame sits on the earth comes from the track's file; its cones aren't used
+    track = ksu_daq::sim::Track::load(track_path, error);
+    auto plan = ksu_daq::sim::Plan::load(plan_path, error, !map);
+    const auto params = ksu_daq::models::VehicleParams::load(params_path, error);
+    if (!track || !plan || !params) {
+      spdlog::critical("{}", error);
+      return 1;
+    }
+    const auto* ratio = params->find("steer_ratio");
+    const auto* tire = params->find("tire_radius");
+    if (ratio == nullptr || tire == nullptr) {
+      spdlog::critical("the car's parameters have no {}", ratio == nullptr ? "steer_ratio" : "tire_radius");
+      return 1;
+    }
+    tire_radius = tire->value;
+    if (map) {
+      mapped = MappedDriver::create(std::move(*plan), *params, error);
+      if (!mapped) {
+        spdlog::critical("{}", error);
+        return 1;
+      }
+    } else {
+      auto follower = ksu_daq::sim::PlanFollower::create(std::move(*plan), *params, error);
+      if (!follower) {
+        spdlog::critical("{}", error);
+        return 1;
+      }
+      driver.emplace(std::move(*follower), ratio->value, laps);
+    }
+  }
+
+  install_stop_handlers();
+  // The time: the wall clock, or with --clock the sim's, its tick's time
+  const bool stepped = !clock_name.empty();
+  std::atomic<int64_t> sim_ns{0};
+  const auto now_fn = [&]() -> Clock::time_point {
+    return stepped ? Clock::time_point(std::chrono::nanoseconds(sim_ns.load())) : Clock::now();
+  };
+  Heard heard;
+  heard.wheel_radius = tire_radius;
+  heard.origin = Clock::now();
+  StateEstimatorConfig estimator_config;
+  if (track) {
+    estimator_config.origin_lat_deg = track->origin_lat;
+    estimator_config.origin_lon_deg = track->origin_lon;
+  }
+  heard.estimator = std::make_unique<StateEstimator>(estimator_config);
+  auto& estimator = *heard.estimator;
+  ksu_daq::comms::SocketCanReader reader(can_if, [&](const ksu_daq::comms::CanFrame& f) {
+    if (f.extended) {
+      return;
+    }
+    const auto now = now_fn();
+    std::lock_guard lock(heard.mutex);
+    if (ksu::can::vectornav_position m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.vn.lat_deg = m.vn_latitude;
+      heard.vn.lon_deg = m.vn_longitude;
+      heard.vn_at = now;
+      estimator.on_position(heard.t(now), m.vn_latitude, m.vn_longitude);
+    } else if (ksu::can::vectornav_velocity m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.vn.v_north = m.vn_v_n;
+      heard.vn.v_east = m.vn_v_e;
+      estimator.on_velocity(heard.t(now), m.vn_v_n, m.vn_v_e);
+    } else if (ksu::can::vectornav_attitude m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.vn.yaw_deg = m.vn_yaw;
+      estimator.on_yaw(heard.t(now), m.vn_yaw);
+    } else if (ksu::can::vectornav_gyro m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.vn.yaw_rate = m.vn_W_z;
+      estimator.on_yaw_rate(heard.t(now), m.vn_W_z);
+    } else if (ksu::can::vectornav_acceleration m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.vn.accel_y = m.vn_accel_y;
+      estimator.on_accel(heard.t(now), m.vn_accel_x, m.vn_accel_y);
+    } else if (ksu::can::an1_rl_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.rl_rpm = m.wheel_rpm;
+    } else if (ksu::can::an1_rr_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.rr_rpm = m.wheel_rpm;
+    } else if (ksu::can::an1_fl_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.wheel_mps[0] = m.wheel_rpm * 2 * std::numbers::pi / 60 * heard.wheel_radius;
+    } else if (ksu::can::an1_fr_wheelspeed m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.wheel_mps[1] = m.wheel_rpm * 2 * std::numbers::pi / 60 * heard.wheel_radius;
+      // The wheel sensors send together: the two fronts' mean, when the right one's in
+      estimator.on_wheel_speed(heard.t(now), (heard.wheel_mps[0] + heard.wheel_mps[1]) / 2);
+    } else if (ksu::can::vcu_dv_status m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.stack_drives = m.vcu_dv_stack_drives;
+      heard.status = m.vcu_dv_state;
+      heard.status_at = now;
+    }
+  });
+  if (stepped) {
+    reader.open();
+  } else {
+    reader.start();
+  }
+  ksu_daq::comms::SocketCanSender sender(can_if);
+  ksu::can::Tx<ksu::can::dv_drive_command> tx;
+  if (inspection) {
+    spdlog::info("ksu_autonomy_driver on {}: the inspection's sweep", can_if);
+  } else {
+    spdlog::info("ksu_autonomy_driver on {}: {}, {}; the car's pose from {}, the estimate under run {}",
+                 can_if,
+                 map ? std::string("mapping the cones the sensors report and planning as it goes")
+                     : plan_path + " (" + std::to_string(laps) + " laps)",
+                 track->name, raw_pose ? "the VectorNav as it is" : "its own estimate", session_opts.run);
+  }
+
+  static constexpr const char* kStatus[] = {"off",      "ready", "driving", "emergency",
+                                            "finished", "?",     "?",       "?"};
+  Session session(session_opts);
+  Publisher publisher(session);
+  std::optional<lockstep::Member> member;
+  std::optional<lockstep::Tick> tick;
+  bool first_tick = true;
+  if (stepped) {
+    member.emplace(session, clock_name);
+    member->join();
+    spdlog::info("on the sim's clock under {}, as {}", session.prefix(), clock_name);
+  }
+  // The node's token (ksu/<run>/@alive/driver): the stack's other nodes, the plant's sensors and
+  // a graph tool see it as long as this runs
+  Alive alive(session, "driver");
+  std::optional<Subscriber> perception;
+  std::optional<NodeWatch> nodes;
+  std::optional<Supervisor> supervisor;
+  if (mapped) {
+    perception.emplace(session, std::vector<std::string>(std::begin(kConeTopics), std::end(kConeTopics)));
+    nodes.emplace(session);
+    supervisor.emplace(supervision);
+  }
+  uint32_t supervisor_seq = 0;
+  SupervisorMode last_supervisor_mode = SupervisorMode::kNominal;
+  Clock::time_point next_supervisor_at{};
+  PoseHistory history;
+  auto next_map_at = Clock::now();
+  uint32_t seq = 0, map_seq = 0, path_seq = 0;
+  auto start = Clock::now();
+  auto next = start;
+  int last_status = -1;
+  bool was_finished = false;
+  uint64_t status_ticks = 0;
+  while (!g_stop) {
+    if (member) {
+      // Lockstep: the last tick done, then the next; the bus read to the frames sent before it, at
+      // its time; and on with the loop when its 10 ms are up
+      if (tick) {
+        member->ack(*tick, tick->t_ns + lockstep::kStepNs, {{can_if, sender.sent()}});
+        tick.reset();
+      }
+      tick = member->next(std::chrono::milliseconds(100));
+      if (!tick) {
+        continue;
+      }
+      sim_ns.store(int64_t(tick->t_ns));
+      set_sim_now(tick->t_ns);
+      if (first_tick) {
+        std::lock_guard lock(heard.mutex);
+        heard.origin = now_fn();
+      }
+      const auto it = tick->frames.find(can_if);
+      reader.drain(it == tick->frames.end() ? 0 : it->second);
+      if (first_tick) {
+        start = next = next_map_at = now_fn();
+        first_tick = false;
+      } else if (now_fn() < next) {
+        continue;
+      }
+    }
+    const auto now = now_fn();
+    if (duration > 0 && now - start >= std::chrono::duration<double>(duration)) {
+      break;
+    }
+    VectorNav vn;
+    double rear_rpm = 0;
+    StateEstimate estimate;
+    bool drives = false, ready = false;
+    int status = -1;
+    {
+      std::lock_guard lock(heard.mutex);
+      vn = heard.vn;
+      rear_rpm = (heard.rl_rpm + heard.rr_rpm) / 2;
+      const double te = heard.t(now);
+      estimator.predict_to(te);
+      ready = estimator.ready();
+      estimate = estimator.estimate();
+      const bool vn_fresh = now - heard.vn_at < kStale;
+      const bool status_fresh = now - heard.status_at < kStale;
+      // Drive only knowing where the car is, and that the VCU says to. On the estimate that
+      // is its own: it may coast through a short gap in the VectorNav's position
+      const bool pose_fresh =
+          inspection || (raw_pose ? vn_fresh : ready && estimator.position_age(te) < kCoast);
+      drives = pose_fresh && status_fresh && heard.stack_drives;
+      status = status_fresh ? heard.status : -1;
+    }
+    if (status != last_status) {
+      spdlog::info("the VCU's Driverless System: {}", status < 0 ? "not heard" : kStatus[status & 7]);
+      last_status = status;
+    }
+
+    const double t = std::chrono::duration<double>(now - start).count();
+    DriveCommand cmd;
+    if (inspection) {
+      cmd = inspector.step(t, drives, rear_rpm);
+      if (drives && ++status_ticks % 200 == 0) {
+        spdlog::info("sweeping: {:.1f} N m at {:.0f} rpm, {:.1f} deg", cmd.torque_nm, rear_rpm,
+                     cmd.steer_deg);
+      }
+    } else if (mapped) {
+      const auto obs = raw_pose ? to_track_frame(vn, track->origin_lat, track->origin_lon) : to_obs(estimate);
+      if (ready) {
+        publisher.publish("state/estimate", to_message(estimate, seq++));
+        history.add(now_ns(),
+                    {estimate.x, estimate.y, estimate.yaw, estimate.x_std, estimate.y_std, estimate.yaw_std});
+      }
+      // Every scan the sensors have sent, put where the car was when it was made. Drained before
+      // the estimate is ready too, so a backlog from then isn't mapped at the oldest pose after
+      for (int n = 0; n < 100; ++n) {
+        const auto envelope = perception->receive(std::chrono::milliseconds(0));
+        if (!envelope) {
+          break;
+        }
+        supervisor->on_message(t);
+        ksu::autonomy::v1::ConeArray scan;
+        Pose pose;
+        // A scan from before the pose history has no pose: it would land at the oldest
+        if (!ready || !scan.ParseFromString(envelope->bytes) || !history.has(scan.header().stamp_ns()) ||
+            !history.at(scan.header().stamp_ns(), pose)) {
+          continue;
+        }
+        std::vector<Detection> detections;
+        for (const auto& c : scan.cones()) {
+          bool known = false;
+          const Colour colour = to_colour(c.color(), known);
+          if (known) {
+            detections.push_back({c.x(), c.y(), colour, c.confidence()});
+          }
+        }
+        mapped->mapper().update(scan.header().stamp_ns(), pose, detections);
+      }
+      cmd = mapped->step(t, drives, obs);
+      // Supervision: perception gone holds the speed to a creep and then stops the car; it only
+      // lowers what the line asks for. dv_drive_command below goes out as always, so the VCU's
+      // stack-alive check (DD.3.2.2) hears the same stack in every mode
+      if (supervisor->update(t, int(nodes->count_under("perception")), obs.vx)) {
+        const auto& s = supervisor->status();
+        if (s.mode == SupervisorMode::kNominal) {
+          spdlog::info("t {:.2f} s: perception is back: driving as planned", t);
+        } else {
+          spdlog::warn("t {:.2f} s: supervisor: {}: {}", t, mode_name(s.mode), s.reason);
+        }
+      }
+      if (drives) {
+        cmd = supervisor->limit(cmd, obs.vx);
+      }
+      if (supervisor->mode() != last_supervisor_mode || now >= next_supervisor_at) {
+        last_supervisor_mode = supervisor->mode();
+        next_supervisor_at = now + std::chrono::seconds(1);
+        publisher.publish("supervisor/status", to_message(supervisor->status(), supervisor_seq++));
+      }
+      if (mapped->replanned()) {
+        publisher.publish("planner/path", to_message(mapped->line(), path_seq++));
+      }
+      if (ready && now >= next_map_at) {
+        next_map_at = now + std::chrono::milliseconds(500);
+        publisher.publish("map/cones", to_message(mapped->mapper().cones(), map_seq++));
+      }
+      if (mapped->finished() && !was_finished) {
+        spdlog::info("past the finish and stopped: the mission's done");
+        was_finished = true;
+      }
+      if (drives && ++status_ticks % 200 == 0 && !mapped->follower().plan().v.empty()) {
+        const auto& f = mapped->follower();
+        const auto& line = mapped->line();
+        spdlog::info(
+            "{} cones mapped, line {:.0f} m to {}, {:.1f} m/s (plan {:.1f}), off the line {:.2f} m: {:.0f} N "
+            "m, "
+            "{:.1f} deg, {:.0f} bar",
+            mapped->mapper().cones().size(), line.s.empty() ? 0.0 : line.s.back(),
+            line.s_finish >= 0 ? "the finish" : "its end", obs.vx, f.plan().v[f.index()], f.lateral_error(),
+            cmd.torque_nm, cmd.steer_deg, cmd.brake_bar);
+      }
+    } else {
+      const auto obs = raw_pose ? to_track_frame(vn, track->origin_lat, track->origin_lon) : to_obs(estimate);
+      if (ready) {
+        publisher.publish("state/estimate", to_message(estimate, seq++));
+      }
+      cmd = driver->step(t, drives, obs);
+      if (driver->finished() && !was_finished) {
+        if (driver->follower().plan().closed) {
+          spdlog::info("{} laps: the mission's done", driver->laps_done());
+        } else {
+          spdlog::info("past the finish and stopped: the mission's done");
+        }
+        was_finished = true;
+      }
+      // Every 2 s while driving: where it is on the plan, and what it asks for
+      if (drives && ++status_ticks % 200 == 0) {
+        const auto& f = driver->follower();
+        spdlog::info(
+            "s {:.0f} m, {:.1f} m/s (plan {:.1f}), off the line {:.2f} m: {:.0f} N m, {:.1f} deg, {:.0f} bar",
+            f.plan().s[f.index()], obs.vx, f.plan().v[f.index()], f.lateral_error(), cmd.torque_nm,
+            cmd.steer_deg, cmd.brake_bar);
+      }
+    }
+
+    auto& m = tx.msg;
+    m.dv_torque_request = cmd.torque_nm;
+    m.dv_steering_angle = cmd.steer_deg;
+    m.dv_brake_pressure = cmd.brake_bar;
+    m.dv_mission_finished = cmd.mission_finished;
+    uint8_t data_out[8];
+    const uint8_t len = tx.encode(data_out);
+    sender.send(ksu::can::dv_drive_command::kId, false, data_out, len);
+
+    next += std::chrono::milliseconds(10);
+    if (!member) {
+      std::this_thread::sleep_until(next);
+    }
+  }
+  reader.stop();
+  return 0;
+}

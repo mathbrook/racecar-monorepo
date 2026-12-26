@@ -23,6 +23,14 @@ struct Args {
   // What vectornav_time counts from: the Unix epoch (UTC), or the GPS epoch (1980-01-06, no
   // leap seconds)
   bool vectornav_gps_epoch = false;
+
+  // With --clock NAME: a member of the sim's clock in lockstep (software/autonomy lockstep.hpp),
+  // stamping each frame with the sim's time; the clock's transport (the stack's: --run, --connect,
+  // --listen, --no-scout)
+  std::string clock;
+  std::string run = "default";
+  std::vector<std::string> connect, listen;
+  bool scout = true;
 };
 
 // Parses the command line; prints usage or an error and returns nothing when the program

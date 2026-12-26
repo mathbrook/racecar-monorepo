@@ -87,17 +87,17 @@ def skidpad(radius: float = SKIDPAD_RADIUS, laps: int = 2, direction: int = 1) -
                                ("straight", 15.0)])
 
 
-def speed_profile(path: Path, a_lat: float, a_accel: float, a_brake: float,
+def speed_profile(path: Path, a_lat: float, a_accel, a_brake: float,
                   v_max: float = 35.0, v_start: float | None = None) -> np.ndarray:
     """Fastest speed along the path within lateral / longitudinal acceleration
-    limits (forward-backward pass). A quasi-steady target for the driver, not a
+    limits (forward-backward pass). a_accel: m/s^2, or a function of speed (power_limited_accel). A quasi-steady target for the driver, not a
     prediction: the car may not manage it."""
     v = np.minimum(v_max, np.sqrt(a_lat / np.maximum(np.abs(path.k), 1e-6)))
     ds = np.diff(path.s)
     if v_start is not None:
         v[0] = min(v[0], v_start)
     for i in range(1, len(v)):
-        v[i] = min(v[i], math.sqrt(v[i - 1] ** 2 + 2 * a_accel * ds[i - 1]))
+        v[i] = min(v[i], math.sqrt(v[i - 1] ** 2 + 2 * (a_accel(v[i - 1]) if callable(a_accel) else a_accel) * ds[i - 1]))
     for i in range(len(v) - 2, -1, -1):
         v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + 2 * a_brake * ds[i]))
     return v

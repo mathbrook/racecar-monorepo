@@ -81,13 +81,20 @@ async def main():
         check(all(t in client.channels for t in topics), f"Foxglove advertises {topics}")
         await client.subscribe(topics)
 
-        # The VCU: inverter enabled, 100 N m, at 100 Hz for 3 s
+        # The VCU: inverter disabled for 0.5 s (the CM's enable lockout wants a Disable first,
+        # 8.7.1, and its VSM gets to ready), then enabled, 100 N m, at 100 Hz for 3 s
         m192 = car["M192_Command_Message"]
-        command = m192.encode({"VCU_INV_Torque_Command": 100, "VCU_INV_Speed_Command": 0,
-                               "VCU_INV_Direction_Command": 1, "VCU_INV_Inverter_Enable": 1,
-                               "VCU_INV_Inverter_Discharge": 0, "VCU_INV_Speed_Mode_Enable": 0,
-                               "VCU_INV_Rolling_Counter": 0, "VCU_INV_Torque_Limit_Command": 0})
-        task = inv_bus.send_periodic(can.Message(arbitration_id=m192.id, data=command, is_extended_id=False), 0.01)
+
+        def command(enable, torque):
+            return can.Message(arbitration_id=m192.id, is_extended_id=False, data=m192.encode({
+                "VCU_INV_Torque_Command": torque, "VCU_INV_Speed_Command": 0,
+                "VCU_INV_Direction_Command": 1, "VCU_INV_Inverter_Enable": enable,
+                "VCU_INV_Inverter_Discharge": 0, "VCU_INV_Speed_Mode_Enable": 0,
+                "VCU_INV_Rolling_Counter": 0, "VCU_INV_Torque_Limit_Command": 0}))
+
+        task = inv_bus.send_periodic(command(0, 0), 0.01)
+        await client.pump(0.5)
+        task.modify_data(command(1, 100))
         await client.pump(2.7)
         # The sockets' queues filled long ago with the first frames: drop them, then take fresh ones
         buses = (("inv", inv_bus), ("daq", daq_bus), ("bms", bms_bus))

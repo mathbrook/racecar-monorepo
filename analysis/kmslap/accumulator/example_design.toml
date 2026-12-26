@@ -1,0 +1,60 @@
+# The design choices a layout can't know, which settle the rules checker's "review"
+# items. Every field is optional; see design.py for all of them. Units: V, A, s, m, mm, N, C.
+#
+#   kmslap accumulator check cosmx 140 1 --design kmslap/accumulator/example_design.toml
+#
+# These are illustrative values for a 600 V pack, not a component selection.
+
+[container]
+joint = "weld"                       # continuous welds (set weld_ratio / weld_length_mm if interrupted)
+lid_positive_locking = true
+closed = true
+vent = true
+module_insulation = true             # aramid between Modules and over each one
+pole_insulation_rating_v = 1000
+attachment_method = "corner"
+attachment_points = 8
+attachment_rating_n = 6000           # each; the corner method needs 1/4 x pack mass x 40 g
+holes = [{ diameter_mm = 8, shape = "round", airflow = true }]
+
+[modules]                            # applied to every Module
+rated_g = [40, 40, 20]
+attachment_rated_g = [40, 40, 20]
+attachment_positive_locking = true
+
+[electrical]
+fuse_voltage_v = 1000
+fuse_interrupt_a = 20000
+link_rating_documented = true
+bms_detects_open_link = true
+ir_normally_open = true
+ir_both_poles = true
+maintenance_plugs = 4                # one per Module boundary (5 Modules)
+plugs_break_both_poles = true
+msd = true
+msd_height_m = 0.40
+precharge = true
+precharge_pct = 95
+precharge_feedback = true
+precharge_relay_mechanical = true
+ptc_used = false
+discharge = true
+discharge_rated_s = 30
+discharge_fused = false
+voltage_indicator = true
+voltage_indicator_hardwired = true
+tsmp = true
+tsmp_resistor_ohm = 15000
+ts_glv_barrier = true
+pcb_clearance_mm = 3.0
+pcb_creepage_mm = 4.0
+pcb_conformal = true
+bms_v_max = 4.20                     # COSMX: 4.28 V max, 3.0 V min
+bms_v_min = 3.10
+bms_v_accuracy = 0.005
+bms_t_max = 42                       # COSMX continuous-discharge limit is 45 C (EV.8.5.2)
+bms_t_accuracy = 2
+sense_ocp = true
+sense_ocp_rating_v = 125
+temp_at_negative_terminal = true
+bms_isolated_at_module_boundaries = true

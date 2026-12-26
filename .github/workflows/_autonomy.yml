@@ -1,0 +1,35 @@
+name: autonomy
+
+# software/autonomy and protocols/autonomy: the driverless stack. Called by ci.yml, not run
+# on its own. Builds, unit tests, a smoke test of a few seconds, and linting; never a whole
+# mission or anything rendered (those run on a laptop: sim/AUTONOMY.md).
+on:
+  workflow_call:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The build runs the unit tests and the smoke test; linting needs only one arch
+          - { runner: ubuntu-latest, system: x86_64-linux, checks: build clang-format buf-lint }
+          # The Pi's and the Orin's arch, natively (free arm runners for public repos)
+          - { runner: ubuntu-24.04-arm, system: aarch64-linux, checks: build }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: software/autonomy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+
+      - name: nix build its checks (${{ matrix.system }})
+        env:
+          CHECKS: ${{ matrix.checks }}
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          targets=()
+          for c in $CHECKS; do targets+=(".#checks.$SYSTEM.$c"); done
+          nix build --accept-flake-config -L "${targets[@]}"
