@@ -135,6 +135,7 @@ The user (binding):
 | 2026-12-26 | `LV_IN` on two AT contacts, each with its own 10 A fuse in the harness (EV.7.6.3): 15.9 A worst case at 9 V | one pin "sized for ~13 A" |
 | 2026-12-26 | INV and DAQ pass through the board (FRONT-A to REAR-A); the dash joins the front INV run in the harness; DAQ for the bench at REAR-A | INV on FRONT, REAR and COCKPIT; DAQ on DEBUG |
 | 2026-12-26 | Telemetry USB VBUS: U1201 TPS1H200A-Q1 from `5V_CM5`, 0.5 A, DIAG_EN low (full protection, no diagnostics) | "the switch on 12_Connectors", no part |
+| 2026-12-26 | Hold-up bulk (tq #522): C856 Chemi-Con HHXE630GRA151MJH0G 150 µF 63 V hybrid polymer, 16 mΩ, AEC-Q200, on `HOLDUP_CM5`; the 10 F automotive cells are not chosen: none meets 29 mΩ at end of life (Q26). U806, D802 (08) and U901 (09) get their library footprints by a per-part relink, not a project-wide Update From Libraries | "~150 µF polymer, part TBD" |
 | 2026-12-26 | GMSL2 PoC filter (tq #522, Q21): Murata Bias-T M-3L-800-0 per link on 12_Connectors, 2 x LQW32FT2R2M0HL + LQW43FT180M0HL with 1.0k across it, 4.7 µF at the supply end; 800 mA against the 0.5 A limit; designed without ADI's PoC guide at the user's OK, validate on the bench (S-parameters / eye); `POC_CAM0/1` become ports | "PoC filter not drawn" |
 | 2026-12-26 | U1001 KSZ9477STXI placed (tq #522, Q20 closed): symbol built with the pin-table check off once at the user's OK; TQFP-128 EP footprint IPC-7351B N from DS00002392C Figure 8-2; straps held by 10k pull-ups (SPI management, start switch, normal link-up, auto-negotiation, SYNCLKO high); ports 5-7 unused with No ERC; `GPIO_1` (1588 event) stays on TP1003, `LIDAR_SYNC` stays the CM5 PHY's `SYNC_OUT` | U1001 unplaced, `SW_*` labels and a note; "straps at their defaults, no resistors" |
 
@@ -1194,7 +1195,7 @@ at 5 V through its buck, 4.4 W), **PBACKUP = 22 W**, step-up efficiency η = 0.9
 | Stack | n = 2 (CAP_SLCT1 low, CAP_SLCT0 to VCC2P5, Table 1; CAP3, CAP4 tied to CAP2) | 2 x 10 F (C854, C855), 5 F |
 | Charge voltage | VCAP = (1 + RFBC1/RFBC2) x 1.2 V (VCAP DAC full scale) | R834/R835 374k/118k: 5.00 V, 2.50 V a cell (under 2.7 V for life) |
 | Backup floor | VCELL(MIN) = 1.2 V (stack 2.4 V) | E = ½ x 5 F x (5.0² - 2.4²) = 48.1 J: 48.1 x 0.9 / 22 W = **1.97 s** new, 1.6 s at 80 % capacitance. The MCU cuts the domain after the CM5's unmount or 2 s |
-| Cell ESR | RSC ≤ η(1 - αB) n VCELL(MAX)² / (4 PBACKUP), αB = 1 - (1.2/2.5)² = 0.770 | **29 mΩ per cell, end of life**; check: VCELL(MIN) ≥ √(4 RSC PBACKUP / (n η)) = 1.19 V. The cells' part is open: 10 F, ≥ 2.7 V, ESR ≤ 29 mΩ at end of life, ≥ 11 A pulse |
+| Cell ESR | RSC ≤ η(1 - αB) n VCELL(MAX)² / (4 PBACKUP), αB = 1 - (1.2/2.5)² = 0.770 | **29 mΩ per cell, end of life**; check: VCELL(MIN) ≥ √(4 RSC PBACKUP / (n η)) = 1.19 V. The cells' part is open (Q26, tq #522): no 10 F cell found meets 29 mΩ at end of life and -40 to +85 °C; C854/C855 stay generic 10 F |
 | Backup current | P / (η VCAP) at 2.4 V | 10.2 A; ripple 2.4 (1 - 2.4/7.0) / (4.7 µH x 500 kHz) = 0.67 A, peak 10.5 A |
 | Charge/backup sense RSNSC | ICHG(MAX) = 32 mV / RSNSC, IPEAK = 58 mV / RSNSC | R825 4 mΩ WSL2512: 8.0 A, IPEAK 14.5 A (38 % over 10.5 A); 10.2² x 4 mΩ = 0.42 W |
 | Input current limit | Figure 3: 32 mV = RSNSI1 ILOAD + (RSNSI1 + RSNSI2) IINCHG | R823 10 mΩ (load and charger) + R824 33 mΩ (charger only): charger input 32 mV / 43 mΩ = **0.74 A** with no load, zero once the load reaches 32 mV / 10 mΩ = 3.2 A (IINCHG = 0.74 - 0.23 ILOAD). 8.9 W of charging at 12 V: the stack fills in about 8 s. The backup current (22 W / 7 V = 3.1 A) also flows through R824: 0.33 W |
@@ -1204,7 +1205,7 @@ at 5 V through its buck, 4.4 W), **PBACKUP = 22 W**, step-up efficiency η = 0.9
 | Backup output | VOUT = (1 + RFBO1/RFBO2) x 1.2 V; RFBO1 CFBO1 = 1 / (2π x 2 kHz) | R832/R833 442k/90.9k: **7.03 V**; C839 180 pF. 7 V keeps both LM61460-Q1s, U804 and `VIN_MCU` (through D202, ~6.5 V) in regulation |
 | Compensation | VC 8.2-10 nF when backing up below 8 V; 1k-3k in series at low VOUT | C838 10 nF + R831 1.00k; tune at bring-up |
 | CCAP | (1 / (8 CCAP fSW) + RESR) ≤ n RSC / 5 = 11.6 mΩ | ≥ 21.6 µF effective: C848-C851 4 x 22 µF 10 V X7R (~50 µF at 5 V) |
-| COUT | 100 µF of bulk per 2 A of backup current, plus ceramics | C843/C844 10 µF 50 V + C845 100 nF at the switch (`HU_VOUTSN`). **Bulk: ~150 µF polymer on `HOLDUP_CM5`, part TBD** (no capacitor data sheet in hand) |
+| COUT | 100 µF of bulk per 2 A of backup current, plus ceramics | C843/C844 10 µF 50 V + C845 100 nF at the switch (`HU_VOUTSN`). Bulk (tq #522): **C856 Chemi-Con HHXE630GRA151MJH0G**, 150 µF 63 V conductive-polymer hybrid, ESR 16 mΩ max (20 °C, 100 kHz), 4.1 A rms ripple at 125 °C, 10 x 16.5 mm SMD (JH0), terminal G (vibration-resistant), -55 to +135 °C, AEC-Q200 compliant (HXE catalog E1001Z). 63 V over the 34.2 V clamp (1.8x); 150 µF against 100 µF per 2 A for the 3.1 A backup current; the boost's output ripple (about 3.1 A x √(D/(1-D)) = 4.3 A rms at D = 0.66, shared with C843/C844, for the ≤ 2 s of a backup) inside its 4.1 A. No footprint yet: the HXE catalog has no land pattern (Chemi-Con's land drawing for the JH0 case is needed) |
 | Switches | VDSS over 34.2 V; PCOND = (VCAP/VOUT or 1 - VCAP/VOUT) I² RDS(ON)(1 + δΔT); PTRAN = ½ VOUT² I CRSS fSW | Q802 (top), Q803 (bottom) NVMFS6H836NL: 80 V, 7.8 mΩ max at 4.5 V, 11.7 mΩ hot, CRSS 11 pF, QG 16 nC. Backup at 2.4 V, 10.2 A: bottom 0.80 W, top 0.42 W; charging at 34.2 V: top 0.03 + 0.03 W, bottom 0.19 W |
 | Ideal diodes | 30 mV forward regulation; VDSS over 34.2 V | Q801 (input, `LV_PROT` to `HU_VOUTSP`), Q804 (output, stack to `HU_VOUTSN`): NVMFS6H836NL, 30 mV up to 3.8 A |
 | Gate drive and IC | PG = (QGTOP + QGBOT) fSW VOUT; TJ = TA + VOUT (IQ + IG) θJA | 32 nC x 500 kHz x 34.2 V = 0.55 W; 34.2 V x 20 mA x 34 °C/W: TJ 108 °C at 85 °C. VIN 34.2 V is inside the 35 V operating range (OV lockout 38.6 V) |
@@ -1703,6 +1704,21 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   (bench-only ports behind caps; the radio's lines sit inside the harness). Recommend: a
   low-capacitance 2-line array on each USB pair once a part passes the pin-table check (as
   Q22).
+- **Q26. The hold-up cells (C854, C855).** The user asked for Maxwell/Eaton automotive 10 F
+  2.7-3.0 V cells with ESR ≤ 29 mΩ at end of life, rated -40 to 85 °C (tq #522). eaton.com
+  refuses scripted downloads ("Access Denied"), so no Eaton data sheet is in hand; what Eaton's
+  and the distributors' web pages give: the 10 F TV1030-3R0106-R is 26 mΩ new with a 200 %
+  end-of-life ESR (52 mΩ), -40 to +65 °C, industrial; the AEC-Q200 TVA series starts at 25 F
+  (TVA1625-3R0256-R 18 mΩ, TVA1635 35 F 15 mΩ, TVA1840 60 F 13 mΩ, 3.0 V; 2.5 V at 85 °C; end of
+  life 200-250 % by part). So a 10 F cell can't meet 29 mΩ at end of life. Options: (a) 2 x
+  TVA1840-3R0606-R 60 F, 26-33 mΩ at end of life: backup ½ x 30 F x (5.0² - 2.4²) x 0.9 / 22 W =
+  11.8 s, the stack fills in about 42 s at 8.9 W, every other LTC3350 value unchanged (RSC is
+  per cell; the charge current, RSNSC, inductor and RTST don't depend on C); (b) keep 10 F and
+  cut PBACKUP to what the logger needs (the 29 mΩ limit scales as 1/PBACKUP: 52 mΩ allows
+  12 W, without `VIN_MCU`'s 4.4 W and the NVMe at idle); (c) 2 x TVA1635 35 F if its end-of-life
+  ESR is 200 % (30 mΩ, marginal). Recommend (a), after the user downloads Eaton's TVA data
+  sheet ELX1087 in a browser into `datasheets/` to confirm the end-of-life ESR, the 85 °C
+  rating and the 18 x 40 mm can; then the footprint and the C854/C855 swap follow.
 - **Q25. The OS1 cable.** The board splits the OS1's 12-pin sensor cable (datasheet p. 6):
   pairs to the M12, power and sync to J1210. Recommend: order the flying-lead sensor cable and
   build that split in the harness; check the OS1's sync input level against the CM5's 3.3 V
