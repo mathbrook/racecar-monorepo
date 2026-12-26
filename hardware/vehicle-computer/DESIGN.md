@@ -89,6 +89,7 @@ The user (binding):
 | 2026-12-25 | DT.2.1: steering and brake actuator power comes in on its own input, `ACT_IN`, already switched by the GLVMS, DSMS, RES relay and EBS relay in the harness; the board only protects it (`ACT_PWR`) | EBS valves fed from `HS_LV` (LV_PROT) |
 | 2026-12-25 | Rails: MCU domain LMR36015-Q1 5 V then TLV767-Q1 3.3 V; sensor supplies TPS7B4253-Q1 tracking `5V_MCU`; network LMR36015-Q1 3.3 V; CM5 LM61460-Q1 5 V/6 A from the hold-up bus; front node and VectorNav TPS1H200A-Q1, on by default | "buck", "LDO", "tracking LDO", "eFuse" |
 | 2026-12-25 | The MCU domain's input is `LV_PROT` OR the CM5 hold-up bus (two Schottkys), so the MCU outlives an LV loss long enough to sequence the CM5's shutdown | MCU from `LV_PROT` only (it would die first and drop `EN_CM5`) |
+| 2026-12-26 | BSPD in Altium (03_BSPD): LM2901B-Q1 comparators on `LV_PROT` (input range), sensor supply TPS7B4253-Q1 tracking `5V_BSPD`, persistence 0.31 s nominal / 0.455 s worst case, current trip 7.4 A (DHAB S/133 ch1; 5 kW = 9.31 A at 537 V), brake 30 bar (Q18), SN74HCS74-Q1 latch cleared only at power-on, G5Q-1A4 relay (5 A 30 VDC), SN74LVC2G17-Q1 Schmitt Ioff state buffers | round 2: LM2901 on 5 V, 10 Ω sensor supply, CD4013, external reset button (IF-16), G5V-1 (1 A), 74LVC3G34/1G34, thresholds TBD |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -194,7 +195,7 @@ relay is not a safety output of the MCU's: it belongs to the BSPD alone (P-13).
 | P-10 | A powered-off domain neither loads nor back-powers a powered one: signals between domains go through parts rated for it (Ioff, or isolation). | Bench: each domain off in turn, the others on; measure the off domain's rails (under 0.3 V) and check every crossing signal still works. |
 | P-11 | A module's CAN transceiver is in the module's domain; unpowered, it leaves the bus recessive and unloaded. The MCU's transceivers (and the DAQ bus's SPI controller) are in the MCU domain. | Bench: power off the CM5 and Orin domains with traffic on DAQ; no error frames, the MCU's DAQ traffic continues. |
 | P-12 | A module's brownout or crash never resets the MCU, and vice versa only by the MCU's choice. | Bench: brown out each module domain (sag its rail); the MCU's reset line doesn't move. |
-| P-13 | **The BSPD is a hardware island.** No MCU or module net reaches the BSPD's comparators, latch, relay driver or the SDC contacts, except the read-only state lines (through 5 V-tolerant Ioff buffers powered by the MCU domain) and the MCU's high-impedance SDC senses. The BSPD's regulator takes `LV_PROT` directly, with no enable from anything. | Bench: halt the MCU in the debugger (or hold it in reset), turn every module domain off; drive the current sensor input (the CS+/CS- test, R-39) and the BSPD brake input: the SDC opens within 0.5 s and stays open; repeat with each sensor input open and shorted. Netlist check: every net on the BSPD sheet except `LV_PROT`, `GND`, the sensor inputs, `BSPD_SENS_5V`, `BSPD_RESET` and `SDC_BSPD_*` connects only to BSPD parts and buffer inputs. |
+| P-13 | **The BSPD is a hardware island.** No MCU or module net reaches the BSPD's comparators, latch, relay driver or the SDC contacts, except the read-only state lines (through 5 V-tolerant Ioff buffers powered by the MCU domain) and the MCU's high-impedance SDC senses. The BSPD's regulator takes `LV_PROT` directly, with no enable from anything. | Bench: halt the MCU in the debugger (or hold it in reset), turn every module domain off; drive the current sensor input (the CS+/CS- test, R-39) and the BSPD brake input: the SDC opens within 0.5 s and stays open; repeat with each sensor input open and shorted. Netlist check: every net on the BSPD sheet except `LV_PROT`, `GND`, the sensor inputs, `5V_BSPD`, `3V3_MCU` (the buffers' supply), `BSPD_SENS_5V` and `SDC_BSPD_*` connects only to BSPD parts and buffer inputs. |
 
 ## Block diagram
 
@@ -203,9 +204,9 @@ flowchart LR
     LV["LV input 9-32 V<br/>(GLV)"] --> PROT["input protection<br/>reverse, surge, eFuse<br/>LV_PROT"]
 
     subgraph BSPDD["BSPD island (P-13, always on)"]
-        REGB["5 V LDO<br/>TPS7B8150"] --> CMP["comparators x8<br/>LM2901 x2<br/>current, brake, open/short"]
+        REGB["5 V LDO<br/>TPS7B8150"] --> CMP["comparators x8<br/>LM2901B x2<br/>current, brake, open/short"]
         CMP --> TMR["0.5 s persistence<br/>RC timer"]
-        TMR --> LATCH["latch<br/>CD4013"]
+        TMR --> LATCH["latch<br/>SN74HCS74<br/>power-on clear only"]
         LATCH --> RLY["SDC relay<br/>normally open"]
     end
 
@@ -412,29 +413,82 @@ thresholds, delay, relay part and whether its reset button was reachable from th
 
 ### This board's BSPD (the BSPD sheet)
 
+Drawn on `altium/03_BSPD` (tq #514); the KiCad sheet `bspd.kicad_sch` is round 2 and is
+superseded. Every value below was rechecked against the datasheets in `altium/datasheets/`
+and FSAE 2027 EV.8.7.
+
 | Block | Parts | What it does |
 |---|---|---|
-| Supply | U101 TPS7B8150-Q1 (40 V LDO, 150 mA), from `LV_PROT`, EN tied to its input | `5V_BSPD`; no enable from anything (P-13). Load about 65 mA (relay coil 30 mA, sensors, logic): 0.5 W at 12 V, 1.7 W at 32 V, so the WSON's pad needs copper, and a 24 V LV system would want a small buck instead |
-| Sensor supply | R101 10 Ω | `BSPD_SENS_5V` (IF-63) to the current sensor and the BSPD's brake sensor |
-| Inputs | R102-R105, C103-C104 | 10K series, 100K pull-down (an open input reads 0 V: out of range low), filter |
-| Thresholds | R106-R115 | dividers from `5V_BSPD`, ratiometric with the sensors: `VTH_I` (5 kW of current, TBD from the current sensor and the pack's nominal voltage), `VTH_P` (hard braking, TBD from the brake sensor), `VTH_LO` 0.24 V, `VTH_HI` 4.76 V, `VMID` 2.5 V |
-| Comparators | U102, U103 LM2901 (quad, open collector; inputs take 36 V whatever the supply) | U102A current high, U102B brake high, U103A-C and U102D the four open/short windows, U102C and U103D the two timers' outputs |
-| AND and persistence timer | D101, D102 (diode AND of current-high and brake-high), R122/C107 (1 MΩ, 470 nF) | both conditions must hold about 0.33 s (τ ln 2) before U102C trips: inside EV.8.7.2's 0.5 s with ±30% on R and C |
-| Sensor fault | U102D, U103A-C wired onto `SENSOR_OK`, R123/C108 (1 MΩ, 100 nF) | any input out of its window for about 70 ms trips U103D (EV.8.7.3) |
-| Latch | U104 CD4013 (D flip-flop, active-high set and reset); D103, D104 OR the two trips into set | Q high = tripped, held until reset |
-| Reset | C109/R125 (power-on pulse), R126 from `BSPD_RESET` (IF-16) | clears at power-on and on the external button (it connects `BSPD_SENS_5V` to `BSPD_RESET`). With set and reset both high, Q stays high, so a held reset can't close the relay over a live fault |
-| SDC switch | Q101 P-MOSFET high side, on while Q is low; K101 G5V-1 (5 V coil); D105 flyback | the relay's normally-open contact is the BSPD's part of the SDC: `SDC_BSPD_IN` (common) to `SDC_BSPD_OUT` (NO). No BSPD power: relay open |
-| State lines | U105 74LVC3G34, U106 74LVC1G34, powered from `3V3_MCU` (5 V-tolerant inputs, Ioff) | `BSPD_FAULT` (latched), `BSPD_CURRENT_HIGH`, `BSPD_BRAKE_HIGH`, `BSPD_SENSOR_OK` to the MCU, read only |
+| Supply | `5V_BSPD` from 02_Rails (U201 TPS7B8150-Q1, EN tied to IN) | the thresholds, pull-ups, timers, latch and relay coil: ~45 mA (relay 40 mA). The comparators and the sensors no longer load it |
+| Comparator supply | R316 100 Ω, C310 1 µF 50 V, C308/C309 | `VCMP` from `LV_PROT`: the LM2901B's inputs work only up to VCC - 2 V (SLCS142H 5.7), so a 5 V supply could not see the 4.85 V short-to-supply threshold |
+| Sensor supply | U306 TPS7B4253-Q1 from `LV_PROT`, ADJ on `5V_BSPD`, C315-C317, TP314 | `BSPD_SENS_5V` (IF-63) tracks `5V_BSPD` within ±4 mV, current-limited (≥ 301 mA) and short-to-battery proof, so a harness short can't take the BSPD's logic down with it (was a 10 Ω resistor from `5V_BSPD`) |
+| Inputs | R301/R304 10k series, R302/R305 100k pull-down at the connector side, C301/C302 100 nF 50 V | an open input reads 0 V; a short to LV (up to 34 V) is within the LM2901B's 36 V input rating; 1.6 kHz filter. The pull-down sits before the series resistor, so the comparator sees the sensor without a divider error |
+| Thresholds | R307/R308 11.8k/13.7k 0.1 % (`VTH_I`), R309/R310 38.3k/19.6k (`VTH_P`), R313-R315 3.01k/93.1k/3.01k (`VTH_HI`, `VTH_LO`), R311/R312 49.9k/49.9k (`VMID`), 100 nF each, TP303-TP307 | ratiometric to `5V_BSPD`, which the sensors' supply tracks. Values from `design_compute_component_value` (E96) and checked with `design_describe_circuits` (ratios 0.537, 0.339, 0.970, 0.030, 0.500) |
+| Condition comparators | U301A current (`I_HIGH`), U301B brake (`P_HIGH`); R303/R306 2.2M hysteresis to the input node; R317/R318 10k pull-ups | open-collector outputs high while the condition holds; 0.85 A of hysteresis on the current |
+| Open/short windows | U302A-D onto `SOK_RAW` (wired, R320 pull-up) | low when either input is under 0.15 V (open, short to GND) or over 4.85 V (short to the supply or to LV) (EV.8.7.3) |
+| Persistence timer | D301/D302 BAT54H (AND), R321 470k 1 %, C311 1 µF 50 V X7R, U301C against `VMID`, TP309 | C311 charges only while both conditions hold; either one dropping empties it through its diode. U301C pulls `PRE_N` low when `TIMER` passes 2.5 V (EV.8.7.2) |
+| Sensor-fault filter | R322 1M, C312 100 nF, U301D against `VMID`, TP310 | a window fault for 47-92 ms pulls `PRE_N` low; a connector glitch shorter than that doesn't latch the car off |
+| Latch | U303A SN74HCS74-Q1 (Schmitt inputs), D and CLK to GND; `PRE_N` from U301C/U301D (R319 pull-up), TP308, TP311 | `PRE_N` low sets Q (`BSPD_TRIP`) high and holds it. U303B unused, inputs tied to `5V_BSPD` |
+| Reset | R323 1M, C314 1 µF on `CLR_N`; D303 empties C314 when `5V_BSPD` drops; TP312 | the only reset is power-on: a GLV power cycle, which a person at the car makes (EV.8.2.3). With PRE and CLR both low the '74 holds Q high, so a sensor fault present at power-on keeps the relay open; the 70 ms the fault filter takes to settle at power-up ends long before the 0.28 s minimum clear. Was: also an external button (`BSPD_RESET`, IF-16), now dropped |
+| SDC switch | Q301 NTRV4101P (P-MOSFET high side), R324 100k gate pull-up, K301 Omron G5Q-1A4 DC5 (sealed SPST-NO, 40 mA coil), D304 BAT54H flyback, TP313 | relay on only while Q is low. Its NO contact is the BSPD's part of the SDC: `SDC_BSPD_IN` (pin 2) to `SDC_BSPD_OUT` (pin 3), normally open (EV.8.1.4). No `5V_BSPD`, no coil current: open. Coil and contacts are isolated (4 kV), so nothing feeds the SDC (EV.8.1.5) |
+| State lines | U304/U305 SN74LVC2G17-Q1 on `3V3_MCU` | `BSPD_FAULT` (Q), `BSPD_SENSOR_OK` (`SOK_RAW`), `BSPD_CURRENT_HIGH`, `BSPD_BRAKE_HIGH` to 04_MCU. Schmitt inputs take the comparators' slow edges; 5.5 V-tolerant inputs and Ioff (±10 µA), so an unpowered MCU domain neither loads nor back-powers the BSPD (P-10, P-13). Were 74LVC3G34/1G34, whose 10 ns/V input-edge limit the open-collector edges break |
+
+The sensors (off the board):
+
+- **TS current: LEM DHAB S/133, channel 1** (±75 A, 26.7 mV/A, 2.5 V at 0 A, fully
+  ratiometric, output clamped to 0.2-0.3 V and 4.7-4.8 V, total error 0.35 A at 0 A and 1.5 A
+  at 37 A over -40 to 125 °C, 70 Hz). Channel 2 (±750 A) is left for the ACU. The test coil
+  and the CS+/CS- jacks are by it (IF-66, IF-67).
+- **5 kW at nominal pack voltage:** the pack is 144s1p COSMX at 3.73 V nominal a cell
+  (`analysis/datasheets/cosmx_95b0d0hd.toml`), 537.1 V; 5 kW is **9.31 A**. The BSPD trips at
+  7.4 A nominal (3.99 kW).
+- **Hard braking: 30 bar** on the BSPD's own 0.5-4.5 V, 0-100 bar sensor (Q16). The rules
+  give no number (EV.4.6 points to the BSE); 30 bar is a placeholder for the brake design
+  to set (Q18): one resistor, R310, moves it.
+
+Worst case (-40 to 125 °C; resistors 1 % ±100 ppm/K unless marked, the 0.1 % pair 25 ppm/K;
+X7R +10 % tolerance, ±15 % over temperature, -5 % DC bias, -5 % ageing; LM2901B Vos 5.5 mV,
+Ib 50 nA, Vol 0-0.55 V; SN74HCS74 VT+ 1.7-3.15 V):
+
+| Quantity | Limit | Min | Nom | Max | Notes |
+|---|---|---|---|---|---|
+| Persistence, timer only | < 0.5 s (EV.8.7.2) | 0.19 s | 0.31 s | 0.43 s | t = RC ln((5 - V0)/(5 - VMID)), V0 = Vol + diode Vf, 0-0.45 V |
+| Persistence, to the contact opening | < 0.5 s | | | 0.455 s | + relay release (5 ms max, 20 ms allowed with the diode) + DHAB and the 1.6 kHz filter (5 ms) + comparator and latch (µs) |
+| Current trip, circuit only | | 6.8 A | 7.4 A | 8.0 A | divider 0.1 %, Vos, Vol into the hysteresis |
+| Current trip, with the sensor | ≤ 9.31 A (5 kW) | 5.9 A | 7.4 A | 8.9 A | + DHAB 0.6 A at 8 A, ratiometric 0.2 A, tracking 4 mV; 4.75 kW at the maximum |
+| Current release | | | 6.6 A | | hysteresis R303 2.2M |
+| Brake trip, circuit only | hard braking | 29.2 bar | 30.0 bar | 30.7 bar | plus the pressure sensor's own error |
+| Window low / high | DHAB clamps 0.2 V / 4.7 V | 0.149 / 4.845 V | 0.152 / 4.848 V | 0.155 / 4.851 V | 45 mV and 145 mV of margin to the clamps |
+| Sensor-fault filter | | 47 ms | 70 ms | 92 ms | |
+| Power-on clear | > the 91 ms fault filter at power-up | 0.28 s | | 1.28 s | the relay closes ~0.1 s after GLV on, the clear ends later |
+
+EV.8.7 point by point:
+
+- **8.7.1** non-programmable: comparators, a flip-flop and a relay; the MCU only reads
+  buffered copies (P-13).
+- **8.7.2** current ≥ the 5 kW level AND hard braking for 0.5 s opens the SDC: the timer's
+  maximum to the contact opening is 0.455 s; the current threshold's maximum is 8.9 A of
+  9.31 A.
+- **8.7.3** open or short on either sensor input opens the SDC within 92 ms: open (100k
+  pull-down to 0 V), short to GND (0 V), short to the 5 V supply or to LV (above 4.85 V);
+  a short of `BSPD_SENS_5V` itself drops both outputs to 0 V.
+- **8.7.4-6** the test: a coil through the DHAB from an external supply on the CS+/CS-
+  jacks (ACC harness, IF-66, IF-67) with the brake pedal pressed; TP301 (`VI`), TP302
+  (`VP`), TP309 (`TIMER`) and TP311 (`BSPD_TRIP`) show each stage at inspection.
+- **8.1.4-5, 8.2.3** normally open contact, isolated from its coil; latched until a GLV
+  power cycle; the shutdown buttons and TSMS can't clear it (they don't touch the BSPD's
+  supply).
 
 Its brake input: the BSPD can't read the front node's CAN (EV.8.7.1, non-programmable), so
 it needs an analog brake signal of its own. This design gives it a dedicated pressure
 sensor on a brake line near the board (`BSPD_BRAKE_PRESS`, IF-62), powered by the BSPD
 ([Q16](#open-questions)).
 
-Still to check: the relay's contact rating (G5V-1: 1 A) against the SDC's current, which
-carries the IR and precharge relay coils (EV.8.1.2); the BSPD's GND reference against the
-current sensor's; whether the power-on clear is acceptable, since the GLVMS cycles it
-([Q17](#open-questions)).
+Still open: the SDC current. K301 is rated 5 A at 30 VDC resistive; the SDC carries the IR
+and precharge relay coils (EV.8.1.2), which are inductive, so the ACU's coil current
+(inrush included) must stay well under that; check it with the ACU's IR choice. The BSPD's
+GND against the current sensor's: the DHAB takes its supply and ground from this board,
+so its 15-20 mA return is the only ground offset (a few mV, toward an earlier trip).
 
 ## The front node interface
 
@@ -495,7 +549,7 @@ With the front node they come over the FRONT bus (IF-45).
 | IF-13 | `SDC_BSPD_IN` | shutdown circuit, into the BSPD's contact; sensed by the MCU | bidir | BSPD | ACC | `hardware.md` J1.3 `SDC_COMMON`, Teensy A1 |
 | IF-14 | `SDC_BSPD_OUT` | shutdown circuit, out of the BSPD's contact; sensed by the MCU | bidir | BSPD | ACC | `hardware.md` J1.2 `SDC_NO`, Teensy A0 |
 | IF-15 | `BSPD_HALL` | analog, the TS current sensor | in | BSPD | ACC | `hardware.md` J1.15 (to the BSPD only) |
-| IF-16 | `BSPD_RESET` | the reset button, outside the driver's reach | in | BSPD | REAR | `hardware.md` J1.4; FSAE EV.8.2.3 |
+| IF-16 | ~~`BSPD_RESET`~~ | dropped: the BSPD clears only at power-on (EV.8.2.3, Q17) | | BSPD | | `hardware.md` J1.4 (rev5's button) |
 | IF-17 | `AIN_SPARE_1` | analog 0-5 V | in | MCU | FRONT | `hardware.md` J1.9, Teensy A11 |
 | IF-18 | `AIN_SPARE_2` | analog 0-5 V | in | MCU | FRONT | `hardware.md` J1.10, A10 |
 | IF-19 | `AIN_SPARE_3` | analog 0-5 V | in | MCU | REAR | `hardware.md` J1.22, A14-A17 |
@@ -678,8 +732,9 @@ are the design maxima; thermals at 85 °C ambient.
 |---|---|---|---|---|---|---|
 | input | `LV_PROT` | `LV_IN` | LM74930-Q1, 2 x NVMFS6H836NL | every domain, the BSPD | 9-32 V, clamped at 34.2 V, breaker 16 A; `LV_SENSE`, `LV_FAULT` ([The LV input](#the-lv-input)) | 01 |
 | actuators | `ACT_PWR` | `ACT_IN` (GLVMS, DSMS, RES and EBS relays in the harness) | SMBJ36A, NRVBS3100T3G | EBS valve drivers, steering actuator supply | DT.2.1; never joins `LV_PROT` | 01 |
-| BSPD | `5V_BSPD` | `LV_PROT` | TPS7B8150-Q1 (HVSSOP-8) | the BSPD's comparators, latch, relay coil | EN tied to IN, no enable from anything (P-13); ~65 mA: Tj 137 °C at 16 V in, thermal shutdown above about 18 V (relay opens: fail-safe); a 24 V GLV needs a pre-regulator | 02 |
-| BSPD | `BSPD_SENS_5V` | `5V_BSPD` via 10 Ω | | the current sensor, the BSPD brake sensor (IF-63) | on the BSPD sheet | |
+| BSPD | `5V_BSPD` | `LV_PROT` | TPS7B8150-Q1 (HVSSOP-8) | the BSPD's thresholds, timers, latch, relay coil | EN tied to IN, no enable from anything (P-13); ~45 mA (relay 40 mA; the comparators and sensors moved to `LV_PROT`): 1.2 W at 32 V; thermal shutdown opens the relay (fail-safe); a 24 V GLV needs a pre-regulator | 02 |
+| BSPD | `BSPD_SENS_5V` | `LV_PROT`, tracking `5V_BSPD` | TPS7B4253-Q1 (U306) | the current sensor, the BSPD brake sensor (IF-63) | ±4 mV tracking (ratiometric with the thresholds), current-limited, short-to-battery proof; ~30 mA | 03 |
+| BSPD | `VCMP` | `LV_PROT` via 100 Ω | | the BSPD's two LM2901B | inputs valid to VCC - 2 V, so the 4.85 V window needs more than 5 V | 03 |
 | MCU | `VIN_MCU` | `LV_PROT` OR `HOLDUP_CM5` | 2 x NRVBS3100T3G | `5V_MCU`'s buck | before any domain switch (P-1); the hold-up leg keeps the MCU up after an LV loss | 02 |
 | MCU | `5V_MCU` | `VIN_MCU` | LMR36015-Q1, 400 kHz, 15 µH (SRP6060FA), 3 x 22 µF | `3V3_MCU`, CAN transceivers' 5 V, the watchdog, the sensor LDOs' reference | 1.5 A; EN tied to VIN (P-2); ~0.8 A used | 02 |
 | MCU | `3V3_MCU` | `5V_MCU` | TLV767-Q1 (TLV76733, WSON-8) | the MCU, the IMU, the transceivers' I/O, the BSPD's state buffers, pull-ups | 1 A; 0.5 A: 0.85 W, Tj 129 °C | 02 |
@@ -729,8 +784,8 @@ hold-up: its root is on NVMe with a journalling filesystem, and recordings live 
 ### Sequencing
 
 1. LV arrives. The BSPD's LDO and the MCU domain's buck start on their own (no enable input,
-   P-2, P-13). The BSPD's latch is cleared by its power-on pulse and its relay closes once
-   its inputs are in range. The watchdog and the MCU come out of reset when `3V3_MCU` is
+   P-2, P-13). The BSPD's latch is cleared by its power-on clear (0.28-1.28 s) and its relay
+   closes about 0.1 s after power-up, once its sensor-fault filter sees both inputs in range. The watchdog and the MCU come out of reset when `3V3_MCU` is
    good. The front node's supply is on by default.
 2. Every safety output is off by hardware default (P-5); every module domain switch is off
    (P-3).
@@ -756,7 +811,7 @@ Each figure is marked **datasheet** (the vendor's published number) or **estimat
 | MCU (STM32H723ZG, 550 MHz) | MCU | 0.7 W | 1.4 W | datasheet: DS13313 Rev 5 Table 20, 215 mA typ, 430 mA max at TJ 105 °C, at 3.3 V |
 | CAN transceivers x6 (MCU 4, CM5 1, Orin 1), DAQ SPI controller | MCU / modules | 0.6 W | 1.5 W | estimate (~50-70 mA each dominant at 5 V) |
 | IMU, watchdog, references | MCU | 0.1 W | 0.1 W | estimate |
-| BSPD (logic, relay coil, its two sensors) | BSPD | 0.8 W | 2 W | estimate: ~65 mA from LV through an LDO (12 V typical, 32 V peak) |
+| BSPD (logic, relay coil, comparators, its two sensors) | BSPD | 0.9 W | 2.5 W | ~45 mA through U201 and ~32 mA through U306 and `VCMP`, from LV (12 V typical, 32 V peak) |
 | Pedal and pressure sensors (fallback group, via `SENS_5V_*`) | MCU | 0.3 W | 0.5 W | estimate (~10 mA a sensor); zero with the front node |
 | Front node (its MCU, IMU, sensors) | MCU | 2 W | 3 W | estimate, until #459 |
 | VectorNav (VN-300 class) | MCU | 1.5 W | 2 W | estimate |
@@ -792,14 +847,14 @@ mixing power, analog and CAN in one connector is for the next stage.
 |---|---|---|---|
 | PWR | the GLV supply (via the master switch and fuse); the switched actuator feed | IF-1, IF-2, IF-68 | 3 (`LV_IN` sized for ~13 A) |
 | FRONT | the front node; front corners (front inverters on the hub cars, the steering actuator); the fallback pedal group if fitted | IF-31, IF-32, IF-35, IF-43 (INV), IF-44 (DAQ), IF-45, IF-64; fallback: IF-3 to IF-9, IF-17, IF-18 | 11 (20 with the fallback group) |
-| REAR | rear corners and the main hoop: rear inverters, pumps, rear brake, EBS, the DV relay, the remote-stop receiver, the ASSI, the BSPD's brake sensor and its reset button | IF-10 to IF-12, IF-16, IF-19 to IF-22, IF-24 to IF-26, IF-28 to IF-30, IF-33, IF-34, IF-37, IF-38, IF-40, IF-41, IF-43 (INV), IF-44 (DAQ), IF-62, IF-63 | 26 |
+| REAR | rear corners and the main hoop: rear inverters, pumps, rear brake, EBS, the DV relay, the remote-stop receiver, the ASSI, the BSPD's brake sensor | IF-10 to IF-12, IF-19 to IF-22, IF-24 to IF-26, IF-28 to IF-30, IF-33, IF-34, IF-37, IF-38, IF-40, IF-41, IF-43 (INV), IF-44 (DAQ), IF-62, IF-63 | 25 |
 | ACC | the accumulator (ACU, BMS, precharge, charger), the shutdown circuit through the BSPD, the BSPD's current sensor | IF-13 to IF-15, IF-27, IF-42, IF-63 | 7 (`SDC_BSPD_*` sized for the SDC's current) |
 | COCKPIT | the dash, the DSMS, the sounders | IF-23, IF-36, IF-39, IF-43 (INV, the dash) | 5 |
 | SENSORS | the VectorNav, the LiDAR, the camera, the telemetry radio | IF-46 to IF-48, IF-50 to IF-56 | Ethernet (M12 X-coded or an automotive Ethernet connector), 2 FAKRA, a VN connector (2 UARTs, sync, power), USB |
 | DEBUG | the bench, reached without taking the board out | IF-44 (DAQ), IF-49, IF-57 to IF-61, IF-65 | Ethernet, 2 USB, J4 (SWD), J5 (BOOT0), a header for three consoles |
 
-The BSPD's reset button (IF-16) moved from COCKPIT to REAR: EV.8.2.3 has a person directly at
-the vehicle reset it and the driver unable to. The CS+/CS- jacks (IF-67) are on the ACC
+The BSPD's reset button (IF-16) is dropped: the BSPD clears only at power-on (EV.8.2.3,
+Q17). The CS+/CS- jacks (IF-67) are on the ACC
 harness, by the current sensor, not on this board.
 
 ## Bring-up and HIL tests
@@ -810,10 +865,11 @@ harness, by the current sensor, not on this board.
    9 V and 32 V, a surge.
 2. **BSPD alone** (MCU not fitted or held in reset, module domains off: P-13): `5V_BSPD`;
    the power-on clear; with a current source on the sensor input (or the CS+/CS- coil) and a
-   pressure source on the brake input, measure the trip time (both conditions: 0.33 s
-   nominal, never 0.5 s), the open/short trips on each input, the latch holding through the
-   inputs returning to normal, the reset button, and that a held reset can't close the
-   relay over a live trip. Calibrate `VTH_I` and `VTH_P`.
+   pressure source on the brake input, measure the trip time at TP309/TP311 and at the
+   contact (both conditions: 0.31 s nominal, 0.455 s worst case, never 0.5 s), the
+   open/short trips on each input, the latch holding through the inputs returning to
+   normal and clearing only at a power cycle, and that a fault present at power-on keeps
+   the relay open. Check `VTH_I` (7.4 A) and `VTH_P` (30 bar) at TP303/TP304.
 3. **MCU domain alone** (modules not fitted): rails, the MCU over SWD (J4), BOOT0 (J5), the
    watchdog's trip (P-6), every safety output's default (P-5), the analog front ends against
    a calibrated source (R-1, R-2, R-4) and the ratiometric reading with the supply swept,
@@ -917,8 +973,13 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   committee; if not, take option (b) from the BSE sensor with a buffered split at the
     front node.
 - **Q17. How the BSPD resets.** EV.8.2.3: reset only by a person directly at the vehicle,
-  and the driver can't reactivate the TS. Drawn: the latch clears at power-on (a GLVMS
-  cycle) and on an external button (IF-16, in the REAR group, outside the cockpit).
-  Recommend: keep the button by the main hoop, out of the driver's reach; confirm that a
-    GLVMS cycle is an acceptable reset (the GLVMS must be out of the seated driver's reach
-  too); otherwise drop the power-on clear and make the latch power up tripped.
+  and the driver can't reactivate the TS. Drawn (03_BSPD): the latch clears only at
+  power-on, a GLV power cycle; the external button (IF-16) is dropped. Recommend: confirm
+  with the rules committee or the inspectors that a GLVMS cycle is an acceptable reset (the
+  GLVMS sits by the main hoop, out of the seated driver's reach, T.9.3); if not, add the
+  button back on `CLR_N` by the main hoop, keeping the power-on clear.
+- **Q18. The BSPD's hard-braking threshold.** The rules give no number (EV.8.7.2 points to
+  EV.4.6, the BSE). Drawn: 30 bar on a 0.5-4.5 V, 0-100 bar sensor (R309/R310, `VTH_P`
+  1.69 V). Recommend: set it from the brake design as the line pressure of a firm stop
+  below lock-up (both axles lock at 1.3 g), with margin over the 20 bar the VCU holds in
+  driverless, and fix the sensor's part and range with it (Q16).

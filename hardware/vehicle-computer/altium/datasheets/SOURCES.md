@@ -1,7 +1,7 @@
 # Datasheets used for the vehicle computer's Altium libraries
 
 The PDFs live next to this file on the desktop working copy and stay out of Git
-(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510).
+(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD).
 
 | File | Part / topic | Document, revision | URL |
 |---|---|---|---|
@@ -35,6 +35,14 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | Murata_GRM31CR71C106KAC7.pdf | 1206 10 uF 16 V X7R; 1206 land (CAPC3216_MURATA), p. 27 | Murata GRM31CR71C106KAC7-01A | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM31CR71C106KAC7-01A.pdf |
 | Murata_GRM32ER71H475KA88.pdf | 1210 4.7 uF 50 V X7R; 1210 land (CAPC3225_MURATA), p. 27 | Murata GRM32ER71H475KA88-01A | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM32ER71H475KA88-01A.pdf |
 | Murata_GRM32ER71A226KE20.pdf | 1210 22 uF 10 V X7R, buck output caps | Murata GRM32ER71A226KE20-01A | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM32ER71A226KE20-01A.pdf |
+| LM2901B-Q1.pdf | LM2901B-Q1 quad comparator (U301, U302): pin table (Table 4-1, p. 4), B-version characteristics (5.7: Vos, Ib, input range to VCC - 2 V), D0014A SOIC-14 land pattern p. 34 (also used for the SN74HCS74-Q1) | TI SLCS142H, May 2025 | https://www.ti.com/lit/ds/symlink/lm2901b-q1.pdf |
+| SN74HCS74-Q1.pdf | dual D flip-flop with Schmitt inputs, the BSPD latch (U303): pin table p. 3, function table (Table 8-1), VT+/VT- | TI SCES894E, December 2021 | https://www.ti.com/lit/ds/symlink/sn74hcs74-q1.pdf |
+| SN74LVC2G17-Q1.pdf | dual Schmitt buffer, Ioff, 5.5 V-tolerant inputs: the BSPD state lines (U304, U305); pin table p. 3; DCK0006A land pattern p. 24 | TI SCES618C, November 2026 | https://www.ti.com/lit/ds/symlink/sn74lvc2g17-q1.pdf |
+| BAT54H.pdf | NSVBAT54HT1G Schottky 30 V 200 mA, AEC-Q101 (D301-D304); SOD-323 recommended footprint p. 4 (pin 1 cathode) | onsemi BAT54HT1/D (case 477 issue L) | https://www.onsemi.com/download/data-sheet/pdf/bat54ht1-d.pdf |
+| NTR4101P.pdf | NTRV4101PT1G P-MOSFET -20 V, AEC-Q101, the BSPD relay driver (Q301); SOT-23 case 318 recommended footprint p. 6 | onsemi NTR4101P/D Rev. 13, January 2026 | https://www.onsemi.com/download/data-sheet/pdf/ntr4101p-d.pdf |
+| Omron_G5Q.pdf | G5Q-1A4 DC5 sealed SPST-NO relay, the BSPD's SDC contact (K301): coil 40 mA, contacts 5 A 30 VDC, release 5 ms; PCB mounting holes p. 4 | Omron G5Q catalogue (en-g5q) | https://omronfs.omron.com/en_US/ecb/products/pdf/en-g5q.pdf |
+| LEM_DHAB_S133.pdf | the BSPD's TS current sensor (off the board, IF-15): channel 1 ±75 A, 26.7 mV/A ratiometric, clamps 0.2-0.3 V / 4.7-4.8 V, error table p. 5 | LEM DHAB S/133 Version 4, 25 June 2026 | https://www.lem.com/sites/default/files/products_datasheets/dhab_s133_v4.pdf |
+| SN74LVC125A-Q1.pdf | considered for the BSPD state lines, not used: its datasheet gives no Ioff (the LVC3G34/1G34-Q1 of round 2 were dropped too: 10 ns/V input-edge limit) | TI SCAS762E, December 2024 | https://www.ti.com/lit/ds/symlink/sn74lvc125a-q1.pdf |
 
 Not fetched: the LTC3350 (hold-up controller class named in DESIGN.md, Q13). analog.com timed out from
 here and from the desktop (2026-12-25); the hold-up block waits for its datasheet.

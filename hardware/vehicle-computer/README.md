@@ -36,11 +36,8 @@ footprint libraries not being configured.
   VDDA ferrite, VREF+ (VREFBUF), VCAPs, the 25 MHz HSE crystal, the SWD header (J4), NRST
   and the BOOT0 jumper (J5). Every peripheral pin carries its interface's label: a first-pass
   pin assignment, to check in STM32CubeMX.
-- `bspd.kicad_sch`: the BSPD, drawn in full as a hardware island (DESIGN.md P-13): its own
-  LDO from `LV_PROT`, LM2901 comparators for the 5 kW current, hard braking and every
-  input's open/short, the 0.5 s persistence timer, a CD4013 latch, the relay whose
-  normally-open contact is in the shutdown circuit, and buffered read-only state lines to the
-  MCU. The current and braking thresholds are TBD.
+- `bspd.kicad_sch`: the round-2 BSPD (LM2901, CD4013, thresholds TBD), superseded by the
+  Altium sheet `altium/03_BSPD` (DESIGN.md "This board's BSPD").
 - The other sheets are empty except their hierarchical labels, named after DESIGN.md's
   interfaces (`IF-*`) and the links between blocks. Multi-wire interfaces (an Ethernet
   port, a GMSL2 link) are one pin each until their parts are chosen.
