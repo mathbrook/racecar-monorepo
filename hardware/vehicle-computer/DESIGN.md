@@ -135,6 +135,7 @@ The user (binding):
 | 2026-12-26 | `LV_IN` on two AT contacts, each with its own 10 A fuse in the harness (EV.7.6.3): 15.9 A worst case at 9 V | one pin "sized for ~13 A" |
 | 2026-12-26 | INV and DAQ pass through the board (FRONT-A to REAR-A); the dash joins the front INV run in the harness; DAQ for the bench at REAR-A | INV on FRONT, REAR and COCKPIT; DAQ on DEBUG |
 | 2026-12-26 | Telemetry USB VBUS: U1201 TPS1H200A-Q1 from `5V_CM5`, 0.5 A, DIAG_EN low (full protection, no diagnostics) | "the switch on 12_Connectors", no part |
+| 2026-12-26 | GMSL2 PoC filter (tq #522, Q21): Murata Bias-T M-3L-800-0 per link on 12_Connectors, 2 x LQW32FT2R2M0HL + LQW43FT180M0HL with 1.0k across it, 4.7 µF at the supply end; 800 mA against the 0.5 A limit; designed without ADI's PoC guide at the user's OK, validate on the bench (S-parameters / eye); `POC_CAM0/1` become ports | "PoC filter not drawn" |
 | 2026-12-26 | U1001 KSZ9477STXI placed (tq #522, Q20 closed): symbol built with the pin-table check off once at the user's OK; TQFP-128 EP footprint IPC-7351B N from DS00002392C Figure 8-2; straps held by 10k pull-ups (SPI management, start switch, normal link-up, auto-negotiation, SYNCLKO high); ports 5-7 unused with No ERC; `GPIO_1` (1588 event) stays on TP1003, `LIDAR_SYNC` stays the CM5 PHY's `SYNC_OUT` | U1001 unplaced, `SW_*` labels and a note; "straps at their defaults, no resistors" |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
@@ -894,7 +895,7 @@ Drawn on `altium/11_GMSL2`: the PoC power in tq #518, the deserializer in tq #51
 | Straps and clock | CFG0 R1110 10.0k 1 % to GND (0x90, I2C), CFG1 R1111 10.0k to GND (coax, GMSL2, 6 Gbps), R1 open on both (Tables 10, 11); XRES R1109 402R 1 %; Y1101 25 MHz ABM8 (the MCU's crystal, ±20 ppm against ±200 ppm), C1116/C1117 15 pF; `PWDNB` R1118 10k to `3V3_ORIN` | CL 10 pF = (C + 3 pF)(C + 1 pF)/(2C + 4 pF) + 2 pF stray (CIN_X1 3 pF, CIN_X2 1 pF): C = 14 pF, 15 pF fitted (+0.5 pF, a few ppm). `PWDNB`'s VIH is 0.7 x VDDIO = 2.31 V and the Orin's `CAM0_PWDN` is 1.8 V CMOS (DS-10712 v1.7), so the deserializer runs whenever its rails are up and is reset over I2C (RESET_ALL); `GMSL_PWDN` is no longer used. LOCK (MFP1) to TP1105, ERRB (MFP4) to TP1106 (open drain, 40k up inside) |
 | Coax and line | C1118/C1120 100 nF 50 V 0603 in series with SIOAP/SIOBP to `GMSL2_CAM0/1` (CLINK, Table 2: 0.1 µF in GMSL2); SIOAN/SIOBN AC-terminated: 100 nF + 49.9R to GND ("any unused SIO pins must be AC-terminated with 50 Ω", p. 35) | 50 V because the coax side carries the 12 V PoC. Line-fault detection (LMN0-3) can't be used with PoC (p. 35): MFP7-10 left open (1M pull-downs inside) |
 | Supplies | `1V2_GMSL`: U1104 LMR36015-Q1 from `VIN_ORIN`, EN `3V3_ORIN`, 400 kHz, L1101 10 µH SRP6060FA, 4 x 22 µF, 100k/499k (1.200 V), CFF 20 pF, TP1107 (the `1V2_NET` block of 10). `VTERM` through FB1101. `1V8_GMSL`: U1105 TLV76701 from `3V3_ORIN`, 12.4k/10.0k (1.79 V), TP1108. Decoupling per Table 2: 10 nF at each VDD18, VTERM and VDDIO pin, 100 nF at VDD and CAP_VDD, 10 µF bulk on each | Two 6 Gbps links: VDD 240 mA typ / 550 mA max at 1.05-1.26 V, VDD18 150/190 mA, VTERM 33/50 mA (p. 7): about 1.1 W worst case. 12 V to 1.2 V at 400 kHz is a 250 ns on-time, over the 83 ns minimum. VDD18's 25 mVp-p noise limit (Table 1) is why it is an LDO. The rails follow `3V3_ORIN`, which follows `SYS_RESET*`, so no camera I/O is up before the module (DG-10931 6.1). The parts may power up in any order (p. 46) |
-| PoC filter | **not drawn**: `POC_CAM0/1` stop at their test points | The MAX9296A data sheet has no PoC section (its one mention: line fault can't be used with PoC), and the ADI GMSL2 channel specification only sets the loss limits the PoC network must meet; the inductor chain and its current rating need ADI's PoC guidance (an analog.com download) |
+| PoC filter | On `12_Connectors` beside J1214 (tq #522), one per link: `POC_CAMx` (now a port on 11 and 12) - C1204/C1205 4.7 µF 50 V 1210 to GND - L1203/L1206 LQW43FT180M0HL 18 µH with R1206/R1207 1.0k 0603 across it - L1202/L1205 LQW32FT2R2M0HL 2.2 µH - L1201/L1204 LQW32FT2R2M0HL 2.2 µH - `GMSL2_CAMx` (the FAKRA centre pin, coax side of C1118/C1120). Footprints from Murata's recommended lands (11.1): `MURATA_LQW32FT` 0.9 x 2.5 mm pads, 2.2 mm gap; `MURATA_LQW43FT` 0.98 x 3.2 mm, 2.94 mm gap. **Validate on the bench** (note on the sheet): S-parameters of the tap against the GMSL2 channel limits and the link's eye / LOCK / ERRB at 6 Gbps forward, 187.5 Mbps reverse, camera powered | Designed without ADI's PoC guide (restricted; the user agreed, 2026-12-26). The network is Murata's Bias-T M-3L-800-0, which Murata lists as an ADI GMSL3-approved configuration (GMSL3 approval covers GMSL2) from ADI's public GMSL2/3 hardware guide circuit names (murata.com, "PoC solutions for GMSL"). Rated 800 mA at 105 °C; parts (JELF243A-9147G, -9156A, AEC-Q200, -40 to +125 °C): LQW32FT2R2M0HL 0.19 Ω, SRF ≥ 200 MHz, 1000 mA for ±30 % L, 880 mA at 105 °C; LQW43FT180M0HL 0.16 Ω, SRF ≥ 40 MHz, 800 mA for ±30 % L, 845 mA at 105 °C. Load: the ZED X's 1.48 W at 12 V, 0.12 A; U1101/U1102 limit at 0.5 A, so the smallest saturation-type rating (800 mA) is 1.6x the worst-case current and 6.6x the load. DC drop 0.54 Ω x 0.12 A = 66 mV. Impedance: the two 2.2 µH coils give ≥ 1.4 kΩ from 50 MHz up to their 200 MHz SRF and stay capacitive-high above it (forward 3 or 6 Gbps, Nyquist 1.5/3 GHz); the 18 µH coil covers the reverse channel's low end (≈ 0.1 kΩ at 1 MHz, 1.1 kΩ at 10 MHz), its 1.0k flattens its 40 MHz resonance. No ferrite bead: none is in the approved configuration and adding one changes it. The 1.0k is Murata's R3 for this row (read as across L3, as ADI's PoC circuits damp their inductors); confirm in Murata's Bias-T viewer and on the bench. Layout: L1201/L1204 right on the 50 Ω trace between the FAKRA and C1118/C1120, no stub |
 | Channel | the ADI GMSL2 channel specification (the copy Stereolabs publishes) | Insertion and return loss limits for the coax, connectors and the PCB trace to the FAKRA: 50 Ω, short |
 
 ## Interfaces
@@ -1154,7 +1155,7 @@ are the design maxima; thermals at 85 °C ambient.
 | Orin | `5V_ORIN` | `VIN_ORIN` | TPS7B8150-Q1 (U904) | U905's VCC, the `SLEEP/WAKE*` pull-up | ~75 mA: 0.5 W at 12 V, Tj +32 °C | 09 |
 | Orin | `1V8_GMSL` | `3V3_ORIN` | TLV76701 (U1105), 12.4k/10.0k (1.79 V) | the deserializer's VDD18 | 190 mA max, 0.29 W; the module's I/O needs no 1.8 V rail, `1V8_ORIN` dropped | 11 |
 | Orin | `1V2_GMSL` | `VIN_ORIN` | LMR36015-Q1 (U1104), 400 kHz, 10 µH, 4 x 22 µF, 100k/499k; EN `3V3_ORIN` | the deserializer's VDD (internal 1.0 V regulator) and VTERM (through FB1101) | 0.6 A max | 11 |
-| Orin | `POC_CAM0`, `POC_CAM1` | `VIN_ORIN` | TPS1H200A-Q1 (U1101, U1102), 0.5 A | the cameras, over the coax (through the PoC filter, not drawn) | 12 V, as the ZED Link cards; on with `3V3_ORIN` | 11 |
+| Orin | `POC_CAM0`, `POC_CAM1` | `VIN_ORIN` | TPS1H200A-Q1 (U1101, U1102), 0.5 A | the cameras, over the coax (through the PoC filters on 12_Connectors) | 12 V, as the ZED Link cards; on with `3V3_ORIN` | 11 |
 
 Why these parts: TI's automotive (AEC-Q100) parts, one buck (LMR36015-Q1, 60 V) for both
 small rails so the library holds one footprint; the LM61460-Q1 for the CM5's 3.4 A peak (6 A,
@@ -1510,8 +1511,8 @@ J1217 consoles, Samtec FTSH-105-01-F-DV-K: 1 `MCU_CONSOLE_TX`, 2 `MCU_CONSOLE_RX
 
 **Left unused on purpose** (No ERC on the pin): the spares J1204-12, J1207-11/12, J1208-8,
 J1209-6/7/8; J1215/J1216 VBUS and SBU (self-powered device ports, no alternate modes);
-U1201 FAULT and DELAY (diagnostics off). Not on a connector: `POC_CAM0/1` (they reach the coax
-through the PoC filter, not yet drawn, Q21), SWD and BOOT0 (J4, J5 on 04).
+U1201 FAULT and DELAY (diagnostics off). `POC_CAM0/1` reach the FAKRA centre pins through the PoC
+filters drawn here (tq #522, [The camera](#the-camera-11_gmsl2)). Not on a connector: SWD and BOOT0 (J4, J5 on 04).
 
 The footprints (`AMPHENOL_ATF13-2P/-4P/-12P`, `AMPHENOL_ATM13-08P/-12P`,
 `ROSENBERGER_59S2AA_FAKRA2`, `GCT_USB4105`) were built from the vendors' recommended PCB
@@ -1677,13 +1678,16 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   cleanly; the check's own reader does not. U1001 stays unplaced and its footprint unbuilt
   until the user switches the check off for this one part.
 - **Q21. The GMSL2 deserializer's documents.** The user downloaded the MAX9296A data sheet
-  (tq #519) and U1103 is drawn from it. Two gaps remain, both analog.com documents that refuse
-  scripts: the package outline 21-0144 / land pattern 90-0130 (so U1103 has no footprint),
-  and ADI's power-over-coax guidance (the data sheet has no PoC section, so the inductor chain
-  between `POC_CAM0/1` and the coax isn't drawn and the camera gets no power yet). Recommend:
-  download both in a browser (the 48-TQFN outline and the GMSL2 PoC application note or the
-  MAX96717/ZED Link reference PoC network), then build the footprint and the PoC filter for
-  0.122 A at 12 V (the ZED X's 1.48 W max) with margin for inrush.
+  (tq #519) and U1103 is drawn from it. The PoC filter is drawn (tq #522) without ADI's
+  restricted PoC guide, at the user's OK: Murata's M-3L-800-0 Bias-T (listed as ADI
+  GMSL3/GMSL2-approved), 800 mA against the 0.5 A limit ([The camera](#the-camera-11_gmsl2)).
+  **Validate it on the bench (S-parameters / eye)** before the camera is trusted: insertion and
+  return loss of the tap against the GMSL2 channel limits, and the eye with LOCK and ERRB at
+  6 Gbps forward and 187.5 Mbps reverse with the camera powered; if it fails, ADI's PoC guide
+  (under NDA) or the ZED Link's own network is the reference. One gap remains: the package
+  outline 21-0144 / land pattern 90-0130 (analog.com refuses scripts), so U1103 has no
+  footprint. Recommend: download the 48-TQFN outline in a browser into `datasheets/`, then
+  build the footprint.
 - **Q22. ESD on the external Ethernet ports.** Not fitted: the TPD4E05U06-Q1 is held by the
   pin-table check (its table prints "D1–" with a Unicode minus). The transformers isolate
   1500 Vrms and the switch's pins are rated ±6 kV HBM. Recommend: add a low-capacitance
