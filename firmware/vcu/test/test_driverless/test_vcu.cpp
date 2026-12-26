@@ -109,7 +109,10 @@ TEST_CASE("a driverless run through the firmware: Ready, Go, Driving") {
   press_go(car, stack);
   s = dv_status();
   REQUIRE(s.status == int(dv::Status::DRIVING));
-  CHECK(s.stack_drives);
+  // DD.3.2.3: not moving for the first 3 s of Driving
+  CHECK_FALSE(s.stack_drives);
+  stack.run(car, dv::DRIVING_HOLD_MS);
+  CHECK(dv_status().stack_drives);
   stack.speed_ms = 10;
   car.vcu.dv_hardware.brakes_engaged = false;
   stack.run(car, 1000);
@@ -176,6 +179,7 @@ void driving(Car &car, FakeStack &stack) {
   stage(car, stack, dv::Mission::AUTOCROSS);
   stack.run(car, dv::READY_BEFORE_GO_MS);
   press_go(car, stack);
+  stack.run(car, dv::DRIVING_HOLD_MS); // DD.3.2.3
   REQUIRE(car.vcu.dv_out.stack_drives);
   car.vcu.dv_hardware.brakes_engaged = false;
   stack.speed_ms = 5;
@@ -279,6 +283,9 @@ TEST_CASE("[DD.3.2.2] Driverless Mode: ready to drive only from Go, with no "
     CHECK_FALSE(actuators_steering_enabled());
     stack.run(car, RTD_BUZZER_DURATION_MS + 100);
     CHECK(car.vcu.get_current_state() == READY_TO_DRIVE);
+    // [DD.3.2.3] and not for the first 3 s of Driving
+    CHECK_FALSE(car.vcu.dv_out.stack_drives);
+    stack.run(car, dv::DRIVING_HOLD_MS);
     CHECK(car.vcu.dv_out.stack_drives);
     CHECK(actuators_steering_enabled());
   }
@@ -327,6 +334,7 @@ TEST_CASE("[DD.3.2.2][DT.2.2.2] the DSMS on while ready to drive from the "
   CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENERGIZED);
   press_go(car, stack);
   CHECK(car.vcu.get_current_state() == READY_TO_DRIVE);
+  stack.run(car, dv::DRIVING_HOLD_MS); // DD.3.2.3
   CHECK(car.vcu.dv_out.stack_drives);
 }
 

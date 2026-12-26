@@ -36,6 +36,7 @@ stateDiagram-v2
     Off --> Ready: DSMS on, DV mission, EBS armed,<br/>DSB good, brakes held, TS active
     Ready --> Driving: Go, after 5 s in Ready, the stack alive (DD.3.2.2);<br/>the VCU runs the buzzer, then READY_TO_DRIVE
     Ready --> Emergency: any fault opens the relay
+    Driving --> Driving: for the first 3 s the car stands, the stack isn't let drive (DD.3.2.3)
     Driving --> Finished: the mission done at a standstill,<br/>the VCU opens the relay, EBS activates
     Driving --> Emergency: any fault, or the remote stop
     Finished --> Emergency: the remote stop
@@ -79,6 +80,7 @@ sequenceDiagram
     RES->>VCU: Go
     Note over VCU: ENABLED: inverter on, buzzer 2.15 s
     Note over VCU: READY_TO_DRIVE: Driving (yellow flashing)
+    Note over VCU: 3 s: the car stands, stack_drives off,<br/>the VCU holds the brakes (DD.3.2.3)
     VCU->>Stack: vcu_dv_status: stack_drives
     Stack->>VCU: torque, steering, brake requests
     Stack->>VCU: mission finished
@@ -117,6 +119,13 @@ stateDiagram-v2
   so `MINIMUM_BRAKE_FOR_RTD` doesn't apply.
 - **Driving**, and the steering, wait until the VCU is in `READY_TO_DRIVE`, buzzer done
   (DT.2.2.2). Go with the TS lost before that is forgotten: it has to be given again.
+- **The first 3 s of Driving the car stands** (DD.3.2.3). The VCU enforces it: for
+  `DRIVING_HOLD_MS` after Driving begins, `stack_drives` stays off, so the stack's torque,
+  steering and brake request are not used, the VCU holds the DSB's pressure and the stack
+  (which drives only on `stack_drives`) plans nothing to move. The relay stays closed and the
+  stack-alive check runs as in the rest of Driving. The inspection is exempt: it turns the
+  wheels on stands, the car doesn't move. DD.3.2.4 (a run not started within 30 s of Go is a
+  DNF) is the scorer's (`dv_score`): the VCU doesn't end a run that is slow to start.
 - **Switching to Driverless Mode while in ready to drive** (the driver's RTD button first):
   the VCU goes back to `TRACTIVE_SYSTEM_ENERGIZED` the same pass, inverter off, no torque,
   and needs Go like any run. The supplement has no rule on this; it's our reading of
@@ -164,7 +173,7 @@ in Driverless Mode.
 ```mermaid
 flowchart TD
     rtd{VCU ready to drive?} -- no --> zero[0]
-    rtd -- yes --> drives{"stack_drives?<br/>(Driving, the relay closed,<br/>not finishing)"}
+    rtd -- yes --> drives{"stack_drives?<br/>(Driving for 3 s, the relay closed,<br/>not finishing)"}
     drives -- yes --> stack["dv_drive_command's torque,<br/>held to 0 .. max_request()"]
     drives -- no --> dsms{DSMS on?}
     dsms -- yes --> zero
