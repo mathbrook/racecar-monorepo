@@ -104,7 +104,8 @@ target_include_directories(ksu_autonomy_mapping PUBLIC include)
 
 add_library(ksu_autonomy_driver_lib STATIC src/driver.cpp src/supervisor.cpp)
 target_include_directories(ksu_autonomy_driver_lib PUBLIC include)
-target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq ksu_autonomy_estimator ksu_autonomy_mapping)
+target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq ksu_autonomy_estimator ksu_autonomy_mapping
+  PRIVATE nlohmann_json::nlohmann_json)
 
 add_executable(ksu_autonomy_driver apps/driver.cpp)
 target_link_libraries(ksu_autonomy_driver PRIVATE ksu_autonomy_core ksu_autonomy_msgs ksu_autonomy_driver_lib

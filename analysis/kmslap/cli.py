@@ -66,6 +66,11 @@ class Tire(str, Enum):
     curve = "curve"
 
 
+class DvProfile(str, Enum):
+    conservative = "conservative"
+    fast = "fast"
+
+
 class TrackName(str, Enum):
     michigan2026 = "michigan2026"
     ac18 = "ac18"
@@ -342,14 +347,18 @@ def export_plan(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
 def export_dv(seed: Annotated[Optional[list[int]], typer.Option("--seed", help="an autocross course per seed "
                                                                  "(repeatable; default 1, 2, 3)")] = None,
               drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
-              grip: Annotated[float, typer.Option(help="the plans' fraction of the tires' grip")] = 0.7,
+              grip: Annotated[Optional[float], typer.Option(help="the plans' fraction of the tires' grip "
+                                                            "(default: the profile's)")] = None,
+              profile: Annotated[DvProfile, typer.Option(help="the plans' limits: conservative (grip 0.7, "
+                                                         "6 m/s^2) or fast (the car's envelope with a margin, "
+                                                         "plans/dv_*_<drivetrain>_fast)")] = DvProfile.conservative,
               out: Out = None):
     """The FSAE Driverless tracks for ksu_daq's plant and the stack's driver: acceleration
     and skidpad from the rules' layouts, the EBS test, generated autocross courses, each with its cones
-    coloured and a plan to drive it (tracks/dv_*.json, plans/dv_*_<drivetrain>.{csv,json})."""
+    coloured and a plan to drive it (tracks/dv_*.json, plans/dv_*_<drivetrain>[_fast].{csv,json})."""
     from pathlib import Path
     from kmslap.car.export_plant import write_dv
-    write_dv(seed or [1, 2, 3], drivetrain.value, grip, Path(_into(dirs.out("export-dv", out))))
+    write_dv(seed or [1, 2, 3], drivetrain.value, grip, Path(_into(dirs.out("export-dv", out))), profile.value)
 
 
 @app.command("torque-bench")

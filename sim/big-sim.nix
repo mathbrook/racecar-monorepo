@@ -31,7 +31,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--fast] [--for SEC] [--laps N [--lap-window MIN:MAX]]
-                   [--controller slip|fixed|qp|yaw] [--tire-scale X]
+                   [--controller slip|fixed|qp|yaw] [--plans conservative|fast] [--tire-scale X]
                    [--mission NAME [--track NAME] [--courses DIR] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
                    [--sensor-noise] [--raw-pose | --map]]
 
@@ -89,6 +89,9 @@ writeShellApplication {
                      When it ends the controller's summary is printed as [control summary]
                      lines, with qp's yaw rate error (rms, peak) against its target while it
                      had one (missions; the autodrive laps give it none)
+      --plans NAME   the DV plans the stack drives: conservative (default; grip 0.7, 6 m/s^2) or
+                     fast (the car's grip envelope with a margin: plans/dv_*_VEHICLE_fast, and the
+                     mapping stack's planner limits they carry; kmslap export-dv --profile fast)
       --tire-scale X the plant's tyre grip scale (its own is 0.6): lower, to see traction control
                      work. A test knob
 
@@ -115,6 +118,7 @@ writeShellApplication {
     raw_pose=()
     map=0
     controller=(--controller slip)
+    plans=conservative
     tire_scale=()
     args=("$@")
     while (( $# )); do
@@ -136,6 +140,7 @@ writeShellApplication {
         --raw-pose) raw_pose=(--raw-pose); shift ;;
         --map) map=1; shift ;;
         --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed|qp|yaw)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
+        --plans) [[ $# -ge 2 && $2 =~ ^(conservative|fast)$ ]] || usage; plans=$2; shift 2 ;;
         --tire-scale) [[ $# -ge 2 ]] || usage; tire_scale=(--tire-scale "$2"); shift 2 ;;
         *) usage ;;
       esac
@@ -179,6 +184,8 @@ writeShellApplication {
         *) echo "--mission: inspection, ebs-test, acceleration, skidpad, autocross or trackdrive" >&2; exit 1 ;;
       esac
     fi
+    plan_suffix=""
+    [[ $plans == conservative ]] || plan_suffix=_$plans
     share=${ksu_daq}/share
     tracks_dir=$share/tracks
     plans_dir=$share/plans
@@ -188,6 +195,10 @@ writeShellApplication {
     fi
     if [[ -n $track && ! -e $tracks_dir/$track.json ]]; then
       echo "--track $track: no $tracks_dir/$track.json" >&2
+      exit 1
+    fi
+    if [[ -n $track && $mission != inspection && ! -e $plans_dir/''${track}_${vehicle}$plan_suffix.json ]]; then
+      echo "--plans $plans: no $plans_dir/''${track}_${vehicle}$plan_suffix.json (kmslap export-dv --profile $plans -d ${vehicle})" >&2
       exit 1
     fi
 
@@ -312,7 +323,7 @@ writeShellApplication {
       if [[ $mission == inspection ]]; then
         stack_args=(--inspection)
       else
-        stack_args=(--track "$tracks_dir/$track.json" --plan "$plans_dir/''${track}_${vehicle}.json" --laps "$stack_laps"
+        stack_args=(--track "$tracks_dir/$track.json" --plan "$plans_dir/''${track}_${vehicle}$plan_suffix.json" --laps "$stack_laps"
           --params "$share/vehicle_params/${vehicle}.toml")
         (( ! map )) || stack_args+=(--map)
       fi

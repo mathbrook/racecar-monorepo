@@ -274,7 +274,15 @@ int main(int argc, char** argv) {
     }
     tire_radius = tire->value;
     if (map) {
-      mapped = MappedDriver::create(std::move(*plan), *params, error);
+      // A plan may carry the planner's limits (kmslap export-dv --profile fast); else its own
+      PlannerConfig planner;
+      if (!planner_limits_from_plan(plan_path, planner, error)) {
+        spdlog::critical("{}", error);
+        return 1;
+      }
+      spdlog::info("the planner's limits: {:.1f} m/s, {:.1f} m/s^2 lateral, {:.1f} accelerating, {:.1f} braking",
+                   planner.speed_max, planner.lateral_accel, planner.accel, planner.brake);
+      mapped = MappedDriver::create(std::move(*plan), *params, error, planner);
       if (!mapped) {
         spdlog::critical("{}", error);
         return 1;

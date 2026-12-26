@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <fstream>
 #include <numbers>
 
 #include "ksu_daq/models/vehicle_params.hpp"
@@ -141,4 +142,44 @@ TEST(InspectionDriver, SweepsTheSteeringBothWaysAndTurnsTheDrivetrainSlowly_DO_1
   // ...and the drivetrain settled at its slow speed, from a standstill
   EXPECT_NEAR(rpm, InspectionDriver::kWheelRpm, 2);
   EXPECT_EQ(driver.step(200, true, 2 * InspectionDriver::kWheelRpm).torque_nm, 0);  // too fast: none
+}
+
+// #499: a fast DV plan carries the limits the stack's own planner drives an unmapped track at;
+// the conservative plans don't, and the planner keeps its own
+TEST(PlannerLimits, FromTheFastPlansAndNotTheConservativeOnes) {
+  using ksu_autonomy::PlannerConfig;
+  std::string error;
+  PlannerConfig own;
+  PlannerConfig fast;
+  ASSERT_TRUE(ksu_autonomy::planner_limits_from_plan(kData + "/plans/dv_autocross_1_ng_4wd_dti_fast.json", fast,
+                                                     error))
+    << error;
+  EXPECT_GT(fast.speed_max, own.speed_max);
+  EXPECT_GT(fast.lateral_accel, own.lateral_accel);
+  EXPECT_GT(fast.accel, own.accel);
+  EXPECT_GT(fast.brake, own.brake);
+  EXPECT_EQ(fast.horizon_m, own.horizon_m);  // nothing else
+
+  PlannerConfig conservative;
+  ASSERT_TRUE(
+    ksu_autonomy::planner_limits_from_plan(kData + "/plans/dv_autocross_1_ng_4wd_dti.json", conservative, error))
+    << error;
+  EXPECT_EQ(conservative.speed_max, own.speed_max);
+  EXPECT_EQ(conservative.lateral_accel, own.lateral_accel);
+  EXPECT_EQ(conservative.accel, own.accel);
+  EXPECT_EQ(conservative.brake, own.brake);
+}
+
+TEST(PlannerLimits, ABadLimitOrNoFileIsAnError) {
+  using ksu_autonomy::PlannerConfig;
+  std::string error;
+  PlannerConfig config;
+  EXPECT_FALSE(ksu_autonomy::planner_limits_from_plan("/nonexistent/plan.json", config, error));
+  const std::string path = testing::TempDir() + "/bad_plan.json";
+  {
+    std::ofstream(path) << R"({"plan": {"mapped": {"speed_max": 15, "lateral_accel": -1}}})";
+  }
+  EXPECT_FALSE(ksu_autonomy::planner_limits_from_plan(path, config, error));
+  EXPECT_NE(error.find("lateral_accel"), std::string::npos) << error;
+  EXPECT_EQ(config.speed_max, PlannerConfig{}.speed_max);  // left as it was
 }

@@ -73,6 +73,12 @@ class Driver {
   bool finished_ = false;
 };
 
+// The planner's limits a DV plan may carry for a stack that maps (kmslap export-dv --profile fast,
+// its plan.mapped: speed_max, lateral_accel, accel, brake; #499) put into config. A plan without
+// them leaves config as it is (the planner's own). False, and why in error, if the file can't be
+// read or a limit given isn't a positive number
+bool planner_limits_from_plan(const std::string& plan_json_path, PlannerConfig& config, std::string& error);
+
 // The stack's own driver on a track it has not been given (sim/AUTONOMY.md, step 3): it maps the
 // cones the sensors report (cone_mapper.hpp), plans the line down the middle of them as it goes
 // (planner.hpp), and follows that line with the same path follower, on its own state estimate.
