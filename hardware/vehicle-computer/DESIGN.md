@@ -12,7 +12,9 @@ Status: round 2 (tq #456). The MCU is chosen (STM32H723ZGT6) and drawn with its 
 clock, debug and boot parts; the BSPD is drawn in full as a hardware island. The board
 moves to Altium (`altium/`, started from scratch 2026-12-25): its MCU sheet (`04_MCU`) is
 drawn (tq #507) from project-local libraries built from the datasheets
-(`altium/datasheets/SOURCES.md`); its other sheets are empty. The KiCad sheets are the
+(`altium/datasheets/SOURCES.md`), and so are its power sheets (`01_Power_Input`, `02_Rails`,
+tq #510) except the CM5's hold-up controller and the Orin's buck-boost ([Rails](#rails));
+its other sheets are empty. The KiCad sheets are the
 reference until the Altium sheets catch up, then they go.
 
 ## Contents
@@ -83,6 +85,10 @@ The user (binding):
 | 2026-12-25 | Rules: FSAE Rules 2027 V1.0 (repo root, `FSAE_Rules_2027_V1.pdf`); the BSPD is EV.8.7 | round 1 cited the rules via `requirements.md` |
 | 2026-12-25 | Q14 again: the board is drawn in Altium (Designer 25, the team's tool), started from scratch in `altium/`; the team's older boards are student work, used for interfaces only | KiCad 10 |
 | 2026-12-25 | MCU sheet in Altium: HSE 25 MHz CL 10 pF (ABM8), IMU ASM330LHHX on SPI3, SWD on a 10-pin Cortex header (FTSH-105), VCAP pins tied; project-local libraries from the datasheets | KiCad sheet: 25 MHz, no IMU part, VCAP1/VCAP2 separate nets |
+| 2026-12-25 | LV input in Altium: LM74930-Q1 with back-to-back 80 V FETs (reverse block, surge stopper clamping at 34 V, 16 A circuit breaker, UVLO 8 V), SMBJ40A + SMBJ28A back to back | "reverse polarity, surge, eFuse" |
+| 2026-12-25 | DT.2.1: steering and brake actuator power comes in on its own input, `ACT_IN`, already switched by the GLVMS, DSMS, RES relay and EBS relay in the harness; the board only protects it (`ACT_PWR`) | EBS valves fed from `HS_LV` (LV_PROT) |
+| 2026-12-25 | Rails: MCU domain LMR36015-Q1 5 V then TLV767-Q1 3.3 V; sensor supplies TPS7B4253-Q1 tracking `5V_MCU`; network LMR36015-Q1 3.3 V; CM5 LM61460-Q1 5 V/6 A from the hold-up bus; front node and VectorNav TPS1H200A-Q1, on by default | "buck", "LDO", "tracking LDO", "eFuse" |
+| 2026-12-25 | The MCU domain's input is `LV_PROT` OR the CM5 hold-up bus (two Schottkys), so the MCU outlives an LV loss long enough to sequence the CM5's shutdown | MCU from `LV_PROT` only (it would die first and drop `EN_CM5`) |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -467,6 +473,7 @@ The KiCad sheet pins carry these names.
 |---|---|---|---|---|---|---|
 | IF-1 | `LV_IN` | power, GLV 9-32 V | in | power | PWR | R-35; `renode/board.py` (12 V) |
 | IF-2 | `LV_GND` | power return | in | power | PWR | R-35 |
+| IF-68 | `ACT_IN` | GLV switched by the GLVMS, the DSMS, the RES relay and the EBS relay; feeds `ACT_PWR` (actuator drivers only) | in | actuators | PWR | **new**: DV DT.2.1, DT.3.2.1b |
 
 ### Tier 1: analog (the MCU's ADC)
 
@@ -598,7 +605,7 @@ pass-through or an end on INV and DAQ depending on the harness.
 | IF-61 | `SWD_MCU` | J4, a 10-pin 1.27 mm Cortex debug header: SWDIO, SWCLK, SWO, NRST, VTref; J5, the BOOT0 jumper | bidir | MCU | DEBUG | R-36; on the MCU sheet |
 | IF-65 | `MCU_CONSOLE_TX/RX` | UART 3.3 V (USART3) | bidir | MCU | DEBUG | R-36 |
 
-67 interfaces (two of them, IF-66 and IF-67, off the board). On the board, not at a
+68 interfaces (two of them, IF-66 and IF-67, off the board). On the board, not at a
 connector: the module links (CM5 and Orin to the switch, the CM5's SPI to the MCU, the MCU's
 power/reset/heartbeat lines to each module, the deserializer's CSI-2 into the Orin), the IMU
 and the DAQ controller on the MCU's SPI, the BSPD's state lines, the NVMe slots.
@@ -620,35 +627,90 @@ has 12 V nominal (`firmware/vcu/renode/board.py`) and the ACU's GLV voltage and 
 The Orin NX takes 5-20 V, so `VIN_ORIN` can't come straight from a 32 V input: a 4-switch
 buck-boost to 12 V (it also rides through cranking dips at the low end).
 
+Drawn on `altium/01_Power_Input` (TI SNOSDF6, the 24 V battery case of its section 8.4.3,
+since this input goes to 32 V):
+
+- **TVS:** SMBJ40A and SMBJ28A back to back (D101, D102) on `LV_IN`. Positive surges clamp at
+  65.5 V (64.5 V at 9.3 A, 10/1000 µs, plus a forward drop), inside the controller's 70 V on
+  A and VS; negative ones at about -46 V, so C to A stays under its 85 V with 32 V on the
+  output. The SMBJ28A stands off a -32 V reversed battery. (Bourns SMBJ isn't AEC-Q101.)
+- **LM74930-Q1** (U101, AEC-Q100) with two NVMFS6H836NL (80 V, 6.2 mΩ, AEC-Q101) in common
+  source: Q101 (HGATE) is the load switch and surge stopper, Q102 (DGATE) the ideal diode
+  for reverse polarity and hold-up. OVCLAMP is tied to OV with the divider on SW, so a surge
+  is clamped at **34.2 V** on `LV_PROT` (107k/1.91k, 0.6 V) for the circuit-breaker time and
+  then cut; every part downstream is rated 36 V (LM61460-Q1, 42 V tolerant) or more. UVLO
+  from `LV_IN`, 107k/7.87k: off below **8.0 V**. Current: R101 1 mΩ (WSL2512), RSET 49.9 Ω;
+  the short-circuit comparator's 20 mV is **20 A**; RILIM 37.4k sets the circuit breaker at
+  **16 A** (12·RSET/(ILIM·RSNS)), C110 68 nF gives it **1 ms** (1.2·C/82.3 µA). That's above
+  the board's 12.7 A peak at 9 V (Orin at 25 W). Inrush: C102 47 nF on Q101's gate with the
+  55 µA HGATE source ramps `LV_PROT` at about 1.2 V/ms (about 0.2 A into the rails' input
+  capacitance). C109 1 µF on CAP, C108 1 µF on VS through 10 Ω. Thermal: Q101 and Q102 each
+  dissipate 1.0 W at 12.7 A (6.2 mΩ) and need copper; Q101's SOA during a long clamp is the
+  limit (the breaker cuts after 1 ms).
+- **`LV_FAULT`**: U101's open-drain FLT (UV, OV, overcurrent, short), pulled up to `3V3_MCU`;
+  it leaves the sheet for an MCU pin not yet assigned (the MCU sheet has spare pins).
+- **`LV_SENSE`**: 140k/10k from `LV_PROT` (36 V reads 2.4 V on the 2.5 V reference) with
+  100 nF, to ADC3.
+- **No board fuse.** The GLV fuse at the battery (T.9.2.2) and the harness' own (EV.7.6.6)
+  protect the wiring; on the board, U101's breaker and short-circuit trip open Q101. A
+  fuse for a shorted Q101 would need a DC rating of 32 V or more at 15-20 A (EV.7.6.2);
+  open: add one if the ESF reviewers ask.
+
+**Actuator power and DT.2.1.** DT.2.1 (2027 DV supplement): with the DSMS or the LVMS off,
+power to all steering and brake actuators must be removed; DT.3.2.1b: the EBS is supplied
+directly through the GLVMS, the DSMS, the RES relay and the EBS relay. The EBS valves'
+drivers are on this board (IF-29, IF-30), so their supply does pass through it: it comes in
+on its own pin, **`ACT_IN`** (IF-68), wired in the harness from the GLVMS through the DSMS,
+the RES relay and the EBS relay, and leaves as **`ACT_PWR`** after a TVS (SMBJ36A) and a
+reverse-blocking Schottky (NRVBS3100T3G, 100 V 3 A). `ACT_PWR` feeds only actuator drivers
+(the EBS valves, and the steering actuator's supply if it is routed through the board),
+never `LV_PROT`. Switching either master switch off removes it in hardware, whatever the MCU
+does. The steering actuator's driver is off the board; its power comes from the same
+switched feed in the harness.
+
 ### Rails
 
-| Domain | Rail | From | Feeds | Notes |
-|---|---|---|---|---|
-| input | `LV_PROT` | `LV_IN` | every domain, the BSPD | reverse polarity, surge, an eFuse; measured by the MCU (`LV_SENSE`, R-35) |
-| BSPD | `5V_BSPD` | TPS7B8150 LDO from `LV_PROT` | the BSPD's comparators, latch, relay coil | always on, no enable (P-13); ~65 mA |
-| BSPD | `BSPD_SENS_5V` | `5V_BSPD` via 10 Ω | the current sensor, the BSPD brake sensor (IF-63) | |
-| MCU | `VIN_MCU` | `LV_PROT` | the MCU's buck | its own branch, before any domain switch (P-1) |
-| MCU | `5V_MCU` | buck | `3V3_MCU`, CAN transceivers' 5 V, the watchdog | |
-| MCU | `3V3_MCU` | LDO from `5V_MCU` | the MCU (VDD, VDD33USB, VBAT), the IMU, the transceivers' I/O, the BSPD's state buffers | |
-| MCU | `VDDA` | `3V3_MCU` via a ferrite | the MCU's analog supply | on the MCU sheet |
-| MCU | `VREF_ADC` | the H723's VREFBUF, 2.5 V | the ADCs | R-4, R-5; on the MCU sheet |
-| MCU | `SENS_5V_A` | tracking LDO | APPS1, BSE (IF-7, fallback) | current-limited, measured |
-| MCU | `SENS_5V_B` | tracking LDO | APPS2, steering, pressures (IF-8, fallback) | current-limited, measured |
-| MCU | `FRONT_PWR` | eFuse from `LV_PROT`, on by default | the front node (IF-64) | `EN_FRONT`, `PG_FRONT` |
-| MCU | `VN_PWR` | eFuse | the VectorNav (IF-55) | in the MCU domain: the MCU needs the INS (R-22) |
-| MCU | `HS_LV` | `LV_PROT` via high sides | buzzer, ASSI, alert, DV relay coil, EBS valves | pass-through loads, not board power |
-| network | `3V3_NET` | buck, enabled by the MCU | the switch, the PHYs | |
-| network | `1V1_NET` | buck | the switch's core | value per the part chosen |
-| network | `LIDAR_PWR` | eFuse (boost if the OS1 needs more than LV gives) | the OS1 (IF-47) | |
-| CM5 | `HOLDUP_CM5` | supercap stack behind an ideal diode, enabled by the MCU | `5V_CM5`'s buck | Q13: sized below |
-| CM5 | `5V_CM5` | buck from `HOLDUP_CM5` | the CM5 (5 V only), its USB VBUS | the CM5 makes its own 3.3 V and 1.8 V |
-| CM5 | `3V3_NVME_CM5` | buck | the logger's NVMe | |
-| Orin | `VIN_ORIN` | buck-boost to 12 V, enabled by the MCU | the Orin NX module (5-20 V input) | |
-| Orin | `3V3_ORIN` | buck | carrier I/O | |
-| Orin | `1V8_ORIN` | LDO | the deserializer's I/O, CSI | |
-| Orin | `3V3_NVME_ORIN` | buck | the Orin's NVMe | |
-| Orin | `1V2_GMSL` | buck/LDO | the deserializer's core | value per the part chosen |
-| Orin | `POC_CAM` | buck, eFuse per link | the camera, over the coax | voltage per the camera |
+Drawn on `altium/02_Rails` (the BSPD's supply too, so the power tree is on one sheet;
+`5V_BSPD` goes to the BSPD sheet as a power net). "Sheet" says which are drawn. Currents
+are the design maxima; thermals at 85 °C ambient.
+
+| Domain | Rail | From | Part | Feeds | Notes | Sheet |
+|---|---|---|---|---|---|---|
+| input | `LV_PROT` | `LV_IN` | LM74930-Q1, 2 x NVMFS6H836NL | every domain, the BSPD | 9-32 V, clamped at 34.2 V, breaker 16 A; `LV_SENSE`, `LV_FAULT` ([The LV input](#the-lv-input)) | 01 |
+| actuators | `ACT_PWR` | `ACT_IN` (GLVMS, DSMS, RES and EBS relays in the harness) | SMBJ36A, NRVBS3100T3G | EBS valve drivers, steering actuator supply | DT.2.1; never joins `LV_PROT` | 01 |
+| BSPD | `5V_BSPD` | `LV_PROT` | TPS7B8150-Q1 (HVSSOP-8) | the BSPD's comparators, latch, relay coil | EN tied to IN, no enable from anything (P-13); ~65 mA: Tj 137 °C at 16 V in, thermal shutdown above about 18 V (relay opens: fail-safe); a 24 V GLV needs a pre-regulator | 02 |
+| BSPD | `BSPD_SENS_5V` | `5V_BSPD` via 10 Ω | | the current sensor, the BSPD brake sensor (IF-63) | on the BSPD sheet | |
+| MCU | `VIN_MCU` | `LV_PROT` OR `HOLDUP_CM5` | 2 x NRVBS3100T3G | `5V_MCU`'s buck | before any domain switch (P-1); the hold-up leg keeps the MCU up after an LV loss | 02 |
+| MCU | `5V_MCU` | `VIN_MCU` | LMR36015-Q1, 400 kHz, 15 µH (SRP6060FA), 3 x 22 µF | `3V3_MCU`, CAN transceivers' 5 V, the watchdog, the sensor LDOs' reference | 1.5 A; EN tied to VIN (P-2); ~0.8 A used | 02 |
+| MCU | `3V3_MCU` | `5V_MCU` | TLV767-Q1 (TLV76733, WSON-8) | the MCU, the IMU, the transceivers' I/O, the BSPD's state buffers, pull-ups | 1 A; 0.5 A: 0.85 W, Tj 129 °C | 02 |
+| MCU | `VDDA` | `3V3_MCU` via a ferrite | | the MCU's analog supply | | 04 |
+| MCU | `VREF_ADC` | the H723's VREFBUF, 2.5 V | | the ADCs | R-4, R-5 | 04 |
+| MCU | `SENS_5V_A` | `LV_PROT` | TPS7B4253-Q1 tracking `5V_MCU` | APPS1, BSE (IF-7, fallback) | 300 mA limit, short-to-battery proof; measured as `ADC_SENS_A` (16.2k/13.3k, 0.451); 20 mA: 0.54 W at 32 V | 02 |
+| MCU | `SENS_5V_B` | `LV_PROT` | TPS7B4253-Q1 tracking `5V_MCU` | APPS2, steering, pressures (IF-8, fallback) | as A; `ADC_SENS_B` | 02 |
+| MCU | `FRONT_PWR` | `LV_PROT` | TPS1H200A-Q1, limit 1.0 A (2.0k) | the front node (IF-64) | on by default (`EN_FRONT` pulled up), FAULT to `PG_FRONT` | 01 |
+| MCU | `VN_PWR` | `LV_PROT` | TPS1H200A-Q1, limit 0.5 A (4.02k) | the VectorNav (IF-55) | on by default (`EN_VN` pulled up) | 01 |
+| MCU | `HS_LV` | `LV_PROT` via high sides | | buzzer, ASSI, alert, DV relay coil | pass-through loads, not board power; the EBS valves moved to `ACT_PWR` | |
+| network | `3V3_NET` | `LV_PROT` | LMR36015-Q1, 400 kHz, 10 µH, 4 x 22 µF | the switch, the PHYs | 1.5 A; `EN_NET` (100k pull-down, P-3), PG to `PG_NET` | 02 |
+| network | `1V1_NET` | buck | | the switch's core | with the switch (Ethernet sheet) | |
+| network | `LIDAR_PWR` | eFuse from `LV_PROT` | | the OS1 (IF-47) | ~3 A at 9 V; with the Ethernet sheet: TPS16630 (60 V 6 A) is held by the pin-table check, TPS48110-Q1 with an external FET is the automotive alternative | |
+| CM5 | `HOLDUP_CM5` | `LV_PROT` | hold-up controller, 2 x 10 F | `5V_CM5`'s buck, `VIN_MCU` | Q13; **not drawn**: LTC3350 class, its datasheet couldn't be fetched (analog.com unreachable). Until then the net has no source | |
+| CM5 | `5V_CM5` | `HOLDUP_CM5` | LM61460-Q1, 400 kHz, 4.7 µH (SRP1265A), 6 x 22 µF | the CM5, its USB VBUS | 6 A; `EN_CM5` (100k pull-down), PGOOD to `PG_CM5`; 3.4 A peak | 02 |
+| CM5 | `3V3_NVME_CM5` | buck | | the logger's NVMe | with the CM5 sheet | |
+| Orin | `VIN_ORIN` | `LV_PROT` | LM5176-Q1 4-switch buck-boost to 12 V, 4 x NVMFS6H836NL | the Orin NX module (5-20 V input) | **not drawn**: footprint built, symbol held by the pin-table check; `EN_ORIN`, `PG_ORIN` wait for it | |
+| Orin | `3V3_ORIN` | buck | | carrier I/O | with the Orin sheet | |
+| Orin | `1V8_ORIN` | LDO | | the deserializer's I/O, CSI | | |
+| Orin | `3V3_NVME_ORIN` | buck | | the Orin's NVMe | | |
+| Orin | `1V2_GMSL` | buck/LDO | | the deserializer's core | value per the part chosen | |
+| Orin | `POC_CAM` | buck, eFuse per link | | the camera, over the coax | voltage per the camera | |
+
+Why these parts: TI's automotive (AEC-Q100) parts, one buck (LMR36015-Q1, 60 V) for both
+small rails so the library holds one footprint; the LM61460-Q1 for the CM5's 3.4 A peak (6 A,
+42 V tolerant, behind the 34 V clamp); the TPS7B4253-Q1 because a sensor supply leaves the
+board (short to battery and to ground proof) and tracks a reference, so `SENS_5V_A/B` follow
+`5V_MCU` and the measurement stays ratiometric (R-5); the TPS7B8150-Q1 as before for the
+BSPD. Every component value comes from the datasheets' tables and equations (feedback
+dividers 100k/24.9k for 5 V, 100k/43.2k for 3.3 V, RT 33.2k for 400 kHz). Each rail has a
+Keystone 5019 test point.
 
 ### The CM5's hold-up (Q13)
 
@@ -659,8 +721,9 @@ its CAN 0.25 W, about 17 W. One second of that, through an 85% boost, is 20 J; w
 C ≥ 3.3 F: **two 10 F, 2.7 V cells in series** (5 F, 60 J; about 2.5 s at 17 W). A hold-up
 controller (charger, cell balancing, ideal diode, boost) of the LTC3350 class does it; the
 charge current is limited so start-up isn't a second peak on the LV budget. The MCU sees
-LV loss on `LV_SENSE` (and the eFuse's flag), asserts `CM5_SHUTDOWN_REQ` at once, and cuts
-the CM5 domain after the CM5 reports it has unmounted, or after 2 s. The Orin gets no
+LV loss on `LV_SENSE` (and U101's `LV_FAULT`), asserts `CM5_SHUTDOWN_REQ` at once, and cuts
+the CM5 domain after the CM5 reports it has unmounted, or after 2 s; it can, because
+`VIN_MCU` is fed from the hold-up bus too (D202), so the MCU outlives the LV loss. The Orin gets no
 hold-up: its root is on NVMe with a journalling filesystem, and recordings live on the CM5.
 
 ### Sequencing
@@ -727,7 +790,7 @@ mixing power, analog and CAN in one connector is for the next stage.
 
 | Group | Goes to | Interfaces | Signals |
 |---|---|---|---|
-| PWR | the GLV supply (via the master switch and fuse) | IF-1, IF-2 | 2 (sized for ~11 A) |
+| PWR | the GLV supply (via the master switch and fuse); the switched actuator feed | IF-1, IF-2, IF-68 | 3 (`LV_IN` sized for ~13 A) |
 | FRONT | the front node; front corners (front inverters on the hub cars, the steering actuator); the fallback pedal group if fitted | IF-31, IF-32, IF-35, IF-43 (INV), IF-44 (DAQ), IF-45, IF-64; fallback: IF-3 to IF-9, IF-17, IF-18 | 11 (20 with the fallback group) |
 | REAR | rear corners and the main hoop: rear inverters, pumps, rear brake, EBS, the DV relay, the remote-stop receiver, the ASSI, the BSPD's brake sensor and its reset button | IF-10 to IF-12, IF-16, IF-19 to IF-22, IF-24 to IF-26, IF-28 to IF-30, IF-33, IF-34, IF-37, IF-38, IF-40, IF-41, IF-43 (INV), IF-44 (DAQ), IF-62, IF-63 | 26 |
 | ACC | the accumulator (ACU, BMS, precharge, charger), the shutdown circuit through the BSPD, the BSPD's current sensor | IF-13 to IF-15, IF-27, IF-42, IF-63 | 7 (`SDC_BSPD_*` sized for the SDC's current) |

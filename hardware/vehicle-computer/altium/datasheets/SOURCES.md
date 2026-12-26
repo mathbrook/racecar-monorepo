@@ -1,7 +1,7 @@
 # Datasheets used for the vehicle computer's Altium libraries
 
 The PDFs live next to this file on the desktop working copy and stay out of Git
-(`.gitignore`); download them again from these URLs. Fetched 2026-12-25.
+(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510).
 
 | File | Part / topic | Document, revision | URL |
 |---|---|---|---|
@@ -15,3 +15,26 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | Murata_GRM155R71C104KA88.pdf | 0402 chip outline (CAPC1005X55N; 0402 resistors share it), 100 nF X7R 16 V | Murata GRM155R71C104KA88-01A | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM155R71C104KA88-01A.pdf |
 | Murata_GRM188R61A475KE15.pdf | 0603 chip outline (CAPC1608X90N; 0603 ferrite beads share it), 4.7 uF X5R 10 V | Murata GRM188R61A475KE15-01 | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM188R61A475KE15-01.pdf |
 | Samtec_TSW_TH.pdf | BOOT0 jumper J5: 1x2 2.54 mm header, 0.64 mm square post, recommended hole 1.02 mm | Samtec TSW catalog page | https://suddendocs.samtec.com/catalog_english/tsw_th.pdf |
+| LM74930-Q1.pdf | LV input: ideal diode, surge stopper, circuit breaker, OV/UV (U101); RGE0024H land pattern p. 40 | TI SNOSDF6, October 2023 | https://www.ti.com/lit/ds/symlink/lm74930-q1.pdf |
+| LMR36015-Q1.pdf | 60 V 1.5 A buck, 5V_MCU and 3V3_NET (U202, U206); RNX0012A land pattern p. 48; component table p. 21 | TI SNVSAY8D, May 2020 | https://www.ti.com/lit/ds/symlink/lmr36015-q1.pdf |
+| TLV767-Q1.pdf | 1 A LDO, 3V3_MCU (U203); DRB0008J land pattern p. 32 | TI SBVS381A, December 2020 | https://www.ti.com/lit/ds/symlink/tlv767-q1.pdf |
+| TPS7B4253-Q1.pdf | 40 V tracking LDO, SENS_5V_A/B (U204, U205); DDA0008J land pattern p. 25 | TI SLVSCP3D, November 2025 | https://www.ti.com/lit/ds/symlink/tps7b4253-q1.pdf |
+| TPS7B81-Q1.pdf | 40 V 150 mA LDO, 5V_BSPD (U201, TPS7B8150-Q1); DGN0008G land pattern p. 28 | TI SBVS370F, September 2025 | https://www.ti.com/lit/ds/symlink/tps7b81-q1.pdf |
+| TPS1H200A-Q1.pdf | 40 V smart high-side switch, FRONT_PWR and VN_PWR (U102, U103); DGN0008K land pattern p. 28 | TI SLVSEE0E, May 2026 | https://www.ti.com/lit/ds/symlink/tps1h200a-q1.pdf |
+| TPS1663.pdf | 60 V 6 A eFuse considered for LIDAR_PWR (not used yet: its symbol is held by the pin-table check) | TI SLVSET9G, April 2026 | https://www.ti.com/lit/ds/symlink/tps1663.pdf |
+| LM61460-Q1.pdf | 36 V 6 A buck, 5V_CM5 (U207); RJR0014A land pattern p. 56; component table p. 31 | TI SNVSB70F, June 2021 | https://www.ti.com/lit/ds/symlink/lm61460-q1.pdf |
+| LM5176-Q1.pdf | 55 V 4-switch buck-boost controller for VIN_ORIN (footprint built, PWP0028V p. 39; symbol held by the pin-table check) | TI SNVSB46B, August 2021 | https://www.ti.com/lit/ds/symlink/lm5176-q1.pdf |
+| NVMFS6H836NL.pdf | 80 V N-MOSFET, AEC-Q101, DFN5 5x6 (Q101, Q102; LM5176 power stage); soldering footprint p. 6 | onsemi NVMFS6H836NL/D Rev. 1, May 2022 (case 488AA issue N) | https://www.onsemi.com/download/data-sheet/pdf/nvmfs6h836nl-d.pdf |
+| Bourns_SMBJ.pdf | TVS SMBJ40A, SMBJ28A (input, back to back), SMBJ36A (ACT_IN); recommended footprint p. 3 | Bourns SMBJ, REV. 09/20 | https://www.bourns.com/docs/Product-Datasheets/smbj.pdf |
+| MBRS3100.pdf | NRVBS3100T3G Schottky 100 V 3 A, AEC-Q101 (D104, D201, D202); SMC footprint p. 4 | onsemi MBRS3100T3/D Rev. 8, July 2023 | https://www.onsemi.com/download/data-sheet/pdf/mbrs3100t3-d.pdf |
+| Bourns_SRP6060FA.pdf | inductors 15 uH (L201), 10 uH (L202), AEC-Q200; recommended layout p. 1 | Bourns SRP6060FA, REV. 06/24 | https://www.bourns.com/docs/Product-Datasheets/SRP6060FA.pdf |
+| Bourns_SRP1265A.pdf | inductor 4.7 uH (L203), AEC-Q200; recommended layout p. 1 | Bourns SRP1265A, REV. 06/24 | https://www.bourns.com/docs/Product-Datasheets/SRP1265A.pdf |
+| Vishay_WSL.pdf | WSL2512 1 mOhm current sense (R101); solder pads p. 2 | Vishay document 30100, revision 20-Nov-2026 | https://www.vishay.com/docs/30100/wsl.pdf |
+| Keystone_TP.pdf | test points, Cat. No. 5019 (TP1xx, TP2xx); pad layout | Keystone catalog p. 55 | https://www.keyelco.com/userAssets/file/M65p55.pdf |
+| Murata_GRM21BR71H105KA12.pdf | 0805 chip outline and reflow land (CAPC2012_MURATA), p. 26 | Murata GRM21BR71H105KA12-01 | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM21BR71H105KA12-01.pdf |
+| Murata_GRM31CR71C106KAC7.pdf | 1206 10 uF 16 V X7R; 1206 land (CAPC3216_MURATA), p. 27 | Murata GRM31CR71C106KAC7-01A | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM31CR71C106KAC7-01A.pdf |
+| Murata_GRM32ER71H475KA88.pdf | 1210 4.7 uF 50 V X7R; 1210 land (CAPC3225_MURATA), p. 27 | Murata GRM32ER71H475KA88-01A | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM32ER71H475KA88-01A.pdf |
+| Murata_GRM32ER71A226KE20.pdf | 1210 22 uF 10 V X7R, buck output caps | Murata GRM32ER71A226KE20-01A | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM32ER71A226KE20-01A.pdf |
+
+Not fetched: the LTC3350 (hold-up controller class named in DESIGN.md, Q13). analog.com timed out from
+here and from the desktop (2026-12-25); the hold-up block waits for its datasheet.
