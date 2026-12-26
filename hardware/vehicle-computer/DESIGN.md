@@ -10,7 +10,9 @@ interface).
 
 Status: round 2 (tq #456). The MCU is chosen (STM32H723ZGT6) and drawn with its supply,
 clock, debug and boot parts; the BSPD is drawn in full as a hardware island. The other
-sheets of the KiCad project still hold only their interface pins.
+sheets of the KiCad project still hold only their interface pins. The board moves to Altium
+(`altium/`, started from scratch 2026-12-25); the KiCad sheets are the reference until the
+Altium sheets catch up, then they go.
 
 ## Contents
 
@@ -61,7 +63,7 @@ The user (binding):
   and LiDAR where they see.
 - **LV input 9-32 V**; the board sits **behind the firewall near the main hoop**, with
   **switchable termination on each bus**; **two pedal-sensor supplies**; a **hold-up on the
-  CM5 domain**; the project is in **KiCad 10** ([Decisions log](#decisions-log)).
+  CM5 domain**; the project is in **Altium** (`altium/`; was KiCad 10) ([Decisions log](#decisions-log)).
 
 ## Decisions log
 
@@ -78,6 +80,7 @@ The user (binding):
 | 2026-12-25 | Q14: the project moves to KiCad 10 (nixpkgs 10.0.7) | Q14 |
 | 2026-12-25 | Front node by the pedal box sends APPS/BSE over CAN FD with E2E protection; the board's analog pedal inputs become a fallback group | new |
 | 2026-12-25 | Rules: FSAE Rules 2027 V1.0 (repo root, `FSAE_Rules_2027_V1.pdf`); the BSPD is EV.8.7 | round 1 cited the rules via `requirements.md` |
+| 2026-12-25 | Q14 again: the board is drawn in Altium (Designer 25, the team's tool), started from scratch in `altium/`; the team's older boards are student work, used for interfaces only | KiCad 10 |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -736,7 +739,7 @@ harness, by the current sensor, not on this board.
    configuration in `software/os`), NVMe, its CAN, PTP, then the camera through the
    deserializer (the camera's driver and device tree).
 9. **Partition checks**: P-1, P-8, P-10, P-11, P-12, P-13 on the assembled board.
-10. **Netlist checks** (P-3, P-4, P-7, P-9, P-13): a script over KiCad's exported netlist, run
+10. **Netlist checks** (P-3, P-4, P-7, P-9, P-13): a script over the exported netlist (Altium now; KiCad's for the old sheets), run
    in CI once the schematic has parts. `tools/erc_check.py` already fails on any ERC error and
    on a dangling label or unconnected pin on the sheets that have parts.
 
