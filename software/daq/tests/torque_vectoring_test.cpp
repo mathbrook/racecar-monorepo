@@ -588,6 +588,24 @@ TEST_F(Bus, AYawRateRequest) {
   EXPECT_NEAR(r.yaw_ref, 15 * 0.08 / car.wheelbase, 1e-6);
 }
 
+TEST_F(Bus, AClearedRequest) {
+  // The stack asks for nothing (YawRequest.active false): the steer's own target at once, not
+  // 100 ms later; and a new request is taken again
+  steering_pot(2048 + 80);
+  controller->set_yaw_request(0.05, 0.4, now_us);
+  auto r = tick(15, 0.4, 400);
+  EXPECT_TRUE(r.has_request);
+  controller->clear_yaw_request();
+  steering_pot(2048 + 80);
+  r = tick(15, 0.4, 400);
+  EXPECT_FALSE(r.has_request);
+  EXPECT_NEAR(r.yaw_ref, 15 * 0.08 / car.wheelbase, 1e-6);
+  controller->set_yaw_request(0.05, 0.4, now_us);
+  steering_pot(2048 + 80);
+  r = tick(15, 0.4, 400);
+  EXPECT_TRUE(r.has_request);
+}
+
 TEST_F(Bus, AFrameStampedAfterTheStepsClockIsFresh) {
   // The reader can stamp a frame after the control loop read its clock: the newest there is, not
   // 2^32 us old. A frame of that read stale would send engage = false, and the VCU would take

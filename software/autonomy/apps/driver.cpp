@@ -20,6 +20,7 @@
 #include <thread>
 
 #include "ksu/autonomy/v1/cones.pb.h"
+#include "ksu/autonomy/v1/control.pb.h"
 #include "ksu/autonomy/v1/path.pb.h"
 #include "ksu/autonomy/v1/state.pb.h"
 #include "ksu/autonomy/v1/supervisor.pb.h"
@@ -280,8 +281,9 @@ int main(int argc, char** argv) {
         spdlog::critical("{}", error);
         return 1;
       }
-      spdlog::info("the planner's limits: {:.1f} m/s, {:.1f} m/s^2 lateral, {:.1f} accelerating, {:.1f} braking",
-                   planner.speed_max, planner.lateral_accel, planner.accel, planner.brake);
+      spdlog::info(
+          "the planner's limits: {:.1f} m/s, {:.1f} m/s^2 lateral, {:.1f} accelerating, {:.1f} braking",
+          planner.speed_max, planner.lateral_accel, planner.accel, planner.brake);
       mapped = MappedDriver::create(std::move(*plan), *params, error, planner);
       if (!mapped) {
         spdlog::critical("{}", error);
@@ -399,7 +401,8 @@ int main(int argc, char** argv) {
   Clock::time_point next_supervisor_at{};
   PoseHistory history;
   auto next_map_at = Clock::now();
-  uint32_t seq = 0, map_seq = 0, path_seq = 0;
+  uint32_t seq = 0, map_seq = 0, path_seq = 0, yaw_seq = 0;
+  bool was_requesting = false;
   auto start = Clock::now();
   auto next = start;
   int last_status = -1;
@@ -567,6 +570,24 @@ int main(int argc, char** argv) {
             f.plan().s[f.index()], obs.vx, f.plan().v[f.index()], f.lateral_error(), cmd.torque_nm,
             cmd.steer_deg, cmd.brake_bar);
       }
+    }
+
+    // The yaw rate request for the car computer's torque vectoring (#445), every period it drives
+    // a plan or as it stops (active false: the controller's own target at once). A request: the
+    // controller takes it only fresh and in order, and the VCU bounds the motors whatever it does
+    if (!inspection) {
+      const bool active = drives && cmd.yaw_request && !cmd.mission_finished;
+      if (active || was_requesting) {
+        ksu::autonomy::v1::YawRequest request;
+        request.mutable_header()->set_stamp_ns(now_ns());
+        request.mutable_header()->set_seq(yaw_seq++);
+        request.mutable_header()->set_frame_id("base_link");
+        request.set_active(active);
+        request.set_steer_rad(active ? cmd.yaw_request_steer_rad : 0.0);
+        request.set_yaw_rate_rad_s(active ? cmd.yaw_request_rate : 0.0);
+        publisher.publish("control/yaw_request", request);
+      }
+      was_requesting = active;
     }
 
     auto& m = tx.msg;

@@ -1,10 +1,9 @@
 #include "ksu_autonomy/driver.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <numbers>
 
 namespace ksu_autonomy {
@@ -60,6 +59,9 @@ DriveCommand Driver::step(double t, bool driving, const ksu_daq::sim::DriverObs&
   out.torque_nm = cmd.pedal * follower_.plan().peak_torque;
   out.steer_deg = cmd.steering_wheel / steer_ratio_ * kDeg;
   out.brake_bar = cmd.brake * kFullBrakeBar;
+  out.yaw_request = true;
+  out.yaw_request_steer_rad = follower_.steer_feedforward();
+  out.yaw_request_rate = follower_.yaw_rate_feedforward();
   return out;
 }
 
@@ -164,6 +166,9 @@ DriveCommand MappedDriver::step(double t, bool driving, const ksu_daq::sim::Driv
   out.torque_nm = cmd.pedal * gains_.peak_torque;
   out.steer_deg = cmd.steering_wheel / steer_ratio_ * kDeg;
   out.brake_bar = cmd.brake * kFullBrakeBar;
+  out.yaw_request = true;
+  out.yaw_request_steer_rad = follower_.steer_feedforward();
+  out.yaw_request_rate = follower_.yaw_rate_feedforward();
   return out;
 }
 

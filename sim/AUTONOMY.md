@@ -471,6 +471,48 @@ sequenceDiagram
   (each event at its sim time, the score). CI runs it on the mapped autocross.
 - The course sweep (#441, done 2026-12-25): `nix run .#sweep` (sim/README.md, "The course sweep").
 
+## The yaw rate request (#445)
+
+On the hub motor car the stack's path follower can ask the Pi's torque vectoring
+(`ksu_daq_control --controller qp|yaw`) for a yaw rate: its plan's, where the car is. The
+follower still steers; the hub motors' yaw moment helps the car turn as the line does. It is a
+request over the stack's transport, not a command on CAN: the controller lives on the Pi, the
+VCU only supervises, and the VCU's `pi_supervisor` bounds every motor's torque and their sum
+whatever the request (`firmware/vcu/docs/pi-supervisor.md`).
+
+```mermaid
+sequenceDiagram
+    participant S as ksu_autonomy_driver (PlanFollower)
+    participant C as ksu_daq_control (qp or yaw)
+    participant V as VCU (pi_supervisor)
+    loop every 10 ms while it drives a plan
+        S->>V: CAN dv_drive_command (torque, steer, brake; counter, CRC)
+        S->>C: Zenoh control/yaw_request: YawRequest {seq, stamp, active,<br/>the plan's road wheel angle and yaw rate here}
+        C->>C: YawRequestGate: stamp within 100 ms, seq newer, values in range?<br/>yes: set_yaw_request; active false: clear_yaw_request
+        C->>C: target = request's yaw rate + (steer - request's steer) v / L<br/>held 100 ms from when it came; then the steer's own, v / L x steer
+        C->>V: CAN pi_motor_torque_command (each hub motor's torque)
+        V->>V: each motor within its limit, the sum within the stack's torque
+    end
+```
+
+- **The message** (`protocols/autonomy` `control.proto`, `YawRequest`): the header's stamp (the
+  stack's clock: the sim's with `--fast`, CLOCK_REALTIME on the car) and seq, `active`, the plan's
+  road wheel angle (its steer feedforward with its preview) and its yaw rate scaled to the car's
+  speed (the follower's own `yaw_ref`). On `control/yaw_request`, every period the driver drives a
+  plan, and once with `active` false when it stops (done, or the VCU no longer lets it drive).
+- **The checks** (`ksu_daq/control/yaw_request.hpp`, `YawRequestGate`), standing in for CAN's
+  counter and CRC: stale if its stamp is more than 100 ms from the controller's clock either way;
+  out of order if its seq isn't newer than the last taken (unless its stamp is well past it: a stack
+  that restarted); out of range if not a number, a road wheel angle past 0.6 rad or a yaw rate past
+  3 rad/s. A rejected request leaves the last one taken, which `HubTorqueController` holds 100 ms
+  from when it came. **The fallback:** with no fresh request the target is the controller's own,
+  from the steer (`dv_drive_command`'s) and speed, as without `--yaw-request`.
+- **Off by default:** `ksu_daq_control --yaw-request`, `big-sim --controller qp --yaw-request`.
+  The controller joins the stack's transport for it (with `--fast` it is on it already).
+- **Not deterministic in lockstep:** the request is a Zenoh sample, not ordered with the clock's
+  ticks, so which tick a request arrives on can differ run to run (as the perception faults). The
+  runs with it are not in `sim/determinism.sh`.
+
 ## Steps
 
 0. **A spike.** Check that Gazebo (gz Harmonic) runs from Nix. It isn't in nixpkgs;
@@ -835,3 +877,38 @@ the walk's ends.
 - Left: the perception nodes that don't exist yet (step 4) take over the plant's `perception/*`
   tokens; the stack's other stages (mapper, planner) are in the driver's process and have no
   token of their own until they are programs.
+
+### 2026-12-26: fast DV plans for the hub car (#499), the stack's yaw rate request (#445)
+
+- **The plans** (`kmslap export-dv --profile fast`, `big-sim --plans fast`; conservative stays the
+  default). From kmslap's grip envelope for ng_4wd_dti (`gg_envelope`: 12.8 m/s^2 accelerating to
+  16 m/s and power-limited above, 13.8-15 lateral, 15-17 braking): 0.8 of the tyres' lateral peak
+  (12.7 m/s^2, against 11.1), 0.8 of the envelope's acceleration at each speed (10.3, against 6),
+  braking 0.7 of the follower's 16 (11.2, against 9.6), the two shared on a friction ellipse. Without
+  the ellipse the plain limits slid the car 12.8 deg and put down 12 cones on dv_autocross_1 on the
+  VCU's load split alone. The mapping stack's planner takes 15 m/s, 8 lateral, 7 accelerating, 8
+  braking from the fast plans (its own: 12, 5.5, 4.5, 6), further inside: its line is laid from a map
+  still being built.
+- `big-sim --fast`, every run passed with 0 cones. Time; peak body slip; peak yaw rate; lateral error
+  from the track's middle (rms / peak, the plant's truth); qp's yaw rate error (rms / peak):
+
+  | run | fixed, conservative | fixed, fast | qp, conservative | qp, fast |
+  |---|---|---|---|---|
+  | acceleration | 4.44 s; 0.0 deg | 3.60 s; 0.0 deg | 4.44 s; 0.8 deg | 3.66 s; 0.7 deg |
+  | skidpad | 5.76 s; 2.4 deg; 78 deg/s; 0.04/0.11 m | 5.43 s; 5.7; 92; 0.10/0.30 | 5.76 s; 2.5; 74; 0.04/0.09; 0.10/0.87 rad/s | 5.43 s; 3.6; 80; 0.08/0.16; 0.11/0.83 |
+  | autocross | 30.68 s; 4.6; 74; 0.11/0.32 | 29.30 s; 6.7; 71; 0.16/0.54 | 30.90 s; 5.0; 83; 0.06/0.16; 0.17/1.05 | 29.63 s; 5.6; 86; 0.07/0.22; 0.18/1.00 |
+  | autocross `--map` | 43.48 s; 4.3; 74; 0.14/0.51 | 38.08 s; 3.2; 87; 0.12/0.42 | 43.60 s; 3.4; 87; 0.14/0.50; 0.17/0.76 | 37.98 s; 4.1; 97; 0.12/0.41; 0.27/1.13 |
+  | dv_autocross_2 `--map --sensor-noise` | 40.02 s; 6.2; 78; 0.17/0.65 | 34.76 s; 4.4; 88; 0.15/0.60 | 40.08 s; 6.0; 86; 0.17/0.64; 0.19/0.81 | 34.53 s; 3.6; 102; 0.15/0.57; 0.29/1.15 |
+  | dv_autocross_3 `--map --sensor-noise` | 35.84 s; 4.8; 80; 0.21/0.62 | 31.04 s; 5.1; 86; 0.17/0.57 | 35.92 s; 4.2; 98; 0.21/0.62; 0.19/0.91 | 31.40 s; 4.1; 116; 0.18/0.57; 0.28/1.19 |
+  | `--laps 1` (ac18, not a DV plan) | 57.76 s; 14.2; 111 | | 58.24 s; 14.6; 112 | |
+
+  The fast plans take 0.8-5.4 s off; qp holds the fast plans' slip lower (skidpad 3.6 against 5.7 deg)
+  and halves the given-line autocross's lateral error.
+- **The yaw rate request** (above), `--controller qp --yaw-request`: every request taken (none stale,
+  out of order or out of range). Path following does not measurably improve: lateral error rms within
+  0.005 m of qp without it on every run (autocross 0.063 against 0.060, fast 0.078 against 0.074;
+  mapped 0.113-0.205 against 0.121-0.206), times within 0.3 s (fast mapped 38.28, 34.69, 31.59 s
+  against 37.98, 34.53, 31.40), peak slip mixed (fast skidpad 4.5 against 3.6 deg, fast dv_autocross_2
+  5.2 against 3.6). The request's target is the plan's yaw rate plus the steer's away from the plan's
+  steer, which is close to what the steer alone gives on a near-neutral car whose follower tracks
+  within 0.1-0.2 m: there is little left for it to correct. It stays off by default.

@@ -45,7 +45,7 @@ target_include_directories(vcu_control PUBLIC ${KSU_VCU_CONTROL_DIR})
 
 add_library(ksu_daq_control STATIC ksu_daq_control/src/pi_command.cpp ksu_daq_control/src/slip_controller.cpp
   ksu_daq_control/src/torque_vectoring.cpp ksu_daq_control/src/hub_torque_controller.cpp
-  ksu_daq_control/src/small_qp.cpp)
+  ksu_daq_control/src/small_qp.cpp ksu_daq_control/src/yaw_request.cpp)
 target_include_directories(ksu_daq_control PUBLIC ksu_daq_control/include)
 target_link_libraries(ksu_daq_control PUBLIC vcu_control ksu_daq_models PRIVATE ksu_can)
 
@@ -164,6 +164,11 @@ if(BUILD_TESTING)
   target_compile_definitions(torque_vectoring_test PRIVATE KSU_DAQ_DATA="${CMAKE_CURRENT_SOURCE_DIR}")
   target_include_directories(torque_vectoring_test PRIVATE ${KSU_CAN_DIR}/include)
   gtest_discover_tests(torque_vectoring_test)
+
+  # The stack's yaw rate request (#445): fresh, in order, in range
+  add_executable(yaw_request_test tests/yaw_request_test.cpp)
+  target_link_libraries(yaw_request_test PRIVATE ksu_daq_control GTest::gtest_main)
+  gtest_discover_tests(yaw_request_test)
 
   add_executable(plant_test tests/plant_test.cpp)
   target_link_libraries(plant_test PRIVATE ksu_daq_sim GTest::gtest_main)

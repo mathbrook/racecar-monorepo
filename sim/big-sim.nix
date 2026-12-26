@@ -31,7 +31,7 @@ writeShellApplication {
     usage() {
       cat >&2 <<EOF
     Usage: big-sim [--gamepad [DEV]] [--private] [--fast] [--for SEC] [--laps N [--lap-window MIN:MAX]]
-                   [--controller slip|fixed|qp|yaw] [--plans conservative|fast] [--tire-scale X]
+                   [--controller slip|fixed|qp|yaw [--yaw-request]] [--plans conservative|fast] [--tire-scale X]
                    [--mission NAME [--track NAME] [--courses DIR] [--go-after SEC] [--stop-at SEC] [--check | --smoke | --fault NAME[@SEC]]]
                    [--sensor-noise] [--raw-pose | --map]]
 
@@ -92,6 +92,9 @@ writeShellApplication {
       --plans NAME   the DV plans the stack drives: conservative (default; grip 0.7, 6 m/s^2) or
                      fast (the car's grip envelope with a margin: plans/dv_*_VEHICLE_fast, and the
                      mapping stack's planner limits they carry; kmslap export-dv --profile fast)
+      --yaw-request  qp or yaw: torque vectoring aims for the stack's yaw rate request, its plan's
+                     yaw rate where the car is (control/yaw_request on the stack's transport, #445);
+                     once a request is stale, its own target from the steer again
       --tire-scale X the plant's tyre grip scale (its own is 0.6): lower, to see traction control
                      work. A test knob
 
@@ -119,6 +122,7 @@ writeShellApplication {
     map=0
     controller=(--controller slip)
     plans=conservative
+    yaw_request=0
     tire_scale=()
     args=("$@")
     while (( $# )); do
@@ -141,6 +145,7 @@ writeShellApplication {
         --map) map=1; shift ;;
         --controller) [[ $# -ge 2 && $2 =~ ^(slip|fixed|qp|yaw)$ ]] || usage; controller=(--controller "$2"); shift 2 ;;
         --plans) [[ $# -ge 2 && $2 =~ ^(conservative|fast)$ ]] || usage; plans=$2; shift 2 ;;
+        --yaw-request) yaw_request=1; shift ;;
         --tire-scale) [[ $# -ge 2 ]] || usage; tire_scale=(--tire-scale "$2"); shift 2 ;;
         *) usage ;;
       esac
@@ -159,6 +164,10 @@ writeShellApplication {
     fi
     if [[ -n $track && -z $mission ]]; then
       echo "--track is for --mission" >&2
+      exit 1
+    fi
+    if (( yaw_request )) && [[ ''${controller[1]} != qp && ''${controller[1]} != yaw ]]; then
+      echo "--yaw-request is for torque vectoring: --controller qp or yaw" >&2
       exit 1
     fi
     if (( map )) && [[ $mission != autocross || ''${#raw_pose[@]} -gt 0 ]]; then
@@ -278,6 +287,13 @@ writeShellApplication {
       record_clock=(--sim-clock)
       echo "big-sim: --fast: the sim's clock, the plant's, with $clock_members"
     fi
+    # --yaw-request: the controller takes the stack's yaw rate request on the stack's transport,
+    # which it joins without --fast too
+    control_yaw=()
+    if (( yaw_request )); then
+      control_yaw=(--yaw-request)
+      (( fast )) || control_yaw+=("''${transport_peer[@]}")
+    fi
 
     plant_args=(--inv vcan_inv --daq vcan_daq --to-vcu vcan_sim "''${tire_scale[@]}")
     if [[ -n $pad ]]; then
@@ -316,7 +332,7 @@ writeShellApplication {
     run vcu "''${vcu_clock[@]}" ${vcu-sil}/bin/vcu-sil --driver vcan_sim "''${vcu_args[@]}"
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu "''${bms_clock[@]}"
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0 "''${logger_clock[@]}"
-    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 --summary "$dir/recordings/control_summary.txt" "''${controller[@]}" "''${control_clock[@]}"
+    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 --summary "$dir/recordings/control_summary.txt" "''${controller[@]}" "''${control_clock[@]}" "''${control_yaw[@]}"
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
     if [[ -n $mission ]]; then
       # Its own pid, for --fault stack-silent to kill (the plant starts after)

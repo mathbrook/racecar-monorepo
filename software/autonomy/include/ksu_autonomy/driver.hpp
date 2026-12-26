@@ -47,6 +47,10 @@ struct DriveCommand {
   double steer_deg = 0;  // the front wheels, + left
   double brake_bar = 0;
   bool mission_finished = false;
+  // The yaw rate request for torque vectoring (#445, control/yaw_request): while the follower
+  // drives a plan, the plan's road wheel angle (rad, + left) and yaw rate (rad/s) where the car is
+  bool yaw_request = false;
+  double yaw_request_steer_rad = 0, yaw_request_rate = 0;
 };
 
 // Full brake pedal, as pressure: the big sim's kFullBrakeBar (ksu_daq_plant)

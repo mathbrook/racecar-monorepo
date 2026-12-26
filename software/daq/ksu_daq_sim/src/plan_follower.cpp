@@ -208,6 +208,8 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
   const double kin = car_.wheelbase * p.k[j];
   const double delta_ff = kin + (p.steer_ff[j] - kin) * slip;
   const double yaw_ref = p.yaw_ff[i] * ratio;
+  steer_ff_ = delta_ff;
+  yaw_rate_ff_ = yaw_ref;
 
   // The lateral feedback: LQR on the path errors (its gains for this speed and how near the
   // tires are to their peak), or the PID's fixed gains
