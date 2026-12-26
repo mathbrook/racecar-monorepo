@@ -88,16 +88,22 @@ def skidpad(radius: float = SKIDPAD_RADIUS, laps: int = 2, direction: int = 1) -
 
 
 def speed_profile(path: Path, a_lat: float, a_accel, a_brake: float,
-                  v_max: float = 35.0, v_start: float | None = None) -> np.ndarray:
+                  v_max: float = 35.0, v_start: float | None = None, combined: bool = False) -> np.ndarray:
     """Fastest speed along the path within lateral / longitudinal acceleration
     limits (forward-backward pass). a_accel: m/s^2, or a function of speed (power_limited_accel). A quasi-steady target for the driver, not a
-    prediction: the car may not manage it."""
+    prediction: the car may not manage it. combined: the longitudinal limits shrink with the
+    lateral acceleration in use, on an ellipse (a_x / a_long)^2 + (a_y / a_lat)^2 <= 1, so the
+    car doesn't accelerate or brake hard where it's cornering hard (#499's fast DV plans)."""
     v = np.minimum(v_max, np.sqrt(a_lat / np.maximum(np.abs(path.k), 1e-6)))
     ds = np.diff(path.s)
+
+    def left(j):     # the share of the longitudinal limit the corner leaves at point j
+        return math.sqrt(max(0.0, 1.0 - (v[j] ** 2 * abs(path.k[j]) / a_lat) ** 2)) if combined else 1.0
     if v_start is not None:
         v[0] = min(v[0], v_start)
     for i in range(1, len(v)):
-        v[i] = min(v[i], math.sqrt(v[i - 1] ** 2 + 2 * (a_accel(v[i - 1]) if callable(a_accel) else a_accel) * ds[i - 1]))
+        a = (a_accel(v[i - 1]) if callable(a_accel) else a_accel) * left(i - 1)
+        v[i] = min(v[i], math.sqrt(v[i - 1] ** 2 + 2 * a * ds[i - 1]))
     for i in range(len(v) - 2, -1, -1):
-        v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + 2 * a_brake * ds[i]))
+        v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + 2 * a_brake * left(i + 1) * ds[i]))
     return v

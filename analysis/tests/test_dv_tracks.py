@@ -241,3 +241,21 @@ def test_inspection_goes_nowhere_DO_1_3():
     assert t.s_finish < 0 and t.stop_within == 0
     assert np.allclose(t.line.y, 0) and t.line.length >= D.INSPECTION_LINE - 1e-9
     assert t.line.x[0] + D.nose_ahead(CAR) == pytest.approx(-D.ACCEL_STAGE)     # staged as acceleration is
+
+
+def test_combined_speed_profile_leaves_corners_to_cornering():
+    # #499's fast plans: hard acceleration and braking only where the car isn't cornering hard
+    # (a friction ellipse), never faster than the separate limits, the same on a straight
+    from kmslap.driving.paths import speed_profile
+    line = D.autocross(CAR, 1).line
+    a_lat, a_long, brake = 12.0, 10.0, 11.0
+    plain = speed_profile(line, a_lat, a_long, brake, v_start=0.0)
+    both = speed_profile(line, a_lat, a_long, brake, v_start=0.0, combined=True)
+    assert np.all(both <= plain + 1e-9)
+    ay = both ** 2 * np.abs(line.k)
+    ax = np.gradient(both ** 2 / 2, line.s)
+    ellipse = (ax / np.where(ax > 0, a_long, brake)) ** 2 + (ay / a_lat) ** 2
+    assert np.percentile(ellipse, 99) <= 1.05     # within the ellipse (but for the gradient's error)
+    acc = D.acceleration(CAR).line
+    straight = speed_profile(acc, a_lat, a_long, brake, v_start=0.0)
+    assert np.allclose(straight, speed_profile(acc, a_lat, a_long, brake, v_start=0.0, combined=True))
