@@ -130,6 +130,7 @@ The user (binding):
 | 2026-12-26 | `LIDAR_PWR`: LM5060-Q1 + NVMFS6H836NL from `LV_PROT`, `EN_LIDAR` (PC13) and `PG_LIDAR` (PF10) on the MCU; VDS trip 3.32k x 16 µA = 53 mV (4.1 A minimum hot), latch-off, timer 68 nF (23 ms start-up, 12 ms over-current) | TPS16630 / TPS48110-Q1; the TPS1HB08-Q1 is held by the pin-table check |
 | 2026-12-26 | Camera: the ZED X takes 6-30 V over the coax, 1.46 W typical (Stereolabs), and the ZED Link cards put 12 V on it, so `POC_CAM0/1` are `VIN_ORIN` (12 V) through TPS1H200A-Q1 high sides at 0.5 A, on while `3V3_ORIN` is up. Deserializer: the MAX9296A (two GMSL2 links, the ZED Link Mono's; the Duo and Quad use the MAX96712), not drawn: analog.com refuses scripted downloads | `POC_CAM` "buck, eFuse per link", `1V2_GMSL` |
 | 2026-12-26 | Deserializer drawn (tq #519): U1103 MAX9296A from its 298-page data sheet (19-100424 Rev 0); link A to CSI-2 port A on `ORIN_CSI0/1` (4 lanes, CSI0 clock), link B to port B on `ORIN_CSI2/3`; CFG0 10.0k to GND (I2C, address 0x90), CFG1 10.0k to GND (coax, GMSL2, 6 Gbps); `VDD` and `VTERM` from `1V2_GMSL` (LMR36015-Q1 from `VIN_ORIN`, the `1V2_NET` block; the internal 1.0 V regulator, REG_ENABLE then REG_MNL), `VDD18` from `1V8_GMSL` (TLV76701 from `3V3_ORIN`), `VDDIO` `3V3_ORIN` (`CAM_I2C` is 3.3 V open drain); `PWDNB` pulled up, not driven by `CAM0_PWDN` | "deserializer core buck/LDO", `1V8_ORIN`, `PWDN` from `GMSL_PWDN` |
+| 2026-12-26 | Orin re-check against DS-10712 v1.7, DG-10931 v1.5, DA-11434 v1.0 (Q19 closed): `MODULE_ID` pulled up (R925) with a legacy-module interlock on the buck-boost enable (D903); `POWER_EN` divider 49.9k/47k (4.7 V); `5V_ORIN` enabled by `3V3_ORIN`; `CAM0_PWDN`, `CSI1_CLK`, `CSI3_CLK` unused; socket footprint from TE 2309409 rev 6 | v0.1 drawing: `MODULE_ID` open, 91k (3.1 V), `5V_ORIN` on `VIN_ORIN`, no socket footprint |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -774,20 +775,45 @@ p. 17-22, power 3, mechanical 4.1). Everything here is switched by the MCU (`EN_
 
 ## The Orin domain (09_Orin)
 
-Drawn on `altium/09_Orin` (tq #517) from the Jetson Orin NX data sheet: the public copy is
-DS-10712-001 **v0.1** (preliminary, October 2021; the current v1.7 and the design guide
-DG-10931-001 need an NVIDIA login or block scripts), pin list p. 33-35, power and sequencing
-2.0-2.7. Items the design guide decides are marked "verify" below.
+Drawn on `altium/09_Orin` (tq #517) from the public data sheet DS-10712-001 v0.1, then
+re-checked pin by pin (tq #519, Q19) against the current documents the user downloaded:
+the data sheet **DS-10712-001 v1.7** (pin list 4.4, pin descriptions 4.1-4.3, Tables 5-1 to
+5-4), the design guide **DG-10931-001 v1.5** (power and sequencing 6.1, Module ID, USB recovery
+3.2, PCIe Table 7-11, Ethernet 8.1, CAN Table 12-9) and the pin and function names guide
+**DA-11434-001 v1.0**. All 260 pins of U901's symbol match v1.7's pin list (the SODIMM name or
+the Orin NX function on every pin). The changes from that re-check:
+
+| Item | v0.1 drawing | Now (v1.7 / DG-10931 v1.5) |
+|---|---|---|
+| `MODULE_ID` (pin 217) | left open ("verify the module bought is a 20 V one") | DG 6.1 Module ID and DS v1.3+ pin 217: advanced modules float the pin and the carrier **must pull it up**; a legacy module ties it to GND and takes only 5 V. R925 10k to `3V3_MCU` pulls it up, and D903 (BAT54H) from the buck-boost's `ORIN_BB_EN` to it holds U902 off if a legacy module is fitted, so 12 V never reaches a 5 V-only module |
+| `POWER_EN` level | R913 91k / R914 47k from `VIN_ORIN`: 3.1 V | v1.7 gives POWER_EN as "Analog 5.0V" into a Schmitt buffer with 100k down; at the CMOS VIH of 0.75 x VDD (Table 5-3) a 5 V pin needs 3.75 V. R913 is now **49.9k**: 12 V x (47k ∥ 100k) / (49.9k + 32.0k) = 4.69 V (4.78 V at 12.24 V), under 5 V |
+| `5V_ORIN` (U904 EN) | EN on `VIN_ORIN`: 5 V up before the module | DG 6.1: the carrier must not pull up module pins while the module's rails are off; `5V_ORIN` pulls up `SLEEP/WAKE*`. U904's EN now on `3V3_ORIN` (VIH 2 V; `SYS_RESET*` at 1.8 V would not meet it), so 5 V follows `SYS_RESET*` |
+| `CAM0_PWDN` (pin 114) | to `GMSL_PWDN` | 1.8 V CMOS (v1.7); the MAX9296A's PWDNB needs 0.7 x 3.3 V. Not connected (No ERC); the deserializer's PWDNB is pulled up on 11 |
+| `CSI1_CLK`, `CSI3_CLK` | ports to 11 | unused in 4-lane mode (CSI0 and CSI2 clocks serve the two x4 ports): ports removed, No ERC |
+| `CAM_I2C` pull-ups | "1.5k on the module" | 2.2k to 3.3 V on the module (v1.7, DG revision note): no change on the carrier |
+| `SYS_RESET*` | as drawn | 10k to 1.8 V on the module (v1.7 since v1.0); still over the LM61460's 1.33 V EN threshold: no change |
+| PCIe TX caps ("verify") | 220 nF on the carrier | DG Table 7-11: 0.22 µF on TX when routed to a connector, none on RX for an M.2 key M (the card has them): as drawn |
+| `FORCE_RECOVERY*` ("verify") | 100R to a button | 10k to 1.8 V on the module; DG 3.2: no VBUS or ID detection needed for recovery on USB0: as drawn |
+| 3.3 V fall time ("verify") | bring-up check | DG 6.1: carrier 3.3 V off within 1.5 ms of `SYS_RESET*`, 1.8 V within 4 ms, "discharge may be required": still a bring-up measurement on `3V3_ORIN` (add a discharge FET if it misses) |
+| `VDD_IN` | 5-20 V | 4.75-20 V with MODULE_ID high, 5 A max, and ≥ 8 V for the Orin NX's 40 W MAXN_SUPER (DS v1.5+): 12 V meets it |
+| CAN | pins 143 `CAN_RX`, 145 `CAN_TX`, 3.3 V | as drawn. DG Table 12-9's SoC column swaps GP17/GP18 against DA-11434 and the DS; the module pin names agree everywhere |
+| Ethernet | `GBE_MDI0-3` to T1002 | DG Table 8-3: "connect to magnetics": as drawn |
+
+The socket: footprint `TE_2309409_SODIMM260_H5.2` built from TE's customer drawing 2309409 rev 6
+(recommended PCB layout and Detail D: 2 x 130 lands 0.30 x 1.75 mm at 0.5 mm, rows ±4.10 mm from
+the datum holes, a 0.25 mm stagger, the key gap 2.50, NPTH Ø1.60 (X) and Ø1.10 (Y) 68.80 apart,
+two 3.50 x 4.60 mm hold-down lands 12.00 mm behind the holes, unnumbered), checked side by side
+with footprint_compare_drawing, and linked to U901's symbol (pins and pads match, 260).
 
 | Block | Parts | Why |
 |---|---|---|
-| Module | U901 Jetson Orin NX, a 5-part symbol (power and control, ground, PCIe/USB/GbE, CAN/UART/I2C/GPIO, CSI/camera) checked against the DS pin list (Orin NX function names) | The 260-pin SO-DIMM socket's footprint is **not built**: TE's DDR4 SO-DIMM drawings (2309409-x, 5.2 mm; 2309413-x, 9.2 mm) refuse scripted downloads and the application spec (114-115015) defers the land pattern to them. U901 has no footprint until one is downloaded in a browser |
-| `VIN_ORIN` | U902 LM5176-Q1 4-switch buck-boost from `LV_PROT`, 12.0 V, 6 A ([below](#the-orins-buck-boost-u902)) | The module takes 5-20 V on `VDD_IN` (DS Table 21; `MODULE_ID` floats on 20 V modules: **verify the module bought is one**); 12 V rides through cranking dips and keeps the module's current low |
-| Power and reset | `POWER_EN` = U902 PGOOD (`ORIN_PG`) AND `SHUTDOWN_REQ*`: R 91k from `VIN_ORIN` / 47k (with the module's 100k pull-down, 3.1 V), D901/D902 BAT54H to either low (0.4 V), 10 nF. `SYS_RESET*`: Q905 2V7002L from `ORIN_SYS_RESET` (1k, 100k down). `SLEEP/WAKE*`: Q906 from `ORIN_SHUTDOWN_REQ`, 10k to `5V_ORIN`. `FORCE_RECOVERY*` -> 100R -> `ORIN_FORCE_RECOVERY_N` (button to GND on the debug connector). `PCIE1_RST*` (3.3 V, 4.7k up on the module, as a GPIO) -> 10k -> `ORIN_HEARTBEAT` | DS 2.6-2.7: the carrier asserts `POWER_EN` only once `VDD_IN` is good, and drops it as soon as the module asserts `SHUTDOWN_REQ*` (open drain to `VDD_IN`): the diode AND does both without the MCU. The MCU's shutdown request is a press of the power key (`SLEEP/WAKE*`, a 5 V input): the OS shuts down, asserts `SHUTDOWN_REQ*`, `POWER_EN` falls, the module asserts `SYS_RESET*`; the MCU then drops `EN_ORIN` (or after its time-out). To start again the MCU cycles `EN_ORIN` (P-8). The MCU's lines reach the module only through FET gates and 10k (P-10). **Verify** `POWER_EN`'s VIH (3.1 V here) and the force-recovery strap's pull-up against DG-10931 |
-| Carrier rails | `3V3_ORIN` U903 LM61460-Q1 from `VIN_ORIN` (as U802), EN = `SYS_RESET*`; `5V_ORIN` U904 TPS7B8150-Q1 | DS 2.6.1: carrier supplies come up after `SYS_RESET*` goes high, and no I/O may be above 0.5 V before; `SYS_RESET*` (1.8 V) is over the LM61460's 1.33 V EN threshold. At shutdown the 3.3 V I/O must be under 0.5 V 1.5 ms after `SYS_RESET*` (2.6.2): `3V3_ORIN` has no active discharge, so **check its fall time at bring-up** (add a discharge FET if the NVMe's load doesn't do it) |
-| NVMe | J902 TE 1-2199230-6, PCIe C4 (`PCIE0`) x4, `PCIE0_TX0-3` -> C 220 nF 0402 -> PERp/n0-3, PETp/n0-3 -> `PCIE0_RX0-3`; REFCLK, CLKREQ*, RST* (3.3 V open drain, pulled up on the module) | Host TX caps on the carrier as for any PCIe link to a connector; **verify** against DG-10931 that the module doesn't carry them already. `PCIE_WAKE*` not used |
+| Module | U901 Jetson Orin NX, a 5-part symbol (power and control, ground, PCIe/USB/GbE, CAN/UART/I2C/GPIO, CSI/camera) checked against the DS pin list (Orin NX function names; v1.7 re-check above) | Socket TE 2309409-2 (DDR4 SO-DIMM 260P, 5.2 mm); footprint `TE_2309409_SODIMM260_H5.2` from TE's customer drawing (above). The placed U901 picks the footprint up at the next Update From Libraries |
+| `VIN_ORIN` | U902 LM5176-Q1 4-switch buck-boost from `LV_PROT`, 12.0 V, 6 A ([below](#the-orins-buck-boost-u902)) | The module takes 4.75-20 V on `VDD_IN` with `MODULE_ID` high (DS v1.7 Table 5-1; R925 pulls it up and D903 keeps U902 off for a legacy 5 V module); 12 V rides through cranking dips and keeps the module's current low |
+| Power and reset | `POWER_EN` = U902 PGOOD (`ORIN_PG`) AND `SHUTDOWN_REQ*`: R913 49.9k from `VIN_ORIN` / R914 47k (with the module's 100k pull-down, 4.7 V), D901/D902 BAT54H to either low (0.4 V), 10 nF. `SYS_RESET*`: Q905 2V7002L from `ORIN_SYS_RESET` (1k, 100k down). `SLEEP/WAKE*`: Q906 from `ORIN_SHUTDOWN_REQ`, 10k to `5V_ORIN`. `FORCE_RECOVERY*` -> 100R -> `ORIN_FORCE_RECOVERY_N` (button to GND on the debug connector). `PCIE1_RST*` (3.3 V, 4.7k up on the module, as a GPIO) -> 10k -> `ORIN_HEARTBEAT` | DS 2.6-2.7: the carrier asserts `POWER_EN` only once `VDD_IN` is good, and drops it as soon as the module asserts `SHUTDOWN_REQ*` (open drain to `VDD_IN`): the diode AND does both without the MCU. The MCU's shutdown request is a press of the power key (`SLEEP/WAKE*`, a 5 V input): the OS shuts down, asserts `SHUTDOWN_REQ*`, `POWER_EN` falls, the module asserts `SYS_RESET*`; the MCU then drops `EN_ORIN` (or after its time-out). To start again the MCU cycles `EN_ORIN` (P-8). The MCU's lines reach the module only through FET gates and 10k (P-10). `POWER_EN` at 4.7 V and the force-recovery strap checked against v1.7 and DG-10931 (above) |
+| Carrier rails | `3V3_ORIN` U903 LM61460-Q1 from `VIN_ORIN` (as U802), EN = `SYS_RESET*`; `5V_ORIN` U904 TPS7B8150-Q1, EN = `3V3_ORIN` | DS 2.6.1: carrier supplies come up after `SYS_RESET*` goes high, and no I/O may be above 0.5 V before; `SYS_RESET*` (1.8 V) is over the LM61460's 1.33 V EN threshold. At shutdown the 3.3 V I/O must be under 0.5 V 1.5 ms after `SYS_RESET*` (2.6.2): `3V3_ORIN` has no active discharge, so **check its fall time at bring-up** (add a discharge FET if the NVMe's load doesn't do it) |
+| NVMe | J902 TE 1-2199230-6, PCIe C4 (`PCIE0`) x4, `PCIE0_TX0-3` -> C 220 nF 0402 -> PERp/n0-3, PETp/n0-3 -> `PCIE0_RX0-3`; REFCLK, CLKREQ*, RST* (3.3 V open drain, pulled up on the module) | Host TX caps on the carrier, none on RX: DG-10931 Table 7-11 for a link to an M.2 connector. `PCIE_WAKE*` not used |
 | DAQ CAN | U905 TCAN1044AV-Q1, VCC `5V_ORIN`, VIO `3V3_ORIN`, STB low | The Orin's own CAN (3.3 V pins), in its domain (P-11) |
-| Interfaces | `GBE_MDI0-3` to `ETH_ORIN_TRD0-3_P/N` (10_Ethernet); `USB0_D_P/N` to `USB_ORIN_RECOVERY_P/N` (the recovery port); `UART2` to `UART_ORIN_CONSOLE_TX/RX` (**1.8 V**: the debug adapter must be 1.8 V); CSI0-3 to `ORIN_CSI*` ports, `CAM_I2C_SCL/SDA` (3.3 V, 1.5k up on the module) to `GMSL_I2C_*`, `CAM0_PWDN` to `GMSL_PWDN` (11_GMSL2) | R-30, R-36 |
+| Interfaces | `GBE_MDI0-3` to `ETH_ORIN_TRD0-3_P/N` (10_Ethernet); `USB0_D_P/N` to `USB_ORIN_RECOVERY_P/N` (the recovery port); `UART2` to `UART_ORIN_CONSOLE_TX/RX` (**1.8 V**: the debug adapter must be 1.8 V); CSI0-3 to `ORIN_CSI*` ports, `CAM_I2C_SCL/SDA` (3.3 V, 2.2k up on the module) to `GMSL_I2C_*` (11_GMSL2); `CAM0_PWDN` not used | R-30, R-36 |
 
 ### The Orin's buck-boost (U902)
 
@@ -1382,13 +1408,12 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   1.69 V). Recommend: set it from the brake design as the line pressure of a firm stop
   below lock-up (both axles lock at 1.3 g), with margin over the 20 bar the VCU holds in
   driverless, and fix the sensor's part and range with it (Q16).
-- **Q19. The Orin's documents and socket.** NVIDIA's current Orin NX data sheet (v1.7) and
-  its design guide (DG-10931-001) need a login or refuse scripts, and TE's DDR4 SO-DIMM
-  socket drawings refuse them too. 09_Orin follows the public preliminary data sheet (v0.1)
-  and marks what the design guide decides ("verify": `POWER_EN`'s VIH, the force-recovery
-  pull-up, the PCIe TX caps, the 3.3 V fall time). Recommend: download DG-10931 and the
-  2309409-2 (5.2 mm) customer drawing in a browser into `altium/datasheets/`, then build
-  U901's footprint and close the "verify" items.
+- **Q19. The Orin's documents and socket.** Closed (tq #519): the user downloaded DS-10712
+  v1.7, DG-10931 v1.5, DA-11434 v1.0, TE's 2309409 drawing and both STEP models. Every U901 pin
+  matches v1.7; the socket footprint is built and checked; the changes (`MODULE_ID` pull-up and
+  legacy-module interlock, `POWER_EN` 4.7 V, `5V_ORIN` after `3V3_ORIN`, `CAM0_PWDN` unused) are
+  in [The Orin domain](#the-orin-domain-09_orin). Left for bring-up: the 1.5 ms fall of
+  `3V3_ORIN`.
 - **Q20. The switch's symbol and grade.** The KSZ9477S's symbol is correct against its pin
   table, but the eda-agent check refuses it: the PDF's text layer prints AVDDL/AVDDH at pins
   10, 22, 36 and 41 letter-spaced ("AV D D L"). The part is industrial (-40 to +85 °C), not
