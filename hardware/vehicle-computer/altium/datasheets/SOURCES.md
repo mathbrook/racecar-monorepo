@@ -1,7 +1,7 @@
 # Datasheets used for the vehicle computer's Altium libraries
 
 The PDFs live next to this file on the desktop working copy and stay out of Git
-(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
+(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN; tq #516, MCU analog and safety outputs). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
 
 | File | Part / topic | Document, revision | URL |
 |---|---|---|---|
@@ -50,6 +50,11 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | ESD2CANFD36-Q1.pdf | CAN FD ESD diode, 36 V, 2.6 pF (D701-D704): pin table p. 3, DBZ0003A SOT-23 land pattern p. 18 | TI SLVSH16B, June 2025 | https://www.ti.com/lit/ds/symlink/esd2canfd36-q1.pdf |
 | Coilcraft_1210CAN.pdf | CAN/CAN FD common mode choke 1210CAN-513 (L701, L702): ratings and recommended land pattern p. 1 | Coilcraft Document 1524-1, revised 03/22/24 | https://www.coilcraft.com/getmedia/eb20d553-4081-4a6e-98fb-8c044d2292b2/1210can.pdf |
 | CTS_219.pdf | 2-position SMD DIP switch 219-2MST, the bus terminators' switches (SW701-SW704): ratings p. 2, gull wing pad layout p. 4 | CTS Series 219, Rev. D, 2025-11-20 | https://www.ctscorp.com/wp-content/uploads/219.pdf |
+| TPS4H160-Q1.pdf | TPS4H160B-Q1 quad 160 mΩ smart high-side switch, current sense (U606-U609, 06_Safety_Outputs): pin table p. 4-5 (Table 5-1, version B column), current limit and sense (6.5), fault table (Table 7-2), PWP0028V land pattern p. 39 | TI SLVSCV8E, June 2025 | https://www.ti.com/lit/ds/symlink/tps4h160-q1.pdf |
+| TPS3430-Q1.pdf | TPS3430-Q1 standalone window watchdog, the P-6 watchdog (U601): pin table p. 3, window and tRST settings (6.6), DRC0010R/U land pattern p. 37/40 | TI SBVS367A, September 2021 | https://www.ti.com/lit/ds/symlink/tps3430-q1.pdf |
+| SN74AHCT08Q-Q1.pdf | quad AND, TTL inputs on 5 V, the safety-enable gates and low-side buffers (U603-U605): pin table p. 3; D (SOIC-14) uses the D0014A land pattern from LM2901B-Q1.pdf p. 34 | TI SGDS021D, February 2024 | https://www.ti.com/lit/ds/symlink/sn74ahct08q-q1.pdf |
+| BAT54SL.pdf | SBAT54SLT1G dual series Schottky, AEC-Q101, the ADC and digital-input clamps (D5xx, D6xx): pins p. 1, VF and IR p. 2, IR vs temperature (Fig. 3); SOT-23 case 318 land pattern from NTR4101P.pdf p. 6 | onsemi BAT54SLT1/D Rev. 18, May 2021 | https://www.onsemi.com/download/data-sheet/pdf/bat54slt1-d.pdf |
+| NCV8406.pdf | NCV8406B self-protected low-side MOSFET, AEC-Q101 (Q601, Q602): ratings and thermal p. 2, current limit p. 3, DPAK case 369C recommended footprint p. 13 | onsemi NCV8406/D Rev. 11, September 2024 | https://www.onsemi.com/download/data-sheet/pdf/ncv8406-d.pdf |
 
 Not fetched: Microchip's MCP2518FD datasheet (HTTP 403 to scripts, here and from the desktop, 2026-12-26), so the DAQ controller is the TCAN4550-Q1; TDK's ACT45B choke datasheet (403 too), so the chokes are Coilcraft's.
 Not fetched: the LTC3350 (hold-up controller class named in DESIGN.md, Q13). analog.com timed out from

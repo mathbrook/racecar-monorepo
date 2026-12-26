@@ -13,8 +13,10 @@ clock, debug and boot parts; the BSPD is drawn in full as a hardware island. The
 moves to Altium (`altium/`, started from scratch 2026-12-25): its MCU sheet (`04_MCU`) is
 drawn (tq #507) from project-local libraries built from the datasheets
 (`altium/datasheets/SOURCES.md`), and so are its power sheets (`01_Power_Input`, `02_Rails`,
-tq #510) except the CM5's hold-up controller and the Orin's buck-boost ([Rails](#rails));
-its other sheets are empty. The KiCad sheets are the
+tq #510) except the CM5's hold-up controller and the Orin's buck-boost ([Rails](#rails)),
+the BSPD (`03_BSPD`, tq #514), the CAN buses (`07_CAN`, tq #515), the MCU's analog and
+digital inputs (`05_MCU_Analog`) and the safety outputs with the watchdog
+(`06_Safety_Outputs`, tq #516); the module, network and connector sheets are empty. The KiCad sheets are the
 reference until the Altium sheets catch up, then they go.
 
 ## Contents
@@ -27,6 +29,8 @@ reference until the Altium sheets catch up, then they go.
 - [The MCU](#the-mcu)
 - [The BSPD](#the-bspd)
 - [The CAN buses](#the-can-buses)
+- [The MCU's analog and digital inputs](#the-mcus-analog-and-digital-inputs)
+- [Safety outputs and the watchdog](#safety-outputs-and-the-watchdog)
 - [The front node interface](#the-front-node-interface)
 - [Interfaces](#interfaces)
 - [Power](#power)
@@ -94,6 +98,12 @@ The user (binding):
 | 2026-12-26 | BSPD current threshold sized at the maximum pack voltage (599.2 V, COSMX 140s or P50B 142s at full charge): 5 kW = 8.34 A; `VTH_I` 16.5k/18.7k, 6.3 A nominal, 7.7 A worst case | 7.4 A nominal / 8.9 A worst case against 9.31 A at the nominal 537 V |
 | 2026-12-26 | CAN in Altium (07_CAN): TCAN1044AV-Q1 on FDCAN1-3 (one `CAN_STB`), TCAN4550-Q1 with a 40 MHz crystal for DAQ on SPI2 (VSUP from `LV_PROT` through a TPS7B4253-Q1 at 25.1 V), split termination 2 x 60.4 Ω + 4.7 nF behind a 2-pole sealed DIP switch per bus, ESD2CANFD36-Q1 on every bus, 1210CAN-513 chokes on ACC and INV only | "MCP2518FD class" SPI controller, 120 Ω terminator on a DIP switch |
 | 2026-12-26 | The TCAN4550's VSUP comes through a TPS7B4253-Q1 set to 25.1 V (`DAQ_VSUP`), so it stays inside 5.5-30 V with `LV_PROT` up to the 34.2 V clamp | VSUP straight from `LV_PROT` (over 30 V above a 30 V input) |
+| 2026-12-26 | Analog front ends in Altium (05_MCU_Analog): a passive divider per channel, 20.0k/16.2k 0.1 % (0.4475) for the 0-5 V sensors, 150k/10.0k for the SDC senses, 100 nF reservoir at the pin, SBAT54SLT1G clamp to `3V3_MCU` and GND; the divider is the T.4.2.3 pull-down. Digital inputs 33k/22k + BAT54S + 10 nF into SN74LVC2G17-Q1 | divide by 0.45 with a separate 100K pull-down; rev5's TLV9004 buffers and ADS1018 |
+| 2026-12-26 | Safety outputs (06_Safety_Outputs): four TPS4H160B-Q1 quad high sides with current sense (INV_EN x4; EBS valves and STEER_EN on `ACT_PWR`; DV relay, RTD buzzer, alert; DSSI yellow and blue), NCV8406B low sides driven at 5 V | "high side" per output; rev5's ITS4100S (no current sense) |
+| 2026-12-26 | P-6's watchdog: TPS3430-Q1 window watchdog (own oscillator, window 2.22-23.4 ms, SET pins hard-wired) clears an SN74HCS74-Q1 latch; its `SAFE_EN` gates every safety command line (and the low sides) through SN74AHCT08Q-Q1; only the MCU re-arms it (`WDT_ARM`), only while the watchdog is satisfied; power-on clear by RC | "an independent watchdog removes the safety outputs" |
+| 2026-12-26 | `STEER_EN` is driven from `ACT_PWR` (DT.2.1); the DV relay coil, the DSSI and the alert stay on `LV_PROT` (DO.2.3.1a: the DV relay closes in Manual Mode with the DSMS off; the DSSI shows Emergency after the RES opens `ACT_PWR`) | `STEER_EN` supply unspecified |
+| 2026-12-26 | MCU pins: `LV_FAULT` PG2, `WDT_ARM` PG3, `SAFE_EN_RB` PG4, `HS_DIAG_EN`/`HS_SEH`/`HS_SEL` PG5-PG7, `HS_FAULT` PG8, `HS_CS_1-4` PA6, PA7, PB1, PC5 (ADC12); 15 spare pins left | `LV_FAULT` unassigned; 26 spare |
+| 2026-12-26 | Where 04_MCU's port already carries the interface's name, the connector-side net adds `_EXT` (`DV_RELAY_COIL_EXT`, `DSMS_SENSE_EXT`, ...); analog connector nets keep the interface names (`APPS1`) | the MCU pin and the connector shared the interface's name |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -112,7 +122,7 @@ the parts the firmware owns). "DV" is the FSAE Driverless Supplement 2026 as
 
 | ID | Requirement | Source |
 |---|---|---|
-| R-1 | APPS and BSE reach the MCU from the front node over CAN FD (primary), or as analog inputs on the board (fallback, fitted only without the front node). Analog inputs have a pull-down so an open circuit reads out of range. | FSAE T.4.2.8, T.4.3.3 (analog or a digital bus such as CAN); T.4.2.3, T.4.2.10; rev5 R46/R50 100K |
+| R-1 | APPS and BSE reach the MCU from the front node over CAN FD (primary), or as analog inputs on the board (fallback, fitted only without the front node). Analog inputs have a pull-down (the input divider, 36.2 kΩ) so an open circuit reads out of range. | FSAE T.4.2.8, T.4.3.3 (analog or a digital bus such as CAN); T.4.2.3, T.4.2.10; rev5 R46/R50 100K |
 | R-2 | Analog: open, shorted to ground, to the sensor supply and to GLV all read out of range; an input survives a short to GLV (up to 32 V, R-35) indefinitely. Digital: sensor failure, out-of-range signals, message corruption, message loss and timeouts are each detected. | FSAE T.4.2.9-11, T.4.3.3-5; `renode/test_pedals_hil.py` faults |
 | R-3 | APPS, BSE and steering angle reach the MCU with no module (CM5, Orin) in the path: directly, or over the front node's private bus. The MCU runs all plausibility logic. | Decided (tier 1); FSAE T.4.2.4-5, EV.4.7 |
 | R-4 | Resolution at least rev5's: 12 bits over the APPS' 0-4.096 V (2 mV a count, the ADS1018's ±4.096 V range). The H723's 16-bit ADC gives this with margin. | `firmware/vcu/docs/hardware.md`, `parameters.hpp` |
@@ -141,7 +151,7 @@ the parts the firmware owns). "DV" is the FSAE Driverless Supplement 2026 as
 | R-14 | Read the remote stop: Go, and Stop having opened the circuit. | DV DT.3.3, DD.3.2.2; `Inputs::go`, `Inputs::remote_stop` |
 | R-15 | Read the EBS (armed, activated) and support its startup check. The EBS brakes on a DSB fault or a loss of power, decelerating within 200 ms of the circuit opening. | DV DT.3.1.3, DT.3.2; `Inputs::ebs` |
 | R-16 | Steering may actuate only when ready to drive: the MCU gates the steering actuator's enable. | DV DT.2.2.2; `vcu_dv_actuators` (0x0D0) |
-| R-17 | ASSI lights (yellow, blue; steady and flashing) and the Emergency alert sound (1-5 Hz, 8-10 s). | DV DT.1.4, DT.1.4.2; `Outputs::light`, `Outputs::alert_sound` |
+| R-17 | Driverless System Status Indicators (the 2027 supplement's DSSI, was ASSI: three indicators, yellow and blue, steady and flashing) and the Emergency alert sound (1-5 Hz, 8-10 s, 80-90 dBA). | DV 2027 DT.1.3, DO.1.1.3, DT.1.4.2; `Outputs::light`, `Outputs::alert_sound` |
 | R-18 | The mission is chosen on the car, never from an external device, and shown on the car. | DV DO.1.2.2, DO.1.4; `sim/AUTONOMY.md` "Driving the car" (the dash sends it) |
 | R-19 | During a run only the remote stop may send to the car; telemetry off the car is one way. | DV DO.2.2 |
 
@@ -192,7 +202,7 @@ relay is not a safety output of the MCU's: it belongs to the BSPD alone (P-13).
 | P-3 | Every module domain (network, CM5, Orin) is switched by the MCU, and off by default: its enable is pulled to off, and held off while the MCU is in reset. | Bench: hold the MCU in reset; no module domain powers up. Netlist check: each domain switch's enable has one driver, an MCU pin. |
 | P-4 | Only MCU pins drive safety outputs. No net from a module, the switch or the deserializer reaches a safety output's driver. | Netlist check (scripted on the exported netlist): every safety output's driver input traces to an MCU-domain net only. |
 | P-5 | Safety outputs are safe with the MCU unpowered, in reset or with its pins floating: DV relay open, EBS de-energised, inverters disabled, steering disabled. | Bench: for each state (MCU unpowered, in reset, mid-flash), measure every safety output. |
-| P-6 | An independent watchdog (its own oscillator, not the MCU's) removes the safety outputs if the MCU stops kicking it (`WDT_KICK`). The H723's own IWDG and WWDG reset the MCU besides. | Bench: halt the MCU in the debugger; every safety output goes safe within the watchdog's window. |
+| P-6 | An independent watchdog (its own oscillator, not the MCU's: U601 TPS3430-Q1, [Safety outputs and the watchdog](#safety-outputs-and-the-watchdog)) removes the safety outputs if the MCU stops kicking it (`WDT_KICK`). The H723's own IWDG and WWDG reset the MCU besides. | Bench: halt the MCU in the debugger; every safety output goes safe within the watchdog's window. |
 | P-7 | The modules reach the MCU only by request: CAN (today's frames, R-26) or SPI with the same checks (counter, CRC, timeout). No module pin is an MCU reset, boot or debug pin. | Netlist check: NRST, BOOT0 and SWD reach only the debug connector (J4), the BOOT0 jumper (J5) and the MCU domain. HIL: garbage and stale frames (as `renode/test_pi_supervisor_hil.py`). |
 | P-8 | The MCU watches each module: a heartbeat, and the request stream's freshness. On loss it falls back to local control (as today), then resets the module, then power-cycles it. | HIL: kill the CM5's controller, hang the Orin (stop its heartbeat); the MCU falls back within 30 ms (`PI_COMMAND_TIMEOUT_MS`), resets, then power-cycles, and reports each step. |
 | P-9 | Tier-1 inputs (APPS, BSE, steering angle, brake and EBS pressure, SDC sense, BSPD state, DSMS, remote stop) reach the MCU only: on its own pins, or on the FRONT bus, which only the MCU and the front node are on. The modules get them from the MCU's frames. | Netlist check: these nets reach the MCU's ADC/GPIO/FDCAN3 and nothing in another domain. |
@@ -327,19 +337,19 @@ The pin budget, counted from the interfaces and the on-board links the MCU serve
 
 | Function | Pins | Which |
 |---|---|---|
-| Analog | 19 | 10 on the 16-bit ADC1/ADC2: APPS1, APPS2, BSE, steering, both sensor supplies, two brake and two EBS pressures; 9 on ADC3: the two SDC senses, LV sense, six spares |
+| Analog | 23 | 10 on the 16-bit ADC1/ADC2: APPS1, APPS2, BSE, steering, both sensor supplies, two brake and two EBS pressures; 9 on ADC3: the two SDC senses, LV sense, six spares; 4 on ADC1/ADC2: the high sides' current sense |
 | CAN | 6 | FDCAN1 ACC, FDCAN2 INV, FDCAN3 FRONT (TX, RX each) |
 | SPI links | 14 | the CM5's request link (SPI1, the MCU as slave, with NSS); the DAQ bus's CAN FD controller (SPI2, CS, INT); the IMU (SPI3, CS, INT) |
 | UART | 4 | the VectorNav (USART2), the MCU's console (USART3) |
 | Debug, clock | 5 | SWDIO, SWCLK, SWO; HSE in and out |
-| Digital inputs | 15 | the BSPD's four state lines; DSMS, Go, Stop, EBS state, TS active; four power-good lines (network, CM5, Orin, front node); two module heartbeats |
-| Digital outputs | 25 | 8 safety outputs; 6 other outputs; 9 domain and module controls (four domain enables, the front node's supply, the CM5's run and shutdown request, the Orin's reset and shutdown request); the external watchdog's kick; the CAN transceivers' standby |
-| **Total** | **88** | |
+| Digital inputs | 18 | the BSPD's four state lines; DSMS, Go, Stop, EBS state, TS active; four power-good lines (network, CM5, Orin, front node); two module heartbeats; `LV_FAULT`, `SAFE_EN_RB`, `HS_FAULT` |
+| Digital outputs | 29 | 8 safety outputs; 6 other outputs; 9 domain and module controls (four domain enables, the front node's supply, the CM5's run and shutdown request, the Orin's reset and shutdown request); the external watchdog's kick and the safety latch's arm; the high sides' diagnostic enable and channel select (3); the CAN transceivers' standby |
+| **Total** | **99** | |
 
 | Package | Parts | GPIO | Spare | Verdict |
 |---|---|---|---|---|
 | LQFP-100 | H723VG, H733VG, H725VG, H735VG | 82 | -6 | too few |
-| LQFP-144 | H723ZG, H733ZG, H725ZG, H735ZG | 114 | 26 (30% of 88) | **the smallest with 20% spare** |
+| LQFP-144 | H723ZG, H733ZG, H725ZG, H735ZG | 114 | 26 (30% of 88) at the choice; 15 (15% of 99) with the safety-output diagnostics | **the smallest with 20% spare** when chosen |
 | LQFP-176 | H725IG, H735IG | more | | not needed |
 
 Among the LQFP-144 parts: the H725/H735 add an SMPS this board doesn't need (it has its own
@@ -350,9 +360,10 @@ later. The temperature grade (the T6's -40 to 85 °C ambient) is to confirm agai
 the board sits (behind the firewall).
 
 The pin assignment on the MCU sheet is a first pass, made from the stock symbol's alternate
-functions; it should be checked in STM32CubeMX before layout. The 26 spare pins (PA6, PA7,
-PB0, PB1, PC0, PC1, PC4, PC5, PC13-PC15, PF10, PG1-PG10, PG12-PG15) include several ADC
-inputs; PC14/PC15 are left free for an optional 32.768 kHz crystal.
+functions; it should be checked in STM32CubeMX before layout. The 15 spare pins (PB0, PC0,
+PC1, PC4, PC13-PC15, PF10, PG1, PG9, PG10, PG12-PG15) include four ADC inputs (PB0, PC0,
+PC1, PC4); PC14/PC15 are left free for an optional 32.768 kHz crystal. Tq #516 took PG2-PG8,
+PA6, PA7, PB1 and PC5 (Decisions log).
 
 ### Ratiometric measurement on the on-chip ADC
 
@@ -366,8 +377,7 @@ group; with the front node, the front node measures them the same way):
 - The reference is the H723's internal VREFBUF at 2.5 V (VSCALE 000, which needs VDDA of
   2.8 V or more: VDDA is 3.3 V) on the VREF+ pin, with 1.1 µF on it (the datasheet's 0.5-1.5
   µF). Because the measurement is ratiometric, its absolute accuracy doesn't matter.
-- The front ends divide 0-5 V by 0.45 (5 V reads 2.25 V, inside 2.5 V), with the 100K
-  pull-down on the connector side (R-1) and a series resistor and clamp sized for a 32 V short.
+- The front ends divide 0-5 V by 0.4475 (20.0k/16.2k 0.1 %: 5 V reads 2.24 V, inside 2.5 V); the divider is the pull-down (R-1); a BAT54S clamps the pin for a 32 V short ([The MCU's analog and digital inputs](#the-mcus-analog-and-digital-inputs)).
 - Out of range (T.4.2.10, T.4.3.4): open reads ratio 0 (the pull-down); shorted to the supply
   reads 1.0, above the sensors' 0.9 (4.5 V of 5 V); shorted to GLV clamps at full scale.
 - Resolution (R-4): 16 bits over 2.5 V is 38 µV a count at the pin, 85 µV at the sensor.
@@ -533,6 +543,166 @@ Connector-side nets for 12_Connectors: `CAN_ACC_H/L`, `CAN_INV_H/L`, `CAN_FRONT_
 `ACC_CANL_XCVR` and `INV_CANH_XCVR` / `INV_CANL_XCVR` (on this sheet only). No 04_MCU spare
 pin is used.
 
+## The MCU's analog and digital inputs
+
+Drawn on `altium/05_MCU_Analog` (tq #516): every tier-1 analog channel and digital input
+between its connector net and its MCU pin (04_MCU's `ADC_*` and input ports). Rules: FSAE
+2027 T.4.2.3 (a pull-down that brings an open input to 0 %), T.4.2.10 and T.4.3.4 (open and
+short circuits read outside the operating range), T.4.2.9 and T.4.3.3 (any wiring fault is
+detected); the ADC model is DS13313 Rev 5 (Tables 9, 10, 50, 80-82).
+
+**What the ADC asks of a source.** The 16-bit ADC's external impedance limit is 170 Ω at
+16 bits (Table 80, RAIN at 125 °C; Table 81 gives sampling times for up to 220 Ω); its
+sample-and-hold is 4 pF. A sensor through a protective divider is kilohms, so each pin gets
+a 100 nF reservoir capacitor: the 4 pF sample takes its charge from the 100 nF, an error of
+4 pF / 100 nF x 2.5 V = 0.1 mV (2.6 LSB) at worst, and the divider recharges the capacitor
+between samples. This replaces rev5's TLV9004 buffers and ADS1018: no op-amp offset, no
+op-amp to protect. The 100 nF is also the anti-alias filter. Pins: in analog mode an FT_a
+pin may see 4.0 V at most (Table 9 note 5) and positive injection is not allowed on these
+pins (Table 10, Table 50: "NA"), so a short to GLV must be clamped outside the MCU; ST
+asks for a Schottky to ground against negative injection (note under Table 82).
+
+| Channels | Front end (per channel) | Why |
+|---|---|---|
+| APPS1, APPS2, BSE, steering, two brake and two EBS pressures, six spares (14): R501-R528, C501-C514, D501-D514, TP501-TP514 | 20.0k 0.1 % 0603 from the connector, 16.2k 0.1 % to GND (0.4475), 100 nF X7R at the pin, SBAT54SLT1G (dual series Schottky) from the pin to `3V3_MCU` and GND, a test point on the pin | 5 V reads 2.24 V and the ADC's 2.5 V full scale is 5.59 V at the connector, so a short to the sensor supply (5.0 V) is in range and reads ratio 1.0 (out of the sensors' 0.1-0.9, T.4.2.10), and anything above 5.6 V reads full scale. The divider (36.2 kΩ) is the pull-down of T.4.2.3/T.4.3.4: an open input reads 0. Sensor load 36 kΩ (0.14 mA at 5 V). Thevenin 8.95 kΩ with 100 nF: 178 Hz low-pass |
+| SDC senses (2): R529-R532, C515, C516, D515, D516, TP515, TP516 | 150k / 10.0k 1 % (1/16), 100 nF, BAT54S | 34.2 V (the input clamp) reads 2.14 V. 160 kΩ on the SDC is the "high-impedance sense" of P-13: 0.2 mA from the shutdown circuit. 170 Hz |
+| DSMS, Go, Stop, EBS state, TS active (5): R533-R542, C517-C521, D517-D521, TP517-TP521, U501-U503 | 33k / 22k (0.4), 10 nF, BAT54S, then an SN74LVC2G17-Q1 Schmitt buffer on `3V3_MCU` (the sixth input grounded) | VT+ is at most about 2.4 V at 3.3 V supply (SCES618C 6.5: 2.2 V at 3 V, 3.1 V at 4.5 V), reached by 6.0 V at the connector, under the 8 V minimum GLV; VT- at least 0.6 V needs 1.5 V, so an open input (pulled down by the 22k) reads low. 1.2 kHz filter, then hysteresis. The LVC2G17 has Ioff and 5.5 V-tolerant inputs, the part already used for the BSPD state lines |
+
+**Short to GLV (R-2), worst case at the 34.2 V input clamp.** A pedal channel passes
+(34.2 - 3.65) / 20.0k = 1.5 mA into its clamp diode and dissipates 47 mW in the 0603
+(0.1 W); an SDC channel 0.2 mA; a digital input 0.93 mA (28 mW in a 0402). Every channel
+shorted at once puts about 30 mA into `3V3_MCU`, less than the MCU domain draws (the MCU
+alone 170 mA or more), so the rail stays regulated; the clamp holds the pin at 3.3 V plus
+0.29-0.42 V (BAT54S VF at 1.5 mA, 85 to -40 °C, Fig. 2), at most 3.8 V, inside the 4.0 V limit; no current enters the MCU, so the
+other channels' readings are unaffected (Table 50). Negative transients go to GND through
+the lower diode.
+
+**Out of range (T.4.2.10, T.4.3.4).** Open: 0 V (ratio 0). Short to GND: 0. Short to the
+sensor supply: ratio 1.0. Short to GLV: full scale (65535). Short between APPS1 and APPS2:
+the two transfer functions differ (T.4.2.3), so it is an implausibility. Supply loss or
+droop: measured on `ADC_SENS_A/B` (02_Rails) and divided out (R-5). Firmware thresholds:
+ratio under 0.08 or over 0.92.
+
+**Accuracy, an APPS or BSE channel** (per cent of the sensor's 5 V span, -40 to 85 °C,
+the ratio signal / supply as the firmware computes it):
+
+| Error | Size | Calibrated out? |
+|---|---|---|
+| Channel divider, 0.1 % parts: (1 - k)(0.1 % + 0.1 %) | ±0.11 % | yes, at pedal calibration (rest and full travel) |
+| Supply-sense divider on 02 (16.2k/13.3k, 1 %): (1 - k)(2 %) | ±1.1 % | yes (fit 0.1 % there to drop it to ±0.11 %) |
+| The two dividers' nominal mismatch (0.4475 vs 0.4508) | -0.74 % gain | yes, a constant in firmware |
+| Resistor drift, 25 ppm/°C, 60 K from calibration, both dividers | ±0.33 % | no |
+| BAT54S leakage at 85 °C (about 1.5 µA at 1-2 V reverse, Fig. 3; the two diodes' currents partly cancel) x 8.95 kΩ | ±0.6 % (13 mV at the pin) | no |
+| ADC TUE, signal and supply each +10/-20 LSB at 16 bits (Table 82), 38 µV a count | ±0.07 % | no |
+| Charge sharing, 4 pF into 100 nF | under 0.01 % | no |
+| **Worst case after calibration** | **±1.0 %** | against the 10 % implausibility of T.4.2.4: 10x margin |
+| Worst case uncalibrated | ±2.2 % (plus the -0.74 % constant) | |
+
+Resolution: 85 µV at the sensor a count; at the ADC's 12.2 effective bits (Table 82),
+1.4 mV, better than rev5's 2 mV (R-4).
+
+`design_describe_circuits` reads each channel as an RC low-pass from the series resistor
+alone (79.6 Hz pedal, 10.6 Hz SDC, 482 Hz digital, 3.19 kHz current sense); the shunt
+resistor lowers the Thevenin resistance, so the real corners are the 178 Hz, 170 Hz,
+1.2 kHz and 3.0 kHz above.
+
+## Safety outputs and the watchdog
+
+Drawn on `altium/06_Safety_Outputs` (tq #516). P-4: every safety output's driver input
+comes from an MCU pin through the safety-enable gate, nothing else. P-5 and P-6: the
+independent watchdog removes them.
+
+**The watchdog path (P-6).** U601 **TPS3430-Q1**, a standalone window watchdog with its
+own oscillator on `3V3_MCU` (SBVS367A). SET0 tied low, SET1 high, CWD and CRST open: the
+window is 1.48-2.22 ms (lower) to 23.4-31.6 ms (upper), WDO's reset pulse 170-230 ms. The
+SET pins are hard-wired, so firmware can't select the disable code (SET0 = 1, SET1 = 0).
+The MCU kicks `WDT_KICK` (PF1) with a falling edge every 10 ms. A kick before 2.22 ms (a
+runaway loop) or none by 23.4 ms (a hang, a halted core, the debugger) pulls WDO low;
+through R601 220 Ω it pulls `WDT_CLR_N` low, which clears U602A, an **SN74HCS74-Q1**
+D flip-flop (D and PRE high, Schmitt inputs). Its Q is **`SAFE_EN`**, the B input of every
+gate in U603-U605 (**SN74AHCT08Q-Q1**, 5 V, TTL inputs), whose A inputs are the MCU's
+command lines. With `SAFE_EN` low every safety driver input is low: every safety output is
+off within 31.6 ms of the last good kick plus the driver's turn-off (tens of µs). The latch
+doesn't come back by itself when WDO releases: the MCU must kick correctly and then give
+`WDT_ARM` (PG3) a rising edge, which it does only from a safe state. R602 47k / C602
+100 nF hold `WDT_CLR_N` low for about 5 ms at power-up (the TPS3430 keeps WDO high until
+its first tRST), so `SAFE_EN` starts low. `SAFE_EN` reads back on PG4 through R603 1k
+(`SAFE_EN_RB`) for the self-test: stop kicking, see it fall.
+
+**With the MCU in reset or unprogrammed (P-5):** its pins float; each command line has a
+1k series resistor and a 100k pull-down on the gate side (R604-R625), so every A input
+and `WDT_ARM` sit low, and the TPS4H160's IN pins have their own pull-downs. **With the MCU
+domain unpowered:** the gates and the latch are unpowered, their outputs low; the
+TPS4H160 inputs are pulled down. **Halted in the debugger:** the pins hold, the watchdog
+trips within 31.6 ms.
+
+**Drivers.** All four high sides are **TPS4H160B-Q1** (SLVSCV8E): AEC-Q100 Grade 1, 4 x
+160 mΩ (280 mΩ at 150 °C), 40 V, an adjustable current limit for all four channels
+(ICL = 0.8 V x 2500 / RCL, ±15 % above 0.5 A, ±20 % at 0.25 A), an active drain-source
+clamp (50-70 V) that demagnetises inductive loads fast with no freewheeling diode (40 mJ
+per channel, single pulse), thermal shutdown with auto-retry (THER low), open load, short
+to battery and short to ground detection, a multiplexed current sense (CS, K = 300) and an
+open-drain FAULT. One part for every high side: one symbol, one footprint, and current
+sense on each output (rev5's ITS4100S had none). Each device's CS goes through R(CS)
+330 Ω (1.1 V/A, linear to 2.27 A at the 2.5 V full scale; Eq. 3 needs ≥ 300 Ω for the
+15 mA fault current) and 4.99k + 10 nF + BAT54S to an ADC pin (`HS_CS_1-4`: PA6, PA7,
+PB1, PC5); a fault drives CS to 4.5-6.5 V, which the clamp holds at full scale. DIAG_EN,
+SEH and SEL are shared (PG5-PG7, 100 Ω each) and select the channel; the four FAULT pins
+are wired together with a 10k pull-up (`HS_FAULT`, PG8, 1k). The DTI F-SiC's digital
+inputs take ≤ 28 V, low ≤ 1 V, high ≥ 2 V (`F-SIC-A_inverter_Specification_V1.4`,
+Table 1), so a GLV-level enable from a high side fits them; the inverter's own LV input is
+8-20 V, so the car's GLV is a 12 V system and the enable never exceeds 28 V.
+
+| Device | Supply | Channels (connector net) | Load (assumed until the harness is fixed) | RCL, limit | Dissipation at 85 °C ambient |
+|---|---|---|---|---|---|
+| U606 | `LV_PROT` | `INV_EN_FL/FR/RL/RR_EXT`, each with a 47k pull-down (R636-R639) and a TP | inverter enable inputs, mA (DTI: ≥ 2 V high) | 4.02k: 0.50 A (0.40-0.60) | negligible; a shorted enable cycles in current limit and thermal shutdown |
+| U607 | `ACT_PWR` | `EBS_VALVE_1/2_EXT`, `STEER_EN_EXT` (47k pull-down), ch 4 unused | EBS solenoid valves ≤ 1.5 A each (Q9), steering enable mA | 806 Ω: 2.48 A (2.11-2.85) | 2 x 1.5² x 0.28 = 1.26 W, RθJA 32.7 °C/W: Tj 126 °C |
+| U608 | `LV_PROT` | `DV_RELAY_COIL_EXT`, `RTD_BUZZER_EXT`, `DV_ALERT_SOUND_EXT`, ch 4 unused | relay coil ~0.2 A, buzzer ≤ 0.5 A, alert sounder ≤ 1 A | 1.33k: 1.50 A (1.28-1.73) | (0.2² + 0.5² + 1²) x 0.28 = 0.36 W: Tj 97 °C |
+| U609 | `LV_PROT` | `ASSI_YELLOW_EXT`, `ASSI_BLUE_EXT`, ch 3-4 unused | three DSSI lamps per colour, ≤ 1.5 A per colour (one colour at a time) | 806 Ω: 2.48 A | 1.5² x 0.28 = 0.63 W (1.26 W both on): Tj 106 °C (126 °C) |
+| Q601, Q602 | low side | `LOWSIDE_1/2_EXT` | pump or fan relay, or a pump ≤ 1.5 A | NCV8406B internal: 3.5-6 A at 150 °C | 0.52 Ω at 150 °C, RθJA 54 °C/W on 700 mm²: 1.2 W, so 1.5 A continuous |
+
+Inductive loads: the clamp's 40 mJ covers ½LI² plus the supply's energy during the clamp
+time; a valve of L·I² ≤ about 50 mH·A² is fine (1 A, 50 mH: 25 mJ of load energy). Check it
+when the EBS valves are chosen (Q9); a bigger valve needs a Zener-clamped freewheel, not a
+plain diode (that would slow the EBS's release, DT.3.2.5a).
+
+**Which supply.** `ACT_PWR` (IF-68: GLVMS, DSMS, RES relay and EBS relay in the harness)
+feeds the EBS valves and `STEER_EN`: with the DSMS or the GLVMS off, power to the brake and
+steering actuators is gone whatever the MCU does (DT.2.1), and the steering enable with it.
+The DV relay coil stays on `LV_PROT`: it must close in Manual Mode with the DSMS off
+(DO.2.3.1a). The DSSI and the alert sound stay on `LV_PROT` too: the DSSI must show
+Emergency (blue flashing) after the RES has opened `ACT_PWR` (DO.1.1.3, DT.1.3.5, DT.1.4.1).
+
+**Not safety outputs, same drivers.** The RTD buzzer (EV.10.7.2: 1-3 s, 80 dBA), the
+alert sound (DT.1.4.2: 1-5 Hz 50 %, 8-10 s, 80-90 dBA at 2 m) and the DSSI (DT.1.3,
+DO.1.1.3) are timed by firmware on U608/U609 directly from MCU pins, not through
+`SAFE_EN`. The low sides go through U605 with `SAFE_EN` on B, so a floating MCU pin can't
+run a pump; U605 drives the NCV8406B gates at 5 V through 100 Ω (Rdson is specified at
+5 V), with a 100k gate pull-down. The NCV8406B (onsemi, AEC-Q101, DPAK) limits current,
+shuts down on temperature and clamps at 60 V; it has no fault flag.
+
+**Test points:** every safety and other output (TP603-TP608, TP610-TP616, TP618, TP619),
+each current-sense pin (TP609, TP613, TP617, TP620), `WDT_CLR_N` (TP601) and `SAFE_EN`
+(TP602).
+
+Connector-side nets for 12_Connectors: the `*_EXT` nets above. On this sheet only:
+`A_*` (gate inputs), `G_*` (gate outputs), `SAFE_EN`, `ARM_L`, `HS_*_L`, `LS*_DRV`.
+
+**Requirements traced to 05 and 06:**
+
+| Requirement | Where | Bench or HIL check |
+|---|---|---|
+| R-1, R-2 (pull-down; open, short to GND, supply and GLV read out of range; survives GLV) | 05: 36.2k divider, BAT54S clamp, 20.0k 0603 series | per channel: open, GND, `SENS_5V_*`, 32 V for 1 min; the other channels' readings don't move |
+| R-4, R-5 (resolution, ratiometric) | 05: 0.4475 divider, 100 nF; 02: `ADC_SENS_A/B` | sweep the sensor supply 4.5-5.5 V with a fixed pedal: the ratio stays within 0.1 % |
+| R-7 (SDC sensed either side of the BSPD) | 05: `SDC_BSPD_IN/OUT` 150k/10.0k to `ADC_SDC_IN/OUT` | open the BSPD relay: one sense drops |
+| R-9, R-17 (RTD sound; DSSI and alert) | 06: U608 ch 2-3, U609 ch 1-2 | sound level at 2 m; flash rates from firmware |
+| R-11 (two low sides) | 06: Q601, Q602 | 1.5 A for 1 h at 85 °C ambient |
+| R-12 (DV relay), R-15 (EBS valves), R-16 (steering enable), R-21 (inverter enables) | 06: U606-U608 behind `SAFE_EN` | each output with its load; short each to GND and to 32 V |
+| P-4 | 06: the only inputs of U603/U604 are `A_*` (MCU lines) and `SAFE_EN` | netlist script |
+| P-5 | 06: 1k/100k on each command line, IN pull-downs, latch power-on clear | MCU unpowered, in reset, mid-flash: every output measured off |
+| P-6 | 06: U601 TPS3430-Q1 window watchdog, U602 latch, U603-U605 gates | halt the MCU: every safety output off within 32 ms; kick too fast: off too; re-arm only by `WDT_ARM` |
+| DT.2.1 | 06: U607 on `ACT_PWR` | DSMS off: valves and `STEER_EN` lose power with the MCU still commanding them |
+
 ## The front node interface
 
 The front node's internals are tq #459. What this board gives it:
@@ -575,13 +745,15 @@ The KiCad sheet pins carry these names.
 ### Tier 1: analog (the MCU's ADC)
 
 IF-3 to IF-9 are the **fallback pedal group: fitted only if the front node is not used**.
-With the front node they come over the FRONT bus (IF-45).
+With the front node they come over the FRONT bus (IF-45). Front ends: 05_MCU_Analog
+([The MCU's analog and digital inputs](#the-mcus-analog-and-digital-inputs)); the connector
+nets carry these names, the MCU side is `ADC_*`.
 
 | ID | Name | Type | Dir | Domain | Group | Source |
 |---|---|---|---|---|---|---|
-| IF-3 | `APPS1` | analog 0-5 V, 100K pull-down (fallback) | in | MCU | FRONT | `hardware.md` ADS1018 AIN1, J1.12 |
-| IF-4 | `APPS2` | analog 0-5 V, 100K pull-down (fallback) | in | MCU | FRONT | `hardware.md` AIN0, J1.11 |
-| IF-5 | `BSE` | analog 0-5 V, 100K pull-down (fallback) | in | MCU | FRONT | `hardware.md` AIN2, J1.21 |
+| IF-3 | `APPS1` | analog 0-5 V, pulled down by the 36.2k divider (fallback) | in | MCU | FRONT | `hardware.md` ADS1018 AIN1, J1.12 |
+| IF-4 | `APPS2` | analog 0-5 V, pulled down by the 36.2k divider (fallback) | in | MCU | FRONT | `hardware.md` AIN0, J1.11 |
+| IF-5 | `BSE` | analog 0-5 V, pulled down by the 36.2k divider (fallback) | in | MCU | FRONT | `hardware.md` AIN2, J1.21 |
 | IF-6 | `STEER_ANGLE` | analog 0-5 V (fallback) | in | MCU | FRONT | `hardware.md` AIN3, J1.20 |
 | IF-7 | `SENS_5V_A` | 5 V sensor supply, current-limited (fallback) | out | MCU | FRONT | R-5 (APPS1, BSE) |
 | IF-8 | `SENS_5V_B` | 5 V sensor supply, current-limited (fallback) | out | MCU | FRONT | R-5 (APPS2, steering): Q8, two supplies |
@@ -615,6 +787,9 @@ are on the board, from the BSPD sheet to the MCU.
 
 ### Tier 1: digital inputs
 
+GLV level (0 or 9-32 V); 33k/22k, BAT54S clamp and an SN74LVC2G17-Q1 Schmitt buffer each
+(05_MCU_Analog). The connector net is `<name>_EXT`; the name below is the MCU side.
+
 | ID | Name | Type | Dir | Domain | Group | Source |
 |---|---|---|---|---|---|---|
 | IF-23 | `DSMS_SENSE` | digital, GLV level | in | MCU | COCKPIT | `driverless.hpp` `Inputs::dsms_on`; DV DT.1.1.3 |
@@ -634,22 +809,24 @@ are on the board, from the BSPD sheet to the MCU.
 | IF-32 | `INV_EN_FR` | digital enable | out | MCU | FRONT | R-21 |
 | IF-33 | `INV_EN_RL` | digital enable | out | MCU | REAR | R-21 |
 | IF-34 | `INV_EN_RR` | digital enable | out | MCU | REAR | R-21 |
-| IF-35 | `STEER_EN` | digital enable | out | MCU | FRONT | R-16; `vcu_dv_actuators` steering enable |
+| IF-35 | `STEER_EN` | digital enable, high side from `ACT_PWR` | out | MCU | FRONT | R-16; `vcu_dv_actuators` steering enable |
 
-The output drivers (high sides, low sides, enable buffers) sit between the MCU's pins and the
-connectors; they aren't drawn yet, so on the schematic the MCU's pin and the connector share
-the interface's name.
+The drivers are on 06_Safety_Outputs ([Safety outputs and the watchdog](#safety-outputs-and-the-watchdog)):
+each MCU command line goes through the `SAFE_EN` gate to a TPS4H160B-Q1 high side; the
+connector net is `<name>_EXT` (`DV_RELAY_COIL_EXT`, ...). IF-28, IF-31 to IF-34 switch
+`LV_PROT`; IF-29, IF-30 and IF-35 switch `ACT_PWR` (DT.2.1), so `STEER_EN` is a GLV-level
+enable that disappears with the DSMS or the RES as well as with the MCU.
 
 ### MCU: other outputs
 
 | ID | Name | Type | Dir | Domain | Group | Source |
 |---|---|---|---|---|---|---|
 | IF-36 | `RTD_BUZZER` | high side | out | MCU | COCKPIT | `hardware.md` J1.26 `RTDBuzz`, Teensy 9 |
-| IF-37 | `ASSI_YELLOW` | high side, lamps | out | MCU | REAR | `Outputs::light`; DV DT.1.4 |
-| IF-38 | `ASSI_BLUE` | high side, lamps | out | MCU | REAR | `Outputs::light`; DV DT.1.4 |
+| IF-37 | `ASSI_YELLOW` | high side, lamps (the 2027 DSSI) | out | MCU | REAR | `Outputs::light`; DV DT.1.3, DO.1.1.3 |
+| IF-38 | `ASSI_BLUE` | high side, lamps (the 2027 DSSI) | out | MCU | REAR | `Outputs::light`; DV DT.1.3, DO.1.1.3 |
 | IF-39 | `DV_ALERT_SOUND` | high side | out | MCU | COCKPIT | `Outputs::alert_sound`; DV DT.1.4.2 |
-| IF-40 | `LOWSIDE_1` | low side, pump/fan | out | MCU | REAR | `hardware.md` J1.13 |
-| IF-41 | `LOWSIDE_2` | low side, pump/fan | out | MCU | REAR | `hardware.md` J1.25 |
+| IF-40 | `LOWSIDE_1` | low side, pump/fan (NCV8406B, ≤ 1.5 A continuous) | out | MCU | REAR | `hardware.md` J1.13 |
+| IF-41 | `LOWSIDE_2` | low side, pump/fan (NCV8406B, ≤ 1.5 A continuous) | out | MCU | REAR | `hardware.md` J1.25 |
 
 ### CAN
 
@@ -712,6 +889,9 @@ and the DAQ controller on the MCU's SPI, the BSPD's state lines, the NVMe slots.
 
 - Teensy 36/37 (`CS2`/`CS3`, open drain to J1.8/J1.29): unused (`hardware.md`). Not carried.
 - The ADS1018 and its TXB0104 level shifter: replaced by the H723's 16-bit ADC (R-4).
+- The TLV9004/NCV20074 input buffers: each channel is a divider with a 100 nF reservoir and a
+  Schottky clamp instead (05_MCU_Analog).
+- The ITS4100S buzzer high side: all high sides are TPS4H160B-Q1 with current sense.
 
 ## Power
 
@@ -746,7 +926,7 @@ since this input goes to 32 V):
   dissipate 1.0 W at 12.7 A (6.2 mΩ) and need copper; Q101's SOA during a long clamp is the
   limit (the breaker cuts after 1 ms).
 - **`LV_FAULT`**: U101's open-drain FLT (UV, OV, overcurrent, short), pulled up to `3V3_MCU`;
-  it leaves the sheet for an MCU pin not yet assigned (the MCU sheet has spare pins).
+  it goes to PG2 on the MCU sheet (an input; tq #516).
 - **`LV_SENSE`**: 140k/10k from `LV_PROT` (36 V reads 2.4 V on the 2.5 V reference) with
   100 nF, to ADC3.
 - **No board fuse.** The GLV fuse at the battery (T.9.2.2) and the harness' own (EV.7.6.6)
@@ -775,7 +955,7 @@ are the design maxima; thermals at 85 °C ambient.
 | Domain | Rail | From | Part | Feeds | Notes | Sheet |
 |---|---|---|---|---|---|---|
 | input | `LV_PROT` | `LV_IN` | LM74930-Q1, 2 x NVMFS6H836NL | every domain, the BSPD | 9-32 V, clamped at 34.2 V, breaker 16 A; `LV_SENSE`, `LV_FAULT` ([The LV input](#the-lv-input)) | 01 |
-| actuators | `ACT_PWR` | `ACT_IN` (GLVMS, DSMS, RES and EBS relays in the harness) | SMBJ36A, NRVBS3100T3G | EBS valve drivers, steering actuator supply | DT.2.1; never joins `LV_PROT` | 01 |
+| actuators | `ACT_PWR` | `ACT_IN` (GLVMS, DSMS, RES and EBS relays in the harness) | SMBJ36A, NRVBS3100T3G | EBS valves and `STEER_EN` (U607 TPS4H160B-Q1, 06), steering actuator supply | DT.2.1; never joins `LV_PROT` | 01 |
 | BSPD | `5V_BSPD` | `LV_PROT` | TPS7B8150-Q1 (HVSSOP-8) | the BSPD's thresholds, timers, latch, relay coil | EN tied to IN, no enable from anything (P-13); ~45 mA (relay 40 mA; the comparators and sensors moved to `LV_PROT`): 1.2 W at 32 V; thermal shutdown opens the relay (fail-safe); a 24 V GLV needs a pre-regulator | 02 |
 | BSPD | `BSPD_SENS_5V` | `LV_PROT`, tracking `5V_BSPD` | TPS7B4253-Q1 (U306) | the current sensor, the BSPD brake sensor (IF-63) | ±4 mV tracking (ratiometric with the thresholds), current-limited, short-to-battery proof; ~30 mA | 03 |
 | BSPD | `VCMP` | `LV_PROT` via 100 Ω | | the BSPD's two LM2901B | inputs valid to VCC - 2 V, so the 4.85 V window needs more than 5 V | 03 |
@@ -789,7 +969,7 @@ are the design maxima; thermals at 85 °C ambient.
 | MCU | `FRONT_PWR` | `LV_PROT` | TPS1H200A-Q1, limit 1.0 A (2.0k) | the front node (IF-64) | on by default (`EN_FRONT` pulled up), FAULT to `PG_FRONT` | 01 |
 | MCU | `VN_PWR` | `LV_PROT` | TPS1H200A-Q1, limit 0.5 A (4.02k) | the VectorNav (IF-55) | on by default (`EN_VN` pulled up) | 01 |
 | MCU | `DAQ_VSUP` | `LV_PROT` | TPS7B4253-Q1 (U705) tracking 5 x `5V_MCU` | the TCAN4550's VSUP (DAQ bus) | 25.1 V, under its 30 V limit at the 34.2 V clamp; dropout below that; 180 mA worst case ([The CAN buses](#the-can-buses)) | 07 |
-| MCU | `HS_LV` | `LV_PROT` via high sides | | buzzer, ASSI, alert, DV relay coil | pass-through loads, not board power; the EBS valves moved to `ACT_PWR` | |
+| MCU | `HS_LV` | `LV_PROT` via high sides | TPS4H160B-Q1 U606, U608, U609 | inverter enables, DV relay coil, buzzer, alert, DSSI | pass-through loads, not board power; the EBS valves and `STEER_EN` are on `ACT_PWR` (U607) | 06 |
 | network | `3V3_NET` | `LV_PROT` | LMR36015-Q1, 400 kHz, 10 µH, 4 x 22 µF | the switch, the PHYs | 1.5 A; `EN_NET` (100k pull-down, P-3), PG to `PG_NET` | 02 |
 | network | `1V1_NET` | buck | | the switch's core | with the switch (Ethernet sheet) | |
 | network | `LIDAR_PWR` | eFuse from `LV_PROT` | | the OS1 (IF-47) | ~3 A at 9 V; with the Ethernet sheet: TPS16630 (60 V 6 A) is held by the pin-table check, TPS48110-Q1 with an external FET is the automotive alternative | |
@@ -983,10 +1163,15 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
    the RES and the decision), Stop wired into the SDC as the rules have it.
 - **Q7. Inverter hard-wired enable.** Does the DTI HV500 and the AMK KW26 each take a
    hardware enable? Recommend: check both manuals; keep IF-31 to IF-34 either way (an AMK box
-   needs fewer).
+   needs fewer). Found (tq #516): the DTI F-SiC specification in the repo gives digital inputs
+   of ≤ 28 V, low ≤ 1 V, high ≥ 2 V, which the GLV-level high sides meet; whether one of them is
+   a drive enable is in its application manual (not in the repo), and the HV500's manual isn't
+   either.
 - **Q9. The EBS's sensors and actuators.** Not designed (`driverless.md`, "Not done yet").
    The board reserves two pressure inputs, two valve outputs and a state input. Recommend
-   fixing them with the EBS design.
+   fixing them with the EBS design. The valve drivers (06) assume ≤ 1.5 A a valve and an
+   inductive energy inside the TPS4H160's 40 mJ clamp rating; a bigger valve needs a
+   Zener-clamped freewheel.
 - **Q10. The module-to-MCU path: CAN only, or SPI too?** Recommend: keep the DAQ bus
   frames (R-26: no firmware change, the HIL works unchanged) and route the CM5-MCU SPI
   link (SPI1, drawn) as a second, private path for later.
