@@ -22,7 +22,9 @@ the Orin's buck-boost but the CM5's hold-up controller still a placeholder, and 
 and camera sheets (`10_Ethernet`, `11_GMSL2`, tq #518: [The network](#the-network-10_ethernet),
 [The camera](#the-camera-11_gmsl2)), the switch placed (tq #522) and the deserializer drawn
 (tq #519; its footprint waits for Maxim's package outline). The connector sheet (`12_Connectors`, tq #520) is drawn: every off-board net
-ends on an Amphenol AT/ATM, M12 X-coded, FAKRA, USB-C or header pin ([Connectors](#connectors)). The KiCad sheets are the
+ends on an Amphenol AT/ATM, M12 X-coded, FAKRA, USB-C or header pin ([Connectors](#connectors)). The project is
+hierarchical (net identifier scope Hierarchical, tq #521): the top sheet `00_Top` (D size) carries one sheet entry
+per port and wires every cross-sheet net between them; power ports stay global. The KiCad sheets are the
 reference until the Altium sheets catch up, then they go.
 
 ## Contents
