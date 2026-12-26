@@ -9,10 +9,11 @@ front sensors and sends them here over CAN FD (tq #459 designs it; this document
 interface).
 
 Status: round 2 (tq #456). The MCU is chosen (STM32H723ZGT6) and drawn with its supply,
-clock, debug and boot parts; the BSPD is drawn in full as a hardware island. The other
-sheets of the KiCad project still hold only their interface pins. The board moves to Altium
-(`altium/`, started from scratch 2026-12-25); the KiCad sheets are the reference until the
-Altium sheets catch up, then they go.
+clock, debug and boot parts; the BSPD is drawn in full as a hardware island. The board
+moves to Altium (`altium/`, started from scratch 2026-12-25): its MCU sheet (`04_MCU`) is
+drawn (tq #507) from project-local libraries built from the datasheets
+(`altium/datasheets/SOURCES.md`); its other sheets are empty. The KiCad sheets are the
+reference until the Altium sheets catch up, then they go.
 
 ## Contents
 
@@ -81,10 +82,13 @@ The user (binding):
 | 2026-12-25 | Front node by the pedal box sends APPS/BSE over CAN FD with E2E protection; the board's analog pedal inputs become a fallback group | new |
 | 2026-12-25 | Rules: FSAE Rules 2027 V1.0 (repo root, `FSAE_Rules_2027_V1.pdf`); the BSPD is EV.8.7 | round 1 cited the rules via `requirements.md` |
 | 2026-12-25 | Q14 again: the board is drawn in Altium (Designer 25, the team's tool), started from scratch in `altium/`; the team's older boards are student work, used for interfaces only | KiCad 10 |
+| 2026-12-25 | MCU sheet in Altium: HSE 25 MHz CL 10 pF (ABM8), IMU ASM330LHHX on SPI3, SWD on a 10-pin Cortex header (FTSH-105), VCAP pins tied; project-local libraries from the datasheets | KiCad sheet: 25 MHz, no IMU part, VCAP1/VCAP2 separate nets |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
-brake-pressure sensor near the board (Q16); the VREFBUF as the ADC reference.
+brake-pressure sensor near the board (Q16); the VREFBUF as the ADC reference. The Altium
+MCU sheet chose: the 25 MHz HSE with CL 10 pF (gm margin), the ASM330LHHX IMU, the 10-pin
+Cortex SWD header, VCAP pins tied ([The MCU](#the-mcu)).
 
 ## Requirements
 
@@ -275,10 +279,36 @@ flowchart LR
 
 **STM32H723ZGT6**: Cortex-M7 at 550 MHz, 1 MB flash, 564 KB SRAM, ECC on flash and on all
 SRAM, three FDCANs (one TT-FDCAN), two 16-bit ADCs (ADC1, ADC2) and a 12-bit ADC3, an
-independent and a window watchdog, LQFP-144 (DS13313 Rev 5). The stock KiCad symbol
-`MCU_ST_STM32H7:STM32H723ZGTx` is placed on the MCU sheet with every supply pin, the
-decoupling, the 25 MHz HSE crystal, the SWD header, NRST and BOOT0 wired, and each
-peripheral's pin carrying its interface's label.
+independent and a window watchdog, LQFP-144 (DS13313 Rev 5). The Altium MCU sheet
+(`altium/04_MCU.SchDoc`) has it as a 9-part symbol (supplies, system, ports A-G) from
+the project library, with every supply pin decoupled, the HSE crystal, the SWD header, NRST,
+BOOT0 and the IMU, and each peripheral's pin on a port named as its interface (the KiCad
+sheet's pin allocation, unchanged: checked against DS13313 Table 7, no conflicts).
+
+The MCU sheet's parts (AN5419 Rev 3 for the supply and the support parts):
+
+- **Supplies:** 100 nF (0402 X7R) on each of the 11 VDD pins, VDD33USB and VBAT (both tied
+  to `3V3_MCU`: no USB, no backup battery), plus 4.7 µF bulk; PDR_ON to VDD (internal
+  POR/PDR on). VDDA from `3V3_MCU` through a 600 Ω ferrite (BLM18KG601), 1 µF + 100 nF.
+  VREF+ (`VREF_ADC`, the VREFBUF) 1 µF + 100 nF, inside the 0.5-1.5 µF of Table 88.
+- **VCAP:** LDO mode, the two VCAP pins tied, 2.2 µF X5R (ESR under 100 mΩ) at each.
+- **HSE:** 25 MHz, Abracon ABM8 3.2 x 2.5 mm, CL 10 pF, -40 to 85 °C
+  (ABM8-25.000MHZ-10-D2X-T). 25 MHz gives FDCAN an exact 80 MHz kernel clock (PLL2:
+  /5 x32 /2; 80 MHz divides every nominal and data rate in use) and USB an exact 48 MHz if
+  ever needed. CL 10 pF, not the family's standard 18 pF, keeps the oscillator in margin:
+  gm_crit = 4·ESR·(2πf)²·(C0+CL)² = 0.83 mA/V with ESR 50 Ω and C0 3 pF, against the H723's
+  Gm_critmax of 1.5 mA/V (DS13313 Table 33); at 18 pF it would be 2.2 mA/V, over the limit.
+  Load caps 2 x 10 pF C0G, for CL 10 pF with 5 pF stray (AN2867). No LSE: no RTC need
+  (time comes over the buses); PC14/PC15 stay free.
+- **NRST** 100 nF to GND, to J4 only; no external supervisor (the internal POR/PDR/BOR does
+  it; P-6's watchdog is on the safety-output side). **BOOT0** 10k to GND, J5 to 3V3.
+- **Debug, J4:** the 10-pin 1.27 mm Cortex header, Samtec FTSH-105-01-F-DV-K (keyed): the
+  standard ST-LINK/J-Link cable with SWO, and a header that stays put in a car, where a
+  Tag-Connect needs its cable held or clipped. Pins: 1 VTref, 2 SWDIO, 4 SWCLK, 6 SWO,
+  10 nRESET, 3/5/9 GND.
+- **IMU (R-34): ST ASM330LHHX** on SPI3 (`IMU_SPI_*`, INT1 to `IMU_INT`): automotive
+  grade (AEC-Q100), -40 to 105 °C, ±16 g and ±4000 dps, 6 axes, LGA-14 2.5 x 3 mm; a 10k
+  pull-up holds its CS idle while the MCU is in reset; MSDA/MSCL to GND (mode 1).
 
 ### Why this part
 
