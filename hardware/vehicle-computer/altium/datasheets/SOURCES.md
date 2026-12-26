@@ -1,7 +1,7 @@
 # Datasheets used for the vehicle computer's Altium libraries
 
 The PDFs live next to this file on the desktop working copy and stay out of Git
-(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN; tq #516, MCU analog and safety outputs; tq #517, the CM5 and Orin sheets). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
+(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN; tq #516, MCU analog and safety outputs; tq #517, the CM5 and Orin sheets; tq #518, the network and camera sheets). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
 
 | File | Part / topic | Document, revision | URL |
 |---|---|---|---|
@@ -17,7 +17,7 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | Samtec_TSW_TH.pdf | BOOT0 jumper J5: 1x2 2.54 mm header, 0.64 mm square post, recommended hole 1.02 mm | Samtec TSW catalog page | https://suddendocs.samtec.com/catalog_english/tsw_th.pdf |
 | LM74930-Q1.pdf | LV input: ideal diode, surge stopper, circuit breaker, OV/UV (U101); RGE0024H land pattern p. 40 | TI SNOSDF6, October 2023 | https://www.ti.com/lit/ds/symlink/lm74930-q1.pdf |
 | LMR36015-Q1.pdf | 60 V 1.5 A buck, 5V_MCU and 3V3_NET (U202, U206); RNX0012A land pattern p. 48; component table p. 21 | TI SNVSAY8D, May 2020 | https://www.ti.com/lit/ds/symlink/lmr36015-q1.pdf |
-| TLV767-Q1.pdf | 1 A LDO, 3V3_MCU (U203); DRB0008J land pattern p. 32 | TI SBVS381A, December 2020 | https://www.ti.com/lit/ds/symlink/tlv767-q1.pdf |
+| TLV767-Q1.pdf | 1 A LDO, 3V3_MCU (U203), 2V5_NET (U1003, TLV76701 adjustable, VFB 0.8 V); DRB0008J land pattern p. 32 | TI SBVS381A, December 2020 | https://www.ti.com/lit/ds/symlink/tlv767-q1.pdf |
 | TPS7B4253-Q1.pdf | 40 V tracking LDO, SENS_5V_A/B (U204, U205); DDA0008J land pattern p. 25 | TI SLVSCP3D, November 2025 | https://www.ti.com/lit/ds/symlink/tps7b4253-q1.pdf |
 | TPS7B81-Q1.pdf | 40 V 150 mA LDO, 5V_BSPD (U201, TPS7B8150-Q1); DGN0008G land pattern p. 28 | TI SBVS370F, September 2025 | https://www.ti.com/lit/ds/symlink/tps7b81-q1.pdf |
 | TPS1H200A-Q1.pdf | 40 V smart high-side switch, FRONT_PWR and VN_PWR (U102, U103); DGN0008K land pattern p. 28 | TI SLVSEE0E, May 2026 | https://www.ti.com/lit/ds/symlink/tps1h200a-q1.pdf |
@@ -65,8 +65,19 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | Swissbit_N3000_M2_2242.pdf | M.2 pin table cross-check: "TX and RX pins are labeled from the SSD view" (p. 11) | Swissbit N3000 Rev. 1.01 | https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/8446/SN3000MB1T92I-2MA2-3GB-STD.pdf |
 | TE_DDR4_SODIMM_114-115015.pdf | DDR4 SO-DIMM 260P socket family (2309407-2309410): application only; the land pattern is in the customer drawings, not fetched | TE 114-115015 Rev A | https://static.chipdip.ru/lib/875/DOC011875344.pdf |
 | onsemi_2N7002L.pdf | 2V7002LT1G N-MOSFET, AEC-Q101 (Q905, Q906): SOT-23 case 318 style 21 (1 G, 2 S, 3 D), VGS(th) 1.0-2.5 V | onsemi 2N7002L/D | https://www.onsemi.com/download/data-sheet/pdf/2n7002l-d.pdf |
+| KSZ9477S.pdf | Ethernet switch U1001 (symbol held by the pin-table check, not placed): pins Table 3-1 p. 11, straps 3.2.1, PTP 4.6, clocks 4.9, power 4.10 / Figure 4-10, reset 7.1, magnetics 7.2, supply currents Table 6-1, power-up Table 6-12 | Microchip DS00002392C (2017-2019) | https://ww1.microchip.com/downloads/en/DeviceDoc/KSZ9477S-Data-Sheet-DS00002392C.pdf |
+| HALO_TG1G_single_1GBASET.pdf | gigabit transformer TG111-E001J24LF (T1001-T1004): circuit A p. 2 (pins by number), J24 package and solder pad layout p. 3 | HALO Single Port GigE Transformer, revised 10/2026 | https://www.haloelectronics.com/pdf/discrete-single-1gbaset.pdf |
+| LM5060-Q1.pdf | high-side protection controller for LIDAR_PWR (U1004): pins p. 3, sense and offset p. 5, design 8.2.1 (Eq. 1-8), DGS0010A outline and land pattern p. 38-39 | TI SNVS628H, December 2019 | https://www.ti.com/lit/ds/symlink/lm5060-q1.pdf |
+| Ouster_OS1_rev7.pdf | Ouster OS1 rev7: 9.5-51 V, 14-20 W (16 W nominal, 28 W peak at a -40 °C start), PTP/gPTP, 1000BASE-T or 1000BASE-T1 | Ouster OS1 rev7 datasheet v3.1 | https://data.ouster.io/downloads/datasheets/datasheet-rev7-v3p1-os1.pdf |
+| ADI_GMSL2_Channel_Spec.pdf | GMSL2 channel (cable, connector, PCB) specification, ADI user guide rev 1, the copy Stereolabs publishes | Analog Devices GMSL2 Channel Specification User Guide, Rev 1 | https://www.stereolabs.com/_fern-files/stereolabs.docs.buildwithfern.com/f447d93d88348dcac62ceec15ee1591dbdaf2394a5080900e7d790fde630b1e2/docs/products/embedded/zed-link-capture-card/gmsl2-channel-specification-user-guide.pdf |
+| TPS1HB08-Q1.pdf | 40 V 8 mOhm high side considered for LIDAR_PWR, not used: its pin table gives VOUT as "6 - 11", which the pin-table check refuses | TI SLVSE16E, September 2026 | https://www.ti.com/lit/ds/symlink/tps1hb08-q1.pdf |
+| TPD4E05U06-Q1.pdf | 4-line ESD array considered for the external Ethernet ports, not used: the table prints "D1–" (Unicode minus), which the check refuses | TI TPD4E05U06-Q1 | https://www.ti.com/lit/ds/symlink/tpd4e05u06-q1.pdf |
+| TPS628502-Q1.pdf | 2 A buck considered for 1V2_NET, not used (the LMR36015-Q1 block is re-used) | TI SLUSDM0N, January 2026 | https://www.ti.com/lit/ds/symlink/tps628502-q1.pdf |
+
+Web pages cited (not saved): Stereolabs ZED X specifications (https://www.stereolabs.com/docs/products/cameras/zedx/specifications: PoC, 1.46 W at 12 V, 6-30 V), GMSL2 power requirements (https://www.stereolabs.com/docs/products/embedded/zed-link-capture-card/gmsl2/gmsl-2-power-requirements: 12 V on the coax), ZED Link specifications (https://www.stereolabs.com/docs/products/embedded/zed-link-capture-card/gmsl2/specifications: MAX9296A on the Mono, MAX96712 on the Duo and Quad, FAKRA Z).
 
 Not fetched: Microchip's MCP2518FD datasheet (HTTP 403 to scripts, here and from the desktop, 2026-12-26), so the DAQ controller is the TCAN4550-Q1; TDK's ACT45B choke datasheet (403 too), so the chokes are Coilcraft's.
 Not fetched: the LTC3350 (hold-up controller class named in DESIGN.md, Q13). analog.com timed out from
 here and from the desktop (2026-12-25); the hold-up block waits for its datasheet.
 Not fetched (tq #517): NVIDIA's Jetson Orin NX data sheet v1.7 (Arrow's copy refuses scripts) and the Jetson Orin NX/Nano design guide DG-10931-001 (NVIDIA login; Mouser's copy refuses scripts), so 09_Orin follows the public v0.1 data sheet; TE's SO-DIMM 2309409/2309413 customer drawings (te.com and RS refuse scripts), so the Orin socket's footprint is not built; Murata's 22 µF 25 V 1210 sheet (the VIN_ORIN output caps are given by value).
+Not fetched (tq #518, 2026-12-26, from the desktop): analog.com's MAX9296A, MAX96712 and MAX96716A data sheets (HTTP/2 INTERNAL_ERROR, then time-outs over HTTP/1.1), so the GMSL2 deserializer and its PoC filter are not drawn; Pulse HX5008NL (productfinder times out), Bourns SM51589L (403) and Würth WE-LAN transformers (403), so the magnetics are HALO's; Microchip KSZ9567R (403).

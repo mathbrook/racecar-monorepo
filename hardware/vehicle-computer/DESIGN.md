@@ -18,8 +18,11 @@ the BSPD (`03_BSPD`, tq #514), the CAN buses (`07_CAN`, tq #515), the MCU's anal
 digital inputs (`05_MCU_Analog`) and the safety outputs with the watchdog
 (`06_Safety_Outputs`, tq #516), and the two module sheets (`08_CM5`, `09_Orin`, tq #517:
 [The CM5 domain](#the-cm5-domain-08_cm5), [The Orin domain](#the-orin-domain-09_orin)), with
-the Orin's buck-boost but the CM5's hold-up controller still a placeholder; the network and
-connector sheets are empty. The KiCad sheets are the
+the Orin's buck-boost but the CM5's hold-up controller still a placeholder, and the network
+and camera sheets (`10_Ethernet`, `11_GMSL2`, tq #518: [The network](#the-network-10_ethernet),
+[The camera](#the-camera-11_gmsl2)), each drawn around a part not yet placed: the switch's
+symbol is held by the pin-table check and the GMSL2 deserializer's datasheet could not be
+downloaded. The connector sheet is empty. The KiCad sheets are the
 reference until the Altium sheets catch up, then they go.
 
 ## Contents
@@ -37,6 +40,8 @@ reference until the Altium sheets catch up, then they go.
 - [The front node interface](#the-front-node-interface)
 - [The CM5 domain (08_CM5)](#the-cm5-domain-08_cm5)
 - [The Orin domain (09_Orin)](#the-orin-domain-09_orin)
+- [The network (10_Ethernet)](#the-network-10_ethernet)
+- [The camera (11_GMSL2)](#the-camera-11_gmsl2)
 - [Interfaces](#interfaces)
 - [Power](#power)
 - [Connectors](#connectors)
@@ -116,6 +121,13 @@ The user (binding):
 | 2026-12-26 | The Orin's control: `POWER_EN` = the LM5176's PGOOD AND not `SHUTDOWN_REQ*` (91k/47k from `VIN_ORIN`, two BAT54 to either low); the MCU's `ORIN_SYS_RESET` pulls `SYS_RESET*` through a 2V7002L, `ORIN_SHUTDOWN_REQ` presses `SLEEP/WAKE*` (the power key) through another; `FORCE_RECOVERY*` from a debug-connector button; heartbeat on `PCIE1_RST*` (3.3 V, used as a GPIO) | "power, reset" lines, no circuit |
 | 2026-12-26 | The Orin's carrier rails: `3V3_ORIN` (LM61460-Q1, NVMe and I/O, enabled by `SYS_RESET*` per DS-10712 2.6.1) and `5V_ORIN` (TPS7B8150-Q1, the CAN transceiver's VCC and the `SLEEP/WAKE*` pull-up); NVMe x4 on PCIe C4 with 220 nF on the TX lanes; its DAQ transceiver a TCAN1044AV-Q1 | `3V3_ORIN`, `3V3_NVME_ORIN`, `1V8_ORIN` |
 | 2026-12-26 | CM5 hold-up: D801 (NRVBS3100T3G, `LV_PROT` to `HOLDUP_CM5`) is a marked placeholder until the LTC3350's datasheet arrives; the bank stays 2 x 10 F 2.7 V in series | `HOLDUP_CM5` without a source |
+| 2026-12-26 | Ethernet switch: Microchip KSZ9477STXI (five 10/100/1000BASE-T PHYs, IEEE 1588v2 E2E/P2P transparent clock, -40 to +85 °C, not AEC-Q100): every automotive switch (LAN937x, SJA1105/SJA1110, 88Q5xxx) has 100/1000BASE-T1 PHYs or bare xMII ports, and all four links here are 1000BASE-T (the OS1's standard port, the CM5's and the Orin's on-module PHYs), so they would need four external PHYs. P1 CM5, P2 Orin, P3 OS1, P4 debug, P5 spare | "Ethernet switch, PTP", `1V1_NET` |
+| 2026-12-26 | Every link through a HALO TG111-E001J24LF 1CT:1CT transformer (-40 to +85 °C), the on-board CM5 and Orin links too (both modules' pins say "connect to transformer"); chip-side centre taps 100 nF each to GND (voltage-mode PHY, DS00002392C 7.2), on-board line side the same; LiDAR and debug line side Bob Smith 4 x 75R + 1 nF 2 kV to `CHASSIS`; no TVS (the TPD4E05U06-Q1 is held by the pin-table check) | no magnetics or ESD named |
+| 2026-12-26 | The MCU manages the switch: SPI6 (PG13 SCK, PG14 MOSI, PG12 MISO, AF5), PG15 chip select, PG10 `NET_RESET` (Q1002 2V7002L on `RESET_N`), PG9 `NET_INT` (with `EN_LIDAR` PC13 and `PG_LIDAR` PF10, 7 MCU pins stay spare: PC14, PC15, PC0, PC1, PC4, PB0, PG1); MCU-to-switch lines through SN74LVC2G17-Q1 on `3V3_NET`, switch-to-MCU through one on `3V3_MCU` (Ioff, P-10). The switch forwards from reset with its strap defaults, so the network runs if the MCU never configures it; the MCU writes the PTP transparent-clock registers after each `EN_NET` | the CM5 or in-band management (IBA defaults to the unused port 7) |
+| 2026-12-26 | PTP: the CM5 is grandmaster (its BCM54210PE timestamps; its clock disciplined by the VectorNav's PPS on GPIO6 and GNSS time on UART2), the switch an end-to-end transparent clock, the Orin, the OS1 (PTP/gPTP client) and the debug port follow; `LIDAR_SYNC` stays as the OS1's pulse fallback. Q5's recommendation, drawn | Q5 open |
+| 2026-12-26 | Network rails: `1V2_NET` (switch core) from an LMR36015-Q1 on `LV_PROT` (100k/499k, 10 µH, 4 x 22 µF, the 3V3_NET block re-used), enabled by `PG_NET` so it follows `3V3_NET`, its PGOOD on `RESET_N`; `2V5_NET` (PHYs) from a TLV76701 on `3V3_NET` (21.5k/10.0k) | `1V1_NET` buck, no 2.5 V |
+| 2026-12-26 | `LIDAR_PWR`: LM5060-Q1 + NVMFS6H836NL from `LV_PROT`, `EN_LIDAR` (PC13) and `PG_LIDAR` (PF10) on the MCU; VDS trip 3.32k x 16 µA = 53 mV (4.1 A minimum hot), latch-off, timer 68 nF (23 ms start-up, 12 ms over-current) | TPS16630 / TPS48110-Q1; the TPS1HB08-Q1 is held by the pin-table check |
+| 2026-12-26 | Camera: the ZED X takes 6-30 V over the coax, 1.46 W typical (Stereolabs), and the ZED Link cards put 12 V on it, so `POC_CAM0/1` are `VIN_ORIN` (12 V) through TPS1H200A-Q1 high sides at 0.5 A, on while `3V3_ORIN` is up. Deserializer: the MAX9296A (two GMSL2 links, the ZED Link Mono's; the Duo and Quad use the MAX96712), not drawn: analog.com refuses scripted downloads | `POC_CAM` "buck, eFuse per link", `1V2_GMSL` |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -248,7 +260,7 @@ flowchart LR
     end
 
     subgraph NETD["network domain (MCU-switched)"]
-        SW["Ethernet switch<br/>PTP"]
+        SW["Ethernet switch KSZ9477<br/>PTP transparent clock"]
     end
 
     subgraph CM5D["CM5 domain (MCU-switched)"]
@@ -293,8 +305,9 @@ flowchart LR
     CM5 --- NV1
     ORIN --- NV2
     GMSL -->|"CSI-2"| ORIN
-    CM5 ---|RGMII/SGMII| SW
-    ORIN ---|RGMII/SGMII| SW
+    CM5 ---|"1000BASE-T<br/>(transformer)"| SW
+    ORIN ---|"1000BASE-T<br/>(transformer)"| SW
+    MCU -.->|"SPI6, reset<br/>(Ioff buffers)"| SW
 
     FN["front node (tq #459)<br/>APPS, BSE, pressures,<br/>load cells, IMU"] ===|"FRONT bus, CAN FD<br/>E2E: counter, CRC, deadline"| CANM
     FPWR -->|"FRONT_PWR"| FN
@@ -800,6 +813,45 @@ Efficiency about 93 % at 12 V in and full load (losses ~4.5 W at 8 V in: FETs 2.
 inductor 0.84 W, sense resistor 0.48 W, controller 0.2 W). `LV_PROT` current at 9 V and
 57 W: 6.8 A.
 
+## The network (10_Ethernet)
+
+Drawn on `altium/10_Ethernet` (tq #518) from the KSZ9477S data sheet (DS00002392C: pins
+Table 3-1, straps 3.2.1, PTP 4.6, clock 4.9, power 4.10 and Figure 4-10, reset 7.1, magnetics
+7.2, supply currents Table 6-1, power-up timing Table 6-12). Everything is in the network
+domain (`EN_NET`/`PG_NET`, 02_Rails) except the MCU-side buffer U1007 and the pull-ups to
+`3V3_MCU`.
+
+| Block | Parts | Why |
+|---|---|---|
+| Switch | U1001 KSZ9477STXI, TQFP-128 EP, **not placed**: the pin-table check holds its symbol (the PDF's text layer prints pins 10, 22, 36 and 41 as "AV D D H/L"). Its pins are the `SW_*` labels; a note on the sheet holds the pin plan | Five integrated 1000BASE-T PHYs and a 1588v2 transparent clock in one part; ports 6 (RGMII) and 7 (SGMII) unused, `S_REXT` 191R, `ISET` 6.04k (pin table). θJA 14.4 °C/W on 4 layers, 11.3 on 6: 2.5 W is +36 °C, 121 °C at 85 °C ambient against 125 °C, so **use 6 layers or a heatsink pad** |
+| Ports | P1 CM5 (T1001, `ETH_CM5_TRD0-3`), P2 Orin (T1002, `ETH_ORIN_TRD0-3`), P3 OS1 (T1003, `ETH_LIDAR_TRD0-3`), P4 debug (T1004, `ETH_DEBUG_TRD0-3`), P5 spare | Pair A-D to TRD0-3; auto MDI-X and pair swap correction on every PHY. P5 open and powered down in software, kept for a second LiDAR or a radio |
+| Magnetics | T1001-T1004 HALO TG111-E001J24LF (J24, IPC-7351B lands from HALO's drawing) | DS 7.2: 1:1 transformer at every line interface, 350 µH OCL, 1500 Vrms; separate chip-side centre taps, each 100 nF to GND. On-board links: the module side's taps 100 nF to GND too. External links: Bob Smith 75R x 4 to 1 nF 2 kV to `CHASSIS` (the connector shells on 12) |
+| Clock | Y1001 25 MHz ABM8 (the MCU's part, ±20 ppm against the switch's ±50), 2 x 12 pF C0G | DS 4.9.1. `SYNCLKO` (25 MHz from the crystal) to TP1004 through 33R: measure the clock without loading the crystal |
+| Management | U1005, U1006 SN74LVC2G17-Q1 on `3V3_NET` (SCK, MOSI, CS in; 2A tied high), U1007 on `3V3_MCU` (SDO, `INTRP_N` out), 33R in each line; `SDI` 4.7k, `INTRP_N` 4.7k, `SDO` 100k, `PME_N` 10k to `3V3_NET`; `NET_SPI_CS` 10k to `3V3_MCU` | Straps at their defaults (SPI management, auto-negotiation, start switch, IBA off), so no strap resistors. Ioff on both sides: neither domain back-powers the other (P-10) |
+| Reset | 10k to `3V3_NET`, 10 µF, D1002 BAT54H (Figure 7-2); Q1002 2V7002L from `NET_RESET` (1k, 100k down); U1002 PGOOD | `RESET_N` stays low until `1V2_NET` is in regulation, then 100 ms (RC) against the 10 ms Table 6-12 asks; the MCU can reset the switch on its own |
+| PTP | `GPIO_1` (1588 event in/out) to TP1003 | The switch clock's pulse for bring-up (PTP offset measured against the CM5's `SYNC_OUT`) |
+| `1V2_NET` | U1002 LMR36015-Q1 from `LV_PROT`, EN `PG_NET`, 400 kHz, L1001 10 µH SRP6060FA, 4 x 22 µF, 100k/499k (1.200 V), CFF 20 pF; TP1001 | Table 6-1: DVDDL 750 + AVDDL 460 + VDDLS 15 mA = 1.23 A at full gigabit load, under 1.5 A. 34.2 V in: on-time 88 ns at 400 kHz against 83 ns max t(ON-MIN) (Eq. 2: no foldback below 36 V). Enabled by `3V3_NET`'s power good, so it comes up after 3.3 V and falls with it (Note 3: core down first or together) |
+| `2V5_NET` | U1003 TLV76701 from `3V3_NET`, 21.5k/10.0k (2.52 V), 1 µF in, 10 µF out; TP1002 | AVDDH 330 + VDDHS 20 mA = 0.35 A: 0.28 W |
+| Decoupling | `1V2_NET` 3 x 22 µF + 20 x 100 nF, `2V5_NET` 2 x 22 µF + 9 x 100 nF, `3V3_NET` (VDDIO) 10 µF + 3 x 100 nF | Figure 4-10, one 100 nF per supply pin; placed at the pins in layout |
+| `LIDAR_PWR` | U1004 LM5060-Q1 + Q1001 NVMFS6H836NL from `LV_PROT`; RS 3.32k, CTIMER 68 nF, UVLO tied to EN, OVP to GND; C 100 nF 100 V in and out, D1001 NRVBS3100T3G output clamp, TP1005; `EN_LIDAR` 100k down, `PG_LIDAR` (nPGD) 10k to `3V3_MCU` | OS1 rev7: 9.5-51 V, 14-20 W, 28 W peak starting at -40 °C, so 3 A at 9.5 V. Trip 53 mV ±14 mV over 6.2-9.3 mΩ: 4.1 A minimum (hot), latch-off after 12 ms; the MCU re-arms it by toggling `EN_LIDAR`. 85 mW in the FET at 3 A. No OVP: `LV_PROT` is clamped at 34.2 V, under the OS1's 51 V |
+
+PTP scheme ([Decisions log](#decisions-log), Q5): the CM5 is the grandmaster, its PHC
+disciplined by the VectorNav's PPS (GPIO6, `pps-gpio`) and GNSS time (UART2); the switch is
+an end-to-end transparent clock (one-step or two-step, DS 4.6), which the MCU sets up over
+SPI after each `EN_NET`; the Orin's MAC, the OS1 and the debug laptop are PTP clients. The
+KSZ9477 needs 100 or 1000 Mbit/s on every PTP port (DS 4.6). The OS1 also takes
+`LIDAR_SYNC`, the CM5 PHY's `SYNC_OUT`, if PTP isn't enough.
+
+## The camera (11_GMSL2)
+
+Drawn on `altium/11_GMSL2` (tq #518) as far as the public documents go.
+
+| Block | Parts | Why |
+|---|---|---|
+| PoC power | U1101, U1102 TPS1H200A-Q1 from `VIN_ORIN` (12 V) to `POC_CAM0`, `POC_CAM1`; CL 4.02k (0.5 A), IN and DIAG_EN 10k to `3V3_ORIN`, FAULT 10k to `3V3_ORIN` to TP1102/TP1104; 100 nF 100 V in and out; TP1101/TP1103 | The ZED X takes 6-30 V over the coax and draws 1.46 W typical, 1.48 W max at 12 V (0.122 A); the ZED Link cards output 12 V (Stereolabs, "GMSL2 power requirements"). The PoC is on only while the Orin's carrier I/O rail is |
+| Deserializer | **not drawn**: the MAX9296A (two GMSL2 links in, two 4-lane CSI-2 ports out; the part on Stereolabs' ZED Link Mono, whose driver the ZED X ships with); the MAX96712 is the 4-link part on the Duo and Quad | analog.com refuses scripted downloads, so its pins, supplies, PoC filter (inductors and ferrites between `POC_CAMx` and the coax), AC coupling and register straps wait for its datasheet. Planned: link A to CSI-2 x4 on `ORIN_CSI0/1` (CSI0 clock), link B on `ORIN_CSI2/3`; I2C on `GMSL_I2C_SCL/SDA` (3.3 V, pulled up on the module); `PWDN` from `GMSL_PWDN`; the coax to 12_Connectors as `GMSL2_CAM0/1` (FAKRA Z) |
+| Channel | the ADI GMSL2 channel specification (the copy Stereolabs publishes) | Insertion and return loss limits for the coax, connectors and the PCB trace to the FAKRA: 50 Ω, short |
+
 ## Interfaces
 
 Every signal that leaves the board. Direction is the board's. "Domain" is who owns it.
@@ -920,16 +972,16 @@ INV and DAQ depending on the harness.
 
 | ID | Name | Type | Dir | Domain | Group | Source |
 |---|---|---|---|---|---|---|
-| IF-46 | `ETH_LIDAR` | 1000BASE-T, automotive connector | bidir | network | SENSORS | `sim/AUTONOMY.md` (OS1, Ethernet) |
-| IF-47 | `LIDAR_PWR` | power out, eFuse | out | network | SENSORS | R-31 |
+| IF-46 | `ETH_LIDAR` (`ETH_LIDAR_TRD0-3_P/N`, line side of T1003) | 1000BASE-T, automotive connector | bidir | network | SENSORS | `sim/AUTONOMY.md` (OS1, Ethernet) |
+| IF-47 | `LIDAR_PWR` | power out, LM5060-Q1 + FET, 4.1 A trip; `CHASSIS` for the shield | out | network | SENSORS | R-31 |
 | IF-48 | `LIDAR_SYNC` | PPS out to the OS1's sync input | out | CM5 | SENSORS | R-28 (only if PTP isn't enough) |
-| IF-49 | `ETH_DEBUG` | 1000BASE-T | bidir | network | DEBUG | `car-computer.nix` (SSH, Foxglove 8765, offload 3000) |
+| IF-49 | `ETH_DEBUG` (`ETH_DEBUG_TRD0-3_P/N`, T1004) | 1000BASE-T | bidir | network | DEBUG | `car-computer.nix` (SSH, Foxglove 8765, offload 3000) |
 
 ### Camera
 
 | ID | Name | Type | Dir | Domain | Group | Source |
 |---|---|---|---|---|---|---|
-| IF-50 | `GMSL2_CAM0` | GMSL2 coax (FAKRA), power over coax | bidir | Orin | SENSORS | R-30 |
+| IF-50 | `GMSL2_CAM0` | GMSL2 coax (FAKRA Z), power over coax (`POC_CAM0`, 12 V, 0.5 A) | bidir | Orin | SENSORS | R-30 |
 | IF-51 | `GMSL2_CAM1` | GMSL2 coax, spare | bidir | Orin | SENSORS | `sim/AUTONOMY.md` (teams fit up to three cameras) |
 
 ### INS
@@ -1044,8 +1096,9 @@ are the design maxima; thermals at 85 °C ambient.
 | MCU | `DAQ_VSUP` | `LV_PROT` | TPS7B4253-Q1 (U705) tracking 5 x `5V_MCU` | the TCAN4550's VSUP (DAQ bus) | 25.1 V, under its 30 V limit at the 34.2 V clamp; dropout below that; 180 mA worst case ([The CAN buses](#the-can-buses)) | 07 |
 | MCU | `HS_LV` | `LV_PROT` via high sides | TPS4H160B-Q1 U606, U608, U609 | inverter enables, DV relay coil, buzzer, alert, DSSI | pass-through loads, not board power; the EBS valves and `STEER_EN` are on `ACT_PWR` (U607) | 06 |
 | network | `3V3_NET` | `LV_PROT` | LMR36015-Q1, 400 kHz, 10 µH, 4 x 22 µF | the switch, the PHYs | 1.5 A; `EN_NET` (100k pull-down, P-3), PG to `PG_NET` | 02 |
-| network | `1V1_NET` | buck | | the switch's core | with the switch (Ethernet sheet) | |
-| network | `LIDAR_PWR` | eFuse from `LV_PROT` | | the OS1 (IF-47) | ~3 A at 9 V; with the Ethernet sheet: TPS16630 (60 V 6 A) is held by the pin-table check, TPS48110-Q1 with an external FET is the automotive alternative | |
+| network | `1V2_NET` | `LV_PROT` | LMR36015-Q1 (U1002), 400 kHz, 10 µH, 4 x 22 µF, 100k/499k | the switch's core (DVDDL, AVDDL, VDDLS) | 1.23 A at full load (Table 6-1); EN `PG_NET`, PGOOD holds the switch's `RESET_N` | 10 |
+| network | `2V5_NET` | `3V3_NET` | TLV76701 (U1003), 21.5k/10.0k | the PHYs (AVDDH, VDDHS) | 0.35 A, 0.28 W | 10 |
+| network | `LIDAR_PWR` | `LV_PROT` | LM5060-Q1 (U1004) + NVMFS6H836NL (Q1001) | the OS1 (IF-47) | 3 A at 9.5 V; trip 4.1 A min, latch-off; `EN_LIDAR`, `PG_LIDAR` on the MCU | 10 |
 | CM5 | `HOLDUP_CM5` | `LV_PROT` | hold-up controller, 2 x 10 F | `5V_CM5`'s buck, `3V3_NVME_CM5`'s buck, `CM5_DAQ_VSUP`, `VIN_MCU` | Q13; **placeholder**: D801 NRVBS3100T3G from `LV_PROT` until the LTC3350 is drawn (its datasheet is pending; [The CM5's hold-up](#the-cm5s-hold-up-q13)) | 08 |
 | CM5 | `5V_CM5` | `HOLDUP_CM5` | LM61460-Q1, 400 kHz, 4.7 µH (SRP1265A), 6 x 22 µF | the CM5, its USB VBUS | 6 A; `EN_CM5` (100k pull-down), PGOOD to `PG_CM5`; 3.4 A peak | 02 |
 | CM5 | `3V3_NVME_CM5` | `HOLDUP_CM5` | LM61460-Q1 (U802), 400 kHz, 4.7 µH, 6 x 22 µF, 100k/43.2k | the logger's NVMe (J801) | `EN` from the CM5's `PCIE_PWR_EN` (100k pull-down); on the hold-up bus so the NVMe outlives an LV loss | 08 |
@@ -1054,9 +1107,9 @@ are the design maxima; thermals at 85 °C ambient.
 | Orin | `VIN_ORIN` | `LV_PROT` | LM5176-Q1 (U902) 4-switch buck-boost to 12 V, 6 A, 4 x NVMFS6H836NL ([The Orin domain](#the-orin-domain-09_orin)) | the Orin NX module (5-20 V input), `3V3_ORIN`, `5V_ORIN`, the GMSL2 rails | `EN_ORIN` (10k, 100k pull-down), PGOOD to `PG_ORIN` (10k to `3V3_MCU`, 1k series) | 09 |
 | Orin | `3V3_ORIN` | `VIN_ORIN` | LM61460-Q1 (U903), 400 kHz, 4.7 µH, 6 x 22 µF | the Orin's NVMe (J902), the CAN transceiver's VIO | on when the module releases `SYS_RESET*` (DS-10712 2.6.1); also replaces `3V3_NVME_ORIN` | 09 |
 | Orin | `5V_ORIN` | `VIN_ORIN` | TPS7B8150-Q1 (U904) | U905's VCC, the `SLEEP/WAKE*` pull-up | ~75 mA: 0.5 W at 12 V, Tj +32 °C | 09 |
-| Orin | `1V8_ORIN` | LDO | | the deserializer's I/O, if it needs one | the module's I/O needs none (DS-10712 2.4: "no I/O voltage is required"); with 11_GMSL2 | |
-| Orin | `1V2_GMSL` | buck/LDO | | the deserializer's core | value per the part chosen | |
-| Orin | `POC_CAM` | buck, eFuse per link | | the camera, over the coax | voltage per the camera | |
+| Orin | `1V8_ORIN` | LDO | | the deserializer's I/O, if it needs one | the module's I/O needs none (DS-10712 2.4: "no I/O voltage is required"); waits for the MAX9296A's datasheet | |
+| Orin | deserializer core | buck/LDO | | the deserializer's core | waits for the MAX9296A's datasheet | |
+| Orin | `POC_CAM0`, `POC_CAM1` | `VIN_ORIN` | TPS1H200A-Q1 (U1101, U1102), 0.5 A | the cameras, over the coax (through the PoC filter, not drawn) | 12 V, as the ZED Link cards; on with `3V3_ORIN` | 11 |
 
 Why these parts: TI's automotive (AEC-Q100) parts, one buck (LMR36015-Q1, 60 V) for both
 small rails so the library holds one footprint; the LM61460-Q1 for the CM5's 3.4 A peak (6 A,
@@ -1137,8 +1190,8 @@ Each figure is marked **datasheet** (the vendor's published number) or **estimat
 | Pedal and pressure sensors (fallback group, via `SENS_5V_*`) | MCU | 0.3 W | 0.5 W | estimate (~10 mA a sensor); zero with the front node |
 | Front node (its MCU, IMU, sensors) | MCU | 2 W | 3 W | estimate, until #459 |
 | VectorNav (VN-300 class) | MCU | 1.5 W | 2 W | estimate |
-| Ethernet switch and PHYs | network | 1.5 W | 2.5 W | estimate |
-| Ouster OS1 | network | 18 W | 28 W | estimate (Ouster publishes 14-20 W typical; check the start-up peak) |
+| Ethernet switch, PHYs, its rails | network | 2.0 W | 2.9 W | datasheet: KSZ9477S Table 6-1 at full gigabit load: 1.47 W core, 0.88 W PHYs, 0.15 W I/O = 2.5 W, plus `1V2_NET` (~80 %) and `2V5_NET` LDO losses 0.4 W; typical with four of five PHYs linked an estimate |
+| Ouster OS1 | network | 16 W | 28 W | datasheet: OS1 rev7, 14-20 W, 16 W nominal, 28 W peak at start-up at -40 °C |
 | CM5 | CM5 | 4.5 W | 12 W | datasheet: RP-008180-DS 3.3, ~900 mA typical operating at 5 V (400 mA idle); peak an estimate (the carrier supply is specified for 5 A) |
 | Logger NVMe | CM5 | 2 W | 5 W | estimate (an M.2 2242 Gen 2 x1 drive; through U802 at ~90 %) |
 | Hold-up charging | CM5 | 0 W | 5 W | estimate, at start-up only (charge current limited) |
@@ -1146,10 +1199,10 @@ Each figure is marked **datasheet** (the vendor's published number) or **estimat
 | Orin NVMe | Orin | 3 W | 7 W | estimate (Gen 4 x4 2242; through U903) |
 | Orin buck-boost losses (U902, ~93 %) | Orin | 2.5 W | 4.5 W | design: FET, inductor and sense-resistor losses below ([The Orin domain](#the-orin-domain-09_orin)); part of the conversion line below |
 | GMSL2 deserializer | Orin | 1 W | 1.5 W | estimate |
-| Camera over coax (ZED X class) | Orin | 3 W | 5 W | estimate |
+| Camera over coax (ZED X) | Orin | 1.5 W | 1.5 W | datasheet: Stereolabs, 1.46 W typical, 1.48 W max at 12 V |
 | Conversion losses (~88%) | all | 7.8 W | 15 W | estimate |
-| **Board and its sensors** | | **~72 W** | **~131 W** | |
-| at 12 V | | ~6.0 A | ~10.9 A | |
+| **Board and its sensors** | | **~69 W** | **~128 W** | |
+| at 12 V | | ~5.8 A | ~10.7 A | |
 
 The switched loads (pumps, buzzer, ASSI, DV relay, EBS valves) come on top, each through its
 own high or low side; their currents are the loads' and set those drivers' ratings. The
@@ -1255,7 +1308,8 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
    SDC.
 - **Q5. The PTP grandmaster and time source.** Recommend: the CM5 as grandmaster,
    disciplined by the VectorNav's GNSS time and pulse (IF-54); the switch a transparent
-   clock; the Orin and the OS1 follow.
+   clock; the Orin and the OS1 follow. Drawn that way on 10_Ethernet (the MCU sets up the
+   transparent clock over SPI6); confirm.
 - **Q6. The remote stop's interface.** Discrete Go/Stop lines (IF-24, IF-25) or the
    receiver's CAN, and on which bus? Recommend: discrete lines to the MCU (no bus between
    the RES and the decision), Stop wired into the SDC as the rules have it.
@@ -1278,8 +1332,8 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   Drawn: FRONT on FDCAN3, DAQ on the SPI controller (SPI2, a TCAN4550-Q1, 07_CAN). Recommend: keep that split if
   the front node is used (the tier-1 bus on the native peripheral); without the front node,
   leave the SPI controller unfitted and put DAQ back on FDCAN3.
-- **Q12. The LV budget.** About 72 W typical and 131 W peak for this board and its
-  sensors, ~11 A at 12 V, against the ACU's 8.25 A GLV current range. Recommend: check the
+- **Q12. The LV budget.** About 69 W typical and 128 W peak for this board and its
+  sensors, ~10.7 A at 12 V, against the ACU's 8.25 A GLV current range. Recommend: check the
   LV battery and the GLV fuse, and run the Orin at 25 W.
 - **Q15. The front node: confirm the digital pedal rules.** FSAE 2027 T.4.2.8 and T.4.3.3
   allow APPS and BSE over "a digital data transmission bus such as CAN"; T.4.2.11b and
@@ -1318,3 +1372,19 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   pull-up, the PCIe TX caps, the 3.3 V fall time). Recommend: download DG-10931 and the
   2309409-2 (5.2 mm) customer drawing in a browser into `altium/datasheets/`, then build
   U901's footprint and close the "verify" items.
+- **Q20. The switch's symbol and grade.** The KSZ9477S's symbol is correct against its pin
+  table, but the eda-agent check refuses it: the PDF's text layer prints AVDDL/AVDDH at pins
+  10, 22, 36 and 41 letter-spaced ("AV D D L"). The part is industrial (-40 to +85 °C), not
+  AEC-Q100. Recommend: switch "Symbol vs pin table" off for that one build (the pin list is
+  in the sheet's note and `SW_*` labels), place U1001 and build its TQFP-128 EP footprint;
+  keep the industrial part (no AEC-Q100 switch has 1000BASE-T PHYs; the modules are not
+  automotive either) and lay it out on 6 layers for its 121 °C junction at 85 °C.
+- **Q21. The GMSL2 deserializer's documents.** analog.com refuses scripted downloads
+  (here and from the desktop: HTTP/2 errors and time-outs), so the MAX9296A's datasheet and
+  ADI's PoC filter guidance aren't in `altium/datasheets/`. Recommend: download the MAX9296A
+  data sheet (and the MAX96712's, for a 4-camera option) in a browser, then draw the
+  deserializer, its PoC filter and supplies, and the CSI-2 and I2C to 09's ports.
+- **Q22. ESD on the external Ethernet ports.** Not fitted: the TPD4E05U06-Q1 is held by the
+  pin-table check (its table prints "D1–" with a Unicode minus). The transformers isolate
+  1500 Vrms and the switch's pins are rated ±6 kV HBM. Recommend: add a low-capacitance
+  4-line array on the chip side of T1003 and T1004 once a part passes the check.
