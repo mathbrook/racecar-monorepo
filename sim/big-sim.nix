@@ -85,7 +85,10 @@ writeShellApplication {
       --controller NAME  the car computer's torque ceiling for the VCU: slip (default), slip-based
                      traction control on the plant's wheel and VectorNav speeds, or fixed, 240 N m,
                      which takes no torque away. Hub motor cars: qp or yaw, torque vectoring,
-                     each motor's torque instead (the steer is the stack's: driverless only)
+                     each motor's torque instead (the steer is the stack's: driverless only).
+                     When it ends the controller's summary is printed as [control summary]
+                     lines, with qp's yaw rate error (rms, peak) against its target while it
+                     had one (missions; the autodrive laps give it none)
       --tire-scale X the plant's tyre grip scale (its own is 0.6): lower, to see traction control
                      work. A test knob
 
@@ -295,11 +298,14 @@ writeShellApplication {
     # process group can hold whatever called this (a CI runner's step, a script). Ctrl-C
     # reaches them all anyway, from the terminal
     # Then a moment for them to go, the recorders to finish their files (up to 2 s)
-    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done' EXIT
+    # The controller's summary goes to a file too: its log line dies with the sed it pipes
+    # through, which gets the same SIGTERM. Shown here once the controller has written it
+    rm -f "$dir/recordings/control_summary.txt"
+    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done; if [[ -s $dir/recordings/control_summary.txt ]]; then sed "s/^/[control summary] /" "$dir/recordings/control_summary.txt" >&2; fi' EXIT
     run vcu "''${vcu_clock[@]}" ${vcu-sil}/bin/vcu-sil --driver vcan_sim "''${vcu_args[@]}"
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu "''${bms_clock[@]}"
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0 "''${logger_clock[@]}"
-    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 "''${controller[@]}" "''${control_clock[@]}"
+    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 --summary "$dir/recordings/control_summary.txt" "''${controller[@]}" "''${control_clock[@]}"
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
     if [[ -n $mission ]]; then
       # Its own pid, for --fault stack-silent to kill (the plant starts after)

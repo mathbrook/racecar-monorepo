@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -66,6 +67,7 @@ struct Options {
   bool engage = true;
   unsigned rate_hz = 100;
   int rt_priority = 0;
+  std::string summary_file;  // --summary: where the end-of-run summary also goes
   std::chrono::seconds stats_interval{60};
   // With --clock NAME: a member of the sim's clock in lockstep (software/autonomy lockstep.hpp), on
   // the stack's transport
@@ -90,6 +92,8 @@ void usage(const char* program, std::ostream& out) {
       << "      --no-engage            send frames without asking for control\n"
       << "      --rate HZ              frames per second (default 100; the VCU falls back after 30 ms)\n"
       << "      --rt-priority N        run the control loop SCHED_FIFO at this priority (1-99)\n"
+      << "      --summary FILE         also write the end-of-run summary here (key=value lines), for a run whose\n"
+      << "                             log is cut off as it stops (sim/big-sim.nix)\n"
       << "  -s, --stats-interval SEC   seconds between log lines with counts (default 60, 0 = off)\n"
       << "      --clock NAME           step on the sim's clock in lockstep as member NAME, not the wall clock\n"
       << "                             (sim/AUTONOMY.md \"The clock\"); the clock's transport: --run NAME,\n"
@@ -105,7 +109,7 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Ceiling = 1000, ControllerOpt, ParamsOpt, NoEngage, Rate, RtPriority, ClockOpt, RunOpt, ConnectOpt,
-            ListenOpt, NoScoutOpt, CalibrationOpt, SteerCenterOpt, SteerScaleOpt };
+            ListenOpt, NoScoutOpt, CalibrationOpt, SteerCenterOpt, SteerScaleOpt, SummaryOpt };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -119,6 +123,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"no-engage", no_argument, nullptr, NoEngage},
     {"rate", required_argument, nullptr, Rate},
     {"rt-priority", required_argument, nullptr, RtPriority},
+    {"summary", required_argument, nullptr, SummaryOpt},
     {"stats-interval", required_argument, nullptr, 's'},
     {"clock", required_argument, nullptr, ClockOpt},
     {"run", required_argument, nullptr, RunOpt},
@@ -187,6 +192,9 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         if (!parse(optarg, o.rate_hz) || o.rate_hz < 1 || o.rate_hz > 1000) {
           return fail("--rate takes 1 to 1000 Hz");
         }
+        break;
+      case SummaryOpt:
+        o.summary_file = optarg;
         break;
       case RtPriority:
         if (!parse(optarg, o.rt_priority) || o.rt_priority < 1 || o.rt_priority > 99) {
@@ -389,7 +397,7 @@ int main(int argc, char** argv) {
     // Torque vectoring: steps it asked for control in, with a yaw rate target, and the largest yaw
     // rate error (rad/s) and QP iterations in them
     uint64_t engaged = 0, targeted = 0, not_optimal = 0;
-    double peak_yaw_error = 0;
+    double peak_yaw_error = 0, sum_sq_yaw_error = 0;
     int most_iterations = 0;
   } summary;
   // ...and for the log while it is taking torque away
@@ -503,7 +511,9 @@ int main(int argc, char** argv) {
           summary.not_optimal += !r.qp_optimal;
           if (r.has_steer || r.has_request) {
             ++summary.targeted;
-            summary.peak_yaw_error = std::max(summary.peak_yaw_error, std::abs(r.yaw_ref - r.yaw_rate));
+            const double yaw_error = r.yaw_ref - r.yaw_rate;
+            summary.peak_yaw_error = std::max(summary.peak_yaw_error, std::abs(yaw_error));
+            summary.sum_sq_yaw_error += yaw_error * yaw_error;
           }
         }
         last_yaw_rate.store(float(r.yaw_rate), std::memory_order_relaxed);
@@ -657,9 +667,33 @@ int main(int argc, char** argv) {
   }
   if (hub) {
     spdlog::info("torque vectoring: asked for control in {} of {} frames, {} with a yaw rate target (error up to "
-                 "{:.3f} rad/s); QP up to {} iterations, {} not converged",
-                 summary.engaged, summary.sent, summary.targeted, summary.peak_yaw_error, summary.most_iterations,
+                 "{:.3f} rad/s, rms {:.3f}); QP up to {} iterations, {} not converged",
+                 summary.engaged, summary.sent, summary.targeted, summary.peak_yaw_error,
+                 summary.targeted ? std::sqrt(summary.sum_sq_yaw_error / double(summary.targeted)) : 0.0,
+                 summary.most_iterations,
                  summary.not_optimal);
+  }
+  // The same, in a file: whatever runs this may cut the log off as it stops it (big-sim's pipe
+  // through sed gets the same SIGTERM), and this is after the loop has exited on the signal,
+  // not in the handler
+  if (!o.summary_file.empty()) {
+    std::ofstream file(o.summary_file, std::ios::trunc);
+    const double rms = summary.targeted ? std::sqrt(summary.sum_sq_yaw_error / double(summary.targeted)) : 0;
+    file << "controller=" << (o.slip ? "slip" : hub ? (o.controller == Controller::kQp ? "qp" : "yaw") : "fixed") << "\n"
+         << "frames_sent=" << sender.sent() << "\n"
+         << "rate_hz=" << o.rate_hz << "\n"
+         << "steps=" << summary.sent << "\n"
+         << "steps_with_authority=" << summary.engaged << "\n"
+         << "steps_with_yaw_target=" << summary.targeted << "\n"
+         << "yaw_error_rms_rad_s=" << rms << "\n"
+         << "yaw_error_peak_rad_s=" << summary.peak_yaw_error << "\n"
+         << "qp_most_iterations=" << summary.most_iterations << "\n"
+         << "qp_not_converged=" << summary.not_optimal << "\n"
+         << "slip_peak=" << summary.peak_slip << "\n"
+         << "slip_reducing_steps=" << reducing.load() << "\n";
+    if (!file) {
+      spdlog::error("--summary {}: couldn't write it", o.summary_file);
+    }
   }
   reader.stop();
   return 0;
