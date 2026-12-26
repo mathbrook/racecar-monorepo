@@ -16,7 +16,10 @@ drawn (tq #507) from project-local libraries built from the datasheets
 tq #510) except the CM5's hold-up controller and the Orin's buck-boost ([Rails](#rails)),
 the BSPD (`03_BSPD`, tq #514), the CAN buses (`07_CAN`, tq #515), the MCU's analog and
 digital inputs (`05_MCU_Analog`) and the safety outputs with the watchdog
-(`06_Safety_Outputs`, tq #516); the module, network and connector sheets are empty. The KiCad sheets are the
+(`06_Safety_Outputs`, tq #516), and the two module sheets (`08_CM5`, `09_Orin`, tq #517:
+[The CM5 domain](#the-cm5-domain-08_cm5), [The Orin domain](#the-orin-domain-09_orin)), with
+the Orin's buck-boost but the CM5's hold-up controller still a placeholder; the network and
+connector sheets are empty. The KiCad sheets are the
 reference until the Altium sheets catch up, then they go.
 
 ## Contents
@@ -32,6 +35,8 @@ reference until the Altium sheets catch up, then they go.
 - [The MCU's analog and digital inputs](#the-mcus-analog-and-digital-inputs)
 - [Safety outputs and the watchdog](#safety-outputs-and-the-watchdog)
 - [The front node interface](#the-front-node-interface)
+- [The CM5 domain (08_CM5)](#the-cm5-domain-08_cm5)
+- [The Orin domain (09_Orin)](#the-orin-domain-09_orin)
 - [Interfaces](#interfaces)
 - [Power](#power)
 - [Connectors](#connectors)
@@ -104,6 +109,13 @@ The user (binding):
 | 2026-12-26 | `STEER_EN` is driven from `ACT_PWR` (DT.2.1); the DV relay coil, the DSSI and the alert stay on `LV_PROT` (DO.2.3.1a: the DV relay closes in Manual Mode with the DSMS off; the DSSI shows Emergency after the RES opens `ACT_PWR`) | `STEER_EN` supply unspecified |
 | 2026-12-26 | MCU pins: `LV_FAULT` PG2, `WDT_ARM` PG3, `SAFE_EN_RB` PG4, `HS_DIAG_EN`/`HS_SEH`/`HS_SEL` PG5-PG7, `HS_FAULT` PG8, `HS_CS_1-4` PA6, PA7, PB1, PC5 (ADC12); 15 spare pins left | `LV_FAULT` unassigned; 26 spare |
 | 2026-12-26 | Where 04_MCU's port already carries the interface's name, the connector-side net adds `_EXT` (`DV_RELAY_COIL_EXT`, `DSMS_SENSE_EXT`, ...); analog connector nets keep the interface names (`APPS1`) | the MCU pin and the connector shared the interface's name |
+| 2026-12-26 | 08_CM5: CM5 on 2 x DF40C-100DS-0.4V(51) (1.5 mm stack; Amphenol 10164227-1001A1RLF is the CM5 datasheet's equivalent), GPIO bank at 3.3 V; logger NVMe on an M.2 key M socket (TE 1-2199230-6) with `3V3_NVME_CM5` from the hold-up bus (LM61460-Q1, enabled by the CM5's `PCIE_PWR_EN`); DAQ CAN FD on a TCAN4550-Q1 on SPI0 (VSUP 25.1 V from the hold-up bus, as 07); the MCU's SPI1 link with MISO through an SN74LVC2G17-Q1 (Ioff) on the CM5's 3.3 V | "CAN FD controller (SPI)", "NVMe, PCIe x1", no parts |
+| 2026-12-26 | The MCU's CM5 lines: `CM5_RUN` (open drain) holds `PMIC_Enable` low, `CM5_SHUTDOWN_REQ` (open drain) pulses `PWR_Button` (the OS shuts down); `CM5_HEARTBEAT` on GPIO17 | "run and shutdown request" |
+| 2026-12-26 | Time: the VectorNav's UART2 on the CM5's UART2 (GPIO4/5), its PPS on GPIO6 (pps-gpio); `LIDAR_SYNC` from the CM5 PHY's IEEE 1588 `SYNC_OUT` | IF-48, IF-53, IF-54 unassigned |
+| 2026-12-26 | 09_Orin: `VIN_ORIN` 12 V 6 A from an LM5176-Q1 at 300 kHz (4.7 µH SRP1265A, 10 mΩ WSL2512, 4 x NVMFS6H836NL, 10 x 22 µF out), TI's SNVSB46B 8.2 example re-run for 8-34.2 V in | "4-switch buck-boost to 12 V", no values |
+| 2026-12-26 | The Orin's control: `POWER_EN` = the LM5176's PGOOD AND not `SHUTDOWN_REQ*` (91k/47k from `VIN_ORIN`, two BAT54 to either low); the MCU's `ORIN_SYS_RESET` pulls `SYS_RESET*` through a 2V7002L, `ORIN_SHUTDOWN_REQ` presses `SLEEP/WAKE*` (the power key) through another; `FORCE_RECOVERY*` from a debug-connector button; heartbeat on `PCIE1_RST*` (3.3 V, used as a GPIO) | "power, reset" lines, no circuit |
+| 2026-12-26 | The Orin's carrier rails: `3V3_ORIN` (LM61460-Q1, NVMe and I/O, enabled by `SYS_RESET*` per DS-10712 2.6.1) and `5V_ORIN` (TPS7B8150-Q1, the CAN transceiver's VCC and the `SLEEP/WAKE*` pull-up); NVMe x4 on PCIe C4 with 220 nF on the TX lanes; its DAQ transceiver a TCAN1044AV-Q1 | `3V3_ORIN`, `3V3_NVME_ORIN`, `1V8_ORIN` |
+| 2026-12-26 | CM5 hold-up: D801 (NRVBS3100T3G, `LV_PROT` to `HOLDUP_CM5`) is a marked placeholder until the LTC3350's datasheet arrives; the bank stays 2 x 10 F 2.7 V in series | `HOLDUP_CM5` without a source |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -727,6 +739,67 @@ The front node's internals are tq #459. What this board gives it:
 - The analog pedal inputs on this board (IF-3 to IF-9) stay as a **fallback group**, fitted
   only if the front node is not used, with both sensor supplies and their ADC channels.
 
+## The CM5 domain (08_CM5)
+
+Drawn on `altium/08_CM5` (tq #517) from the CM5 datasheet (RP-008180-DS, pin table Table 4
+p. 17-22, power 3, mechanical 4.1). Everything here is switched by the MCU (`EN_CM5` on
+02_Rails) and runs from `HOLDUP_CM5`, so it all outlives an LV loss.
+
+| Block | Parts | Why |
+|---|---|---|
+| Module | U801 Raspberry Pi CM5, a 5-part symbol (power, ground, Ethernet/USB/PCIe, GPIO and control, video) on footprint `RPI_CM5_2xDF40C-100DS`: two Hirose DF40C-100DS-0.4V(51) receptacles, 1.5 mm stack | The pad pattern is the DF40 catalogue's recommended layout (0.2 mm lands on a 0.4 mm pitch, rows 3.78 mm outer / 2.38 mm inner); the two connectors' places are the CM5's (Figure 4: 21.5 mm and 3 mm from the M2.5 holes) cross-checked against the CM4IO board's KiCad footprint (the CM5 is a drop-in for CM4 carriers): pads 1-100 and 101-200 as the pinout, the holes 48 x 33 mm. The CM5 datasheet names the Amphenol 10164227-1001A1RLF (1.5 mm stack) and -1004A1RLF (4.0 mm); the DF40C-100DS-0.4V(51) is its Hirose equivalent. 1.5 mm keeps the module low for vibration; the four M2.5 standoffs go in at layout |
+| Supplies | 6 x `5V` to `5V_CM5` (2 x 22 µF + 100 nF at the connector); `GPIO_VREF` to `3V3_CM5`; `CM5_3.3V` out as `3V3_CM5`; `CM5_1.8V`, `VBAT` not used | GPIO_VREF sets the GPIO bank to 3.3 V, the MCU's level. No RTC cell: time comes from PTP and the VectorNav |
+| MCU links | `CM5_RUN` -> 1k -> `PMIC_Enable`; `CM5_SHUTDOWN_REQ` -> 1k -> `PWR_Button`; GPIO17 -> 1k -> `CM5_HEARTBEAT`; SPI1 (GPIO21 SCK, GPIO20 MOSI, GPIO18 CE0) -> 33R -> `CM5_SPI_*`; `CM5_SPI_MISO` -> U805 SN74LVC2G17-Q1 -> GPIO19 | The MCU drives `CM5_RUN` and `CM5_SHUTDOWN_REQ` open drain: low holds the PMIC off; a low pulse on `PWR_Button` makes the OS shut down (RP-008180-DS Table 3), more than 5 s forces it off. Open drain means no MCU pin drives the unpowered CM5 (P-10). The CM5 is the SPI master; the MCU's MISO goes through an Ioff buffer on `3V3_CM5`, so with the CM5 off the MCU sees a high-impedance input |
+| Logger NVMe | J801 TE 1-2199230-6, M.2 key M, 4.2 mm (2230/2242 cards; the standoff at layout), PCIe Gen 2 x1 | The CM5 has the TX AC caps on the module, the card has its own (RP-008180-DS 2.3). M.2 pins are named from the card: the CM5's `PCIe_TX` goes to PERp0/n0 (49/47), its RX from PETp0/n0 (43/41) (the SSD pin tables say so, UD info and Swissbit); `PCIe_CLK`, `PCIe_CLK_nREQ`, `PCIe_nRST` connected as required (2.3.2); `PCIE_nWAKE` not used (no software support) |
+| `3V3_NVME_CM5` | U802 LM61460-Q1 from `HOLDUP_CM5`, 400 kHz (RT 33.2k), 4.7 µH SRP1265A, 100k/43.2k, CFF 22 pF, 6 x 22 µF out, 2 x 4.7 µF 50 V + 2 x 100 nF in | TI's 3.3 V/400 kHz BOM (SNVSB70F Table 10-5). Enabled by the CM5's `PCIE_PWR_EN`, 100k pull-down: off while the CM5 is off or in reset. 6 A for a drive that peaks near 2.5 A; the same part as `5V_CM5` |
+| DAQ CAN | U803 TCAN4550-Q1 on SPI0 (GPIO8-11, INT GPIO25 with 10k to `3V3_CM5`, RST GPIO24 with 10k down), Y801 40 MHz with 68R and 2 x 10 pF, VIO `3V3_CM5`; U804 TPS7B4253-Q1 makes its VSUP, 25.1 V (40.2k/10.0k, ADJ on `5V_CM5`) | The same controller and pre-regulator as 07's U704/U705 (one Linux driver, `tcan4x5x`), in the CM5's domain (P-11): with `5V_CM5` off, VSUP is 0 and the bus pins are high impedance. Its `CANH/CANL` join `CAN_DAQ_H/L` |
+| Ethernet and time | `Ethernet_Pair0-3` to `ETH_CM5_TRD0-3_P/N` (10_Ethernet); `Ethernet_SYNC_OUT` -> 33R -> `LIDAR_SYNC` (IF-48); `VN_UART2_TX/RX` on GPIO4/5 (UART2, 100R); `VN_SYNC_OUT` -> 1k -> GPIO6 (pps-gpio) | The CM5's own PHY (BCM54210PE, IEEE 1588) gives the switch an MDI port; its SYNC_OUT is the PTP-disciplined pulse for the OS1 (Q5) |
+| USB and debug | `USB_P/N` (USB 2.0, rpiboot) to `USB_CM5_BOOT_P/N`; `USB3-0-DP/DM` to `USB_TELEMETRY_P/N`, `VBUS_EN` to `USB_TELEMETRY_VBUS_EN` (the switch on 12_Connectors); `nRPIBOOT` -> 100R -> `CM5_NRPIBOOT` (a jumper on the debug connector); GPIO14/15 -> 100R -> `UART_CM5_CONSOLE_TX/RX` | R-36 |
+| Hold-up | D801 placeholder, TP803 ([The CM5's hold-up](#the-cm5s-hold-up-q13)) | |
+
+## The Orin domain (09_Orin)
+
+Drawn on `altium/09_Orin` (tq #517) from the Jetson Orin NX data sheet: the public copy is
+DS-10712-001 **v0.1** (preliminary, October 2021; the current v1.7 and the design guide
+DG-10931-001 need an NVIDIA login or block scripts), pin list p. 33-35, power and sequencing
+2.0-2.7. Items the design guide decides are marked "verify" below.
+
+| Block | Parts | Why |
+|---|---|---|
+| Module | U901 Jetson Orin NX, a 5-part symbol (power and control, ground, PCIe/USB/GbE, CAN/UART/I2C/GPIO, CSI/camera) checked against the DS pin list (Orin NX function names) | The 260-pin SO-DIMM socket's footprint is **not built**: TE's DDR4 SO-DIMM drawings (2309409-x, 5.2 mm; 2309413-x, 9.2 mm) refuse scripted downloads and the application spec (114-115015) defers the land pattern to them. U901 has no footprint until one is downloaded in a browser |
+| `VIN_ORIN` | U902 LM5176-Q1 4-switch buck-boost from `LV_PROT`, 12.0 V, 6 A ([below](#the-orins-buck-boost-u902)) | The module takes 5-20 V on `VDD_IN` (DS Table 21; `MODULE_ID` floats on 20 V modules: **verify the module bought is one**); 12 V rides through cranking dips and keeps the module's current low |
+| Power and reset | `POWER_EN` = U902 PGOOD (`ORIN_PG`) AND `SHUTDOWN_REQ*`: R 91k from `VIN_ORIN` / 47k (with the module's 100k pull-down, 3.1 V), D901/D902 BAT54H to either low (0.4 V), 10 nF. `SYS_RESET*`: Q905 2V7002L from `ORIN_SYS_RESET` (1k, 100k down). `SLEEP/WAKE*`: Q906 from `ORIN_SHUTDOWN_REQ`, 10k to `5V_ORIN`. `FORCE_RECOVERY*` -> 100R -> `ORIN_FORCE_RECOVERY_N` (button to GND on the debug connector). `PCIE1_RST*` (3.3 V, 4.7k up on the module, as a GPIO) -> 10k -> `ORIN_HEARTBEAT` | DS 2.6-2.7: the carrier asserts `POWER_EN` only once `VDD_IN` is good, and drops it as soon as the module asserts `SHUTDOWN_REQ*` (open drain to `VDD_IN`): the diode AND does both without the MCU. The MCU's shutdown request is a press of the power key (`SLEEP/WAKE*`, a 5 V input): the OS shuts down, asserts `SHUTDOWN_REQ*`, `POWER_EN` falls, the module asserts `SYS_RESET*`; the MCU then drops `EN_ORIN` (or after its time-out). To start again the MCU cycles `EN_ORIN` (P-8). The MCU's lines reach the module only through FET gates and 10k (P-10). **Verify** `POWER_EN`'s VIH (3.1 V here) and the force-recovery strap's pull-up against DG-10931 |
+| Carrier rails | `3V3_ORIN` U903 LM61460-Q1 from `VIN_ORIN` (as U802), EN = `SYS_RESET*`; `5V_ORIN` U904 TPS7B8150-Q1 | DS 2.6.1: carrier supplies come up after `SYS_RESET*` goes high, and no I/O may be above 0.5 V before; `SYS_RESET*` (1.8 V) is over the LM61460's 1.33 V EN threshold. At shutdown the 3.3 V I/O must be under 0.5 V 1.5 ms after `SYS_RESET*` (2.6.2): `3V3_ORIN` has no active discharge, so **check its fall time at bring-up** (add a discharge FET if the NVMe's load doesn't do it) |
+| NVMe | J902 TE 1-2199230-6, PCIe C4 (`PCIE0`) x4, `PCIE0_TX0-3` -> C 220 nF 0402 -> PERp/n0-3, PETp/n0-3 -> `PCIE0_RX0-3`; REFCLK, CLKREQ*, RST* (3.3 V open drain, pulled up on the module) | Host TX caps on the carrier as for any PCIe link to a connector; **verify** against DG-10931 that the module doesn't carry them already. `PCIE_WAKE*` not used |
+| DAQ CAN | U905 TCAN1044AV-Q1, VCC `5V_ORIN`, VIO `3V3_ORIN`, STB low | The Orin's own CAN (3.3 V pins), in its domain (P-11) |
+| Interfaces | `GBE_MDI0-3` to `ETH_ORIN_TRD0-3_P/N` (10_Ethernet); `USB0_D_P/N` to `USB_ORIN_RECOVERY_P/N` (the recovery port); `UART2` to `UART_ORIN_CONSOLE_TX/RX` (**1.8 V**: the debug adapter must be 1.8 V); CSI0-3 to `ORIN_CSI*` ports, `CAM_I2C_SCL/SDA` (3.3 V, 1.5k up on the module) to `GMSL_I2C_*`, `CAM0_PWDN` to `GMSL_PWDN` (11_GMSL2) | R-30, R-36 |
+
+### The Orin's buck-boost (U902)
+
+TI's application example (SNVSB46B 8.2: 6-50 V to 12 V, 6 A, 300 kHz) re-run for this input,
+8-34.2 V (UVLO to the clamp), 12 V, 6 A (72 W, against about 57 W at the Orin's 40 W MAXN
+plus its NVMe, rails and the camera):
+
+| Item | Equation (SNVSB46B) | Value |
+|---|---|---|
+| Frequency | RT (Eq. 5) | 27.4k: 300 kHz |
+| Output | 0.8 V x (1 + RFB2/RFB1) (Eq. 12) | 280k/20.0k: 12.0 V |
+| Inductor | Lbuck = (34.2 - 12) x 12 / (0.4 x 6 x 300k x 34.2) = 10.8 µH; Lboost = 8² x 4 / (0.3 x 6 x 300k x 144) = 3.3 µH (Eq. 13, 14) | 4.7 µH (as TI, keeps the RHP zero high): ripple 5.5 A at 34.2 V, 1.9 A at 8 V; IL(max) = 12 x 6 / (0.9 x 8) = 10.0 A, peak 10.9 A (Eq. 15, 16). SRP1265A-4R7M: Isat 28 A, Irms 13.5 A, DCR 8.4 mΩ max |
+| Sense resistor | 120 mV / 10.9 A = 11 mΩ (boost), 80 mV / 6 A = 13 mΩ (buck) (Eq. 23, 24) | 10 mΩ WSL2512 (1 W): current limit 12 A peak in boost, 8 + 5.5 = 13.5 A in buck at 34.2 V (Eq. 17, 18), under the inductor's Isat; 0.48 W worst case (Eq. 25); CS/CSG through 10R with 1 nF |
+| Slope | gm x L / (Rs x Acs) = 2 µS x 4.7 µH / (10 mΩ x 5) = 188 pF (Eq. 26) | 180 pF C0G |
+| Soft start | Css x 0.8 V / 5 µA | 100 nF: 16 ms |
+| Mode, dither | MODE 93.1k (CCM, hiccup on); DITH to AGND | dither off (EMI: revisit with a DITH cap) |
+| Output caps | ripple IOUT x (1 - Vin/Vout) / (C x f) | 10 x 22 µF 25 V X7R 1210 (~110 µF at 12 V): 61 mV at 8 V in; RMS 6 x sqrt(12/8 - 1) = 4.2 A shared by ten |
+| Input caps | IOUT/2 = 3 A RMS at D = 0.5 | 5 x 4.7 µF 50 V X7R 1210 + 100 nF |
+| Compensation | fRHP = 2 Ω x (1 - 0.33)² / (2π x 4.7 µH) = 30 kHz; fbw = 6 kHz (< fRHP/3, < fsw/20); Rc1 = (2π x 6k / 1.31 mS) x 15 x (5 x 10 mΩ x 110 µF) / 0.667 = 3.56k; fzc = 1.5 x fp(boost) = 1.5 x 2 / (2π x 2 Ω x 110 µF) = 2.2 kHz; Cc1 = 1 / (2π x 2.2k x 3.57k) = 20 nF; Cc2 at 60 kHz = 740 pF (Eq. 38-46) | 3.57k, 22 nF, 680 pF; tune on the bench (load step 1-5 A at 9, 12, 32 V) |
+| BIAS, VCC | BIAS from `VIN_ORIN` (12 V > 8 V switch-over): VCC from the output, less loss at 32 V in | VCC 1 µF, BOOT1/2 100 nF |
+| FETs | NVMFS6H836NL (80 V, 6.2 mΩ at 10 V, AEC-Q101, RθJA 40.7 °C/W on 650 mm²) for all four (Q901-Q904): the input pair sees 34.2 V plus ringing, the output pair 12 V | Worst losses (Rds 9.3 mΩ hot, tr + tf ~30 ns): QH1 at 32 V buck 0.13 W conduction + 0.86 W switching = 1.0 W, Tj 126 °C at 85 °C; QL2 at 8 V boost 0.25 + 0.49 = 0.74 W; QH1 at 8 V 0.75 W; QH2 0.5 W; QL1 0.21 W. All under 175 °C with the datasheet's copper; the layout gives each FET its own pour |
+| Controller | gate drive ~2 x 26 nC x 300 kHz x 12 V = 0.19 W, RθJA 32.6 °C/W | +6 °C |
+
+Efficiency about 93 % at 12 V in and full load (losses ~4.5 W at 8 V in: FETs 2.2 W,
+inductor 0.84 W, sense resistor 0.48 W, controller 0.2 W). `LV_PROT` current at 9 V and
+57 W: 6.8 A.
+
 ## Interfaces
 
 Every signal that leaves the board. Direction is the board's. "Domain" is who owns it.
@@ -973,13 +1046,15 @@ are the design maxima; thermals at 85 °C ambient.
 | network | `3V3_NET` | `LV_PROT` | LMR36015-Q1, 400 kHz, 10 µH, 4 x 22 µF | the switch, the PHYs | 1.5 A; `EN_NET` (100k pull-down, P-3), PG to `PG_NET` | 02 |
 | network | `1V1_NET` | buck | | the switch's core | with the switch (Ethernet sheet) | |
 | network | `LIDAR_PWR` | eFuse from `LV_PROT` | | the OS1 (IF-47) | ~3 A at 9 V; with the Ethernet sheet: TPS16630 (60 V 6 A) is held by the pin-table check, TPS48110-Q1 with an external FET is the automotive alternative | |
-| CM5 | `HOLDUP_CM5` | `LV_PROT` | hold-up controller, 2 x 10 F | `5V_CM5`'s buck, `VIN_MCU` | Q13; **not drawn**: LTC3350 class, its datasheet couldn't be fetched (analog.com unreachable). Until then the net has no source | |
+| CM5 | `HOLDUP_CM5` | `LV_PROT` | hold-up controller, 2 x 10 F | `5V_CM5`'s buck, `3V3_NVME_CM5`'s buck, `CM5_DAQ_VSUP`, `VIN_MCU` | Q13; **placeholder**: D801 NRVBS3100T3G from `LV_PROT` until the LTC3350 is drawn (its datasheet is pending; [The CM5's hold-up](#the-cm5s-hold-up-q13)) | 08 |
 | CM5 | `5V_CM5` | `HOLDUP_CM5` | LM61460-Q1, 400 kHz, 4.7 µH (SRP1265A), 6 x 22 µF | the CM5, its USB VBUS | 6 A; `EN_CM5` (100k pull-down), PGOOD to `PG_CM5`; 3.4 A peak | 02 |
-| CM5 | `3V3_NVME_CM5` | buck | | the logger's NVMe | with the CM5 sheet | |
-| Orin | `VIN_ORIN` | `LV_PROT` | LM5176-Q1 4-switch buck-boost to 12 V, 4 x NVMFS6H836NL | the Orin NX module (5-20 V input) | **not drawn**: footprint built, symbol held by the pin-table check; `EN_ORIN`, `PG_ORIN` wait for it | |
-| Orin | `3V3_ORIN` | buck | | carrier I/O | with the Orin sheet | |
-| Orin | `1V8_ORIN` | LDO | | the deserializer's I/O, CSI | | |
-| Orin | `3V3_NVME_ORIN` | buck | | the Orin's NVMe | | |
+| CM5 | `3V3_NVME_CM5` | `HOLDUP_CM5` | LM61460-Q1 (U802), 400 kHz, 4.7 µH, 6 x 22 µF, 100k/43.2k | the logger's NVMe (J801) | `EN` from the CM5's `PCIE_PWR_EN` (100k pull-down); on the hold-up bus so the NVMe outlives an LV loss | 08 |
+| CM5 | `3V3_CM5` | the CM5 | CM5's own regulator (600 mA) | the TCAN4550's VIO, U805, pull-ups, `GPIO_VREF` | rises after `PMIC_Enable` | 08 |
+| CM5 | `CM5_DAQ_VSUP` | `HOLDUP_CM5` | TPS7B4253-Q1 (U804) tracking 5 x `5V_CM5` | the CM5's TCAN4550 VSUP | 25.1 V, as U705 on 07; 0 V with the CM5 domain off | 08 |
+| Orin | `VIN_ORIN` | `LV_PROT` | LM5176-Q1 (U902) 4-switch buck-boost to 12 V, 6 A, 4 x NVMFS6H836NL ([The Orin domain](#the-orin-domain-09_orin)) | the Orin NX module (5-20 V input), `3V3_ORIN`, `5V_ORIN`, the GMSL2 rails | `EN_ORIN` (10k, 100k pull-down), PGOOD to `PG_ORIN` (10k to `3V3_MCU`, 1k series) | 09 |
+| Orin | `3V3_ORIN` | `VIN_ORIN` | LM61460-Q1 (U903), 400 kHz, 4.7 µH, 6 x 22 µF | the Orin's NVMe (J902), the CAN transceiver's VIO | on when the module releases `SYS_RESET*` (DS-10712 2.6.1); also replaces `3V3_NVME_ORIN` | 09 |
+| Orin | `5V_ORIN` | `VIN_ORIN` | TPS7B8150-Q1 (U904) | U905's VCC, the `SLEEP/WAKE*` pull-up | ~75 mA: 0.5 W at 12 V, Tj +32 °C | 09 |
+| Orin | `1V8_ORIN` | LDO | | the deserializer's I/O, if it needs one | the module's I/O needs none (DS-10712 2.4: "no I/O voltage is required"); with 11_GMSL2 | |
 | Orin | `1V2_GMSL` | buck/LDO | | the deserializer's core | value per the part chosen | |
 | Orin | `POC_CAM` | buck, eFuse per link | | the camera, over the coax | voltage per the camera | |
 
@@ -995,16 +1070,38 @@ Keystone 5019 test point.
 ### The CM5's hold-up (Q13)
 
 Sized from the CM5 domain's peak in the budget below: the CM5 12 W, the logger's NVMe 5 W,
-its CAN 0.25 W, about 17 W. One second of that, through an 85% boost, is 20 J; with 2x margin
+its CAN about 0.5 W (the TCAN4550's VSUP through U804, linear), about 17.5 W. One second of
+that, through an 85% boost, is 20.6 J; with 2x margin
 (the cells' end-of-life capacitance and ESR) 40 J. A two-cell stack (5.4 V rated, charged to
 5.0 V) feeding a boost that works down to 1 V gives ½C(5.0² - 1.0²) = 12·C joules, so
-C ≥ 3.3 F: **two 10 F, 2.7 V cells in series** (5 F, 60 J; about 2.5 s at 17 W). A hold-up
+C ≥ 3.4 F: **two 10 F, 2.7 V cells in series** (5 F, 60 J; about 2.9 s at 17.5 W through
+the 85 % boost: 60 x 0.85 / 17.5). A hold-up
 controller (charger, cell balancing, ideal diode, boost) of the LTC3350 class does it; the
 charge current is limited so start-up isn't a second peak on the LV budget. The MCU sees
 LV loss on `LV_SENSE` (and U101's `LV_FAULT`), asserts `CM5_SHUTDOWN_REQ` at once, and cuts
 the CM5 domain after the CM5 reports it has unmounted, or after 2 s; it can, because
 `VIN_MCU` is fed from the hold-up bus too (D202), so the MCU outlives the LV loss. The Orin gets no
 hold-up: its root is on NVMe with a journalling filesystem, and recordings live on the CM5.
+
+What the LTC3350 (or its class) must do, for when its datasheet arrives (tq #517 left
+`HOLDUP_CM5` fed by D801, an NRVBS3100T3G from `LV_PROT`, inside a marked box on 08_CM5, so
+the board works without hold-up meanwhile):
+
+- **Input ideal diode** from `LV_PROT` onto `HOLDUP_CM5` (9-32 V, 34.2 V clamp), with
+  reverse blocking so the stack never back-feeds `LV_PROT`; it replaces D801.
+- **Charger**: charge the two-cell stack to 5.0 V (2.5 V a cell, below the 2.7 V rating for
+  life at 85 °C) from `LV_PROT`, current limited to about 1 A (the stack fills in about 25 s;
+  the charge is the 5 W "hold-up charging" line in the budget, not a start-up peak).
+- **Cell balancing** of the two cells, and stack and cell overvoltage protection.
+- **Backup**: on a power-fail input (`LV_PROT` falling below about 8.5 V, under the 9 V
+  minimum and above U101's 8.0 V UVLO) run its synchronous converter as a boost from the stack
+  onto `HOLDUP_CM5`, at least 6.5 V out (the LM61460-Q1s and U804 run from it; the MCU's
+  `VIN_MCU` leg through D202 needs ~5.5 V), at 17.5 W, down to a 1.0 V stack: 17.5 W out of
+  1.0 V is 20.6 A in, so the controller's FETs and sense resistor are sized for that, or the
+  floor is raised (at 1.5 V the bank gives 0.5 x 5 x (25 - 2.25) = 57 J, about the same).
+- **Status to the MCU**: power-fail and charge-done (open drain, pulled up to `3V3_MCU`), and
+  if it has one, its I2C telemetry (capacitance and ESR measurement for end-of-life) to the
+  CM5.
 
 ### Sequencing
 
@@ -1042,11 +1139,12 @@ Each figure is marked **datasheet** (the vendor's published number) or **estimat
 | VectorNav (VN-300 class) | MCU | 1.5 W | 2 W | estimate |
 | Ethernet switch and PHYs | network | 1.5 W | 2.5 W | estimate |
 | Ouster OS1 | network | 18 W | 28 W | estimate (Ouster publishes 14-20 W typical; check the start-up peak) |
-| CM5 | CM5 | 5 W | 12 W | estimate (Raspberry Pi specifies a 5 V 5 A supply for the CM5's carrier) |
-| Logger NVMe | CM5 | 2 W | 5 W | estimate |
+| CM5 | CM5 | 4.5 W | 12 W | datasheet: RP-008180-DS 3.3, ~900 mA typical operating at 5 V (400 mA idle); peak an estimate (the carrier supply is specified for 5 A) |
+| Logger NVMe | CM5 | 2 W | 5 W | estimate (an M.2 2242 Gen 2 x1 drive; through U802 at ~90 %) |
 | Hold-up charging | CM5 | 0 W | 5 W | estimate, at start-up only (charge current limited) |
 | Orin NX 16GB | Orin | 25 W | 40 W | datasheet power modes: 10, 15, 25 W, and 40 W MAXN Super on JetPack 6.2 (verify for the module bought) |
-| Orin NVMe | Orin | 3 W | 7 W | estimate |
+| Orin NVMe | Orin | 3 W | 7 W | estimate (Gen 4 x4 2242; through U903) |
+| Orin buck-boost losses (U902, ~93 %) | Orin | 2.5 W | 4.5 W | design: FET, inductor and sense-resistor losses below ([The Orin domain](#the-orin-domain-09_orin)); part of the conversion line below |
 | GMSL2 deserializer | Orin | 1 W | 1.5 W | estimate |
 | Camera over coax (ZED X class) | Orin | 3 W | 5 W | estimate |
 | Conversion losses (~88%) | all | 7.8 W | 15 W | estimate |
@@ -1213,3 +1311,10 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   1.69 V). Recommend: set it from the brake design as the line pressure of a firm stop
   below lock-up (both axles lock at 1.3 g), with margin over the 20 bar the VCU holds in
   driverless, and fix the sensor's part and range with it (Q16).
+- **Q19. The Orin's documents and socket.** NVIDIA's current Orin NX data sheet (v1.7) and
+  its design guide (DG-10931-001) need a login or refuse scripts, and TE's DDR4 SO-DIMM
+  socket drawings refuse them too. 09_Orin follows the public preliminary data sheet (v0.1)
+  and marks what the design guide decides ("verify": `POWER_EN`'s VIH, the force-recovery
+  pull-up, the PCIe TX caps, the 3.3 V fall time). Recommend: download DG-10931 and the
+  2309409-2 (5.2 mm) customer drawing in a browser into `altium/datasheets/`, then build
+  U901's footprint and close the "verify" items.

@@ -1,7 +1,7 @@
 # Datasheets used for the vehicle computer's Altium libraries
 
 The PDFs live next to this file on the desktop working copy and stay out of Git
-(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN; tq #516, MCU analog and safety outputs). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
+(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN; tq #516, MCU analog and safety outputs; tq #517, the CM5 and Orin sheets). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
 
 | File | Part / topic | Document, revision | URL |
 |---|---|---|---|
@@ -23,13 +23,13 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | TPS1H200A-Q1.pdf | 40 V smart high-side switch, FRONT_PWR and VN_PWR (U102, U103); DGN0008K land pattern p. 28 | TI SLVSEE0E, May 2026 | https://www.ti.com/lit/ds/symlink/tps1h200a-q1.pdf |
 | TPS1663.pdf | 60 V 6 A eFuse considered for LIDAR_PWR (not used yet: its symbol is held by the pin-table check) | TI SLVSET9G, April 2026 | https://www.ti.com/lit/ds/symlink/tps1663.pdf |
 | LM61460-Q1.pdf | 36 V 6 A buck, 5V_CM5 (U207); RJR0014A land pattern p. 56; component table p. 31 | TI SNVSB70F, June 2021 | https://www.ti.com/lit/ds/symlink/lm61460-q1.pdf |
-| LM5176-Q1.pdf | 55 V 4-switch buck-boost controller for VIN_ORIN (footprint built, PWP0028V p. 39; symbol held by the pin-table check) | TI SNVSB46B, August 2021 | https://www.ti.com/lit/ds/symlink/lm5176-q1.pdf |
-| NVMFS6H836NL.pdf | 80 V N-MOSFET, AEC-Q101, DFN5 5x6 (Q101, Q102; LM5176 power stage); soldering footprint p. 6 | onsemi NVMFS6H836NL/D Rev. 1, May 2022 (case 488AA issue N) | https://www.onsemi.com/download/data-sheet/pdf/nvmfs6h836nl-d.pdf |
+| LM5176-Q1.pdf | 55 V 4-switch buck-boost controller for VIN_ORIN (U902, 09_Orin): PWP0028V land pattern p. 39; design procedure 8.2 (Eq. 11-46) | TI SNVSB46B, August 2021 | https://www.ti.com/lit/ds/symlink/lm5176-q1.pdf |
+| NVMFS6H836NL.pdf | 80 V N-MOSFET, AEC-Q101, DFN5 5x6 (Q101, Q102; Q901-Q904, the LM5176 power stage); soldering footprint p. 6 | onsemi NVMFS6H836NL/D Rev. 1, May 2022 (case 488AA issue N) | https://www.onsemi.com/download/data-sheet/pdf/nvmfs6h836nl-d.pdf |
 | Bourns_SMBJ.pdf | TVS SMBJ40A, SMBJ28A (input, back to back), SMBJ36A (ACT_IN); recommended footprint p. 3 | Bourns SMBJ, REV. 09/20 | https://www.bourns.com/docs/Product-Datasheets/smbj.pdf |
 | MBRS3100.pdf | NRVBS3100T3G Schottky 100 V 3 A, AEC-Q101 (D104, D201, D202); SMC footprint p. 4 | onsemi MBRS3100T3/D Rev. 8, July 2023 | https://www.onsemi.com/download/data-sheet/pdf/mbrs3100t3-d.pdf |
 | Bourns_SRP6060FA.pdf | inductors 15 uH (L201), 10 uH (L202), AEC-Q200; recommended layout p. 1 | Bourns SRP6060FA, REV. 06/24 | https://www.bourns.com/docs/Product-Datasheets/SRP6060FA.pdf |
 | Bourns_SRP1265A.pdf | inductor 4.7 uH (L203), AEC-Q200; recommended layout p. 1 | Bourns SRP1265A, REV. 06/24 | https://www.bourns.com/docs/Product-Datasheets/SRP1265A.pdf |
-| Vishay_WSL.pdf | WSL2512 1 mOhm current sense (R101); solder pads p. 2 | Vishay document 30100, revision 20-Nov-2026 | https://www.vishay.com/docs/30100/wsl.pdf |
+| Vishay_WSL.pdf | WSL2512 current sense: 1 mOhm (R101) and 10 mOhm (U902 sense, 0.007-0.5 ohm row: a 1.65, b 3.68, l 4.06); solder pads p. 2 | Vishay document 30100, revision 20-Nov-2026 | https://www.vishay.com/docs/30100/wsl.pdf |
 | Keystone_TP.pdf | test points, Cat. No. 5019 (TP1xx, TP2xx); pad layout | Keystone catalog p. 55 | https://www.keyelco.com/userAssets/file/M65p55.pdf |
 | Murata_GRM21BR71H105KA12.pdf | 0805 chip outline and reflow land (CAPC2012_MURATA), p. 26 | Murata GRM21BR71H105KA12-01 | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM21BR71H105KA12-01.pdf |
 | Murata_GRM31CR71C106KAC7.pdf | 1206 10 uF 16 V X7R; 1206 land (CAPC3216_MURATA), p. 27 | Murata GRM31CR71C106KAC7-01A | https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM31CR71C106KAC7-01A.pdf |
@@ -55,7 +55,18 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | SN74AHCT08Q-Q1.pdf | quad AND, TTL inputs on 5 V, the safety-enable gates and low-side buffers (U603-U605): pin table p. 3; D (SOIC-14) uses the D0014A land pattern from LM2901B-Q1.pdf p. 34 | TI SGDS021D, February 2024 | https://www.ti.com/lit/ds/symlink/sn74ahct08q-q1.pdf |
 | BAT54SL.pdf | SBAT54SLT1G dual series Schottky, AEC-Q101, the ADC and digital-input clamps (D5xx, D6xx): pins p. 1, VF and IR p. 2, IR vs temperature (Fig. 3); SOT-23 case 318 land pattern from NTR4101P.pdf p. 6 | onsemi BAT54SLT1/D Rev. 18, May 2021 | https://www.onsemi.com/download/data-sheet/pdf/bat54slt1-d.pdf |
 | NCV8406.pdf | NCV8406B self-protected low-side MOSFET, AEC-Q101 (Q601, Q602): ratings and thermal p. 2, current limit p. 3, DPAK case 369C recommended footprint p. 13 | onsemi NCV8406/D Rev. 11, September 2024 | https://www.onsemi.com/download/data-sheet/pdf/ncv8406-d.pdf |
+| RPi_CM5_datasheet.pdf | Raspberry Pi CM5 (U801): pinout Table 4 (p. 17-22, PDF p. 18-23), PCIe 2.3, system control Table 3, power 3, mechanical Figure 4 (connector places, Amphenol 10164227 stacking options) | RP-008180-DS | https://pip.raspberrypi.com/documents/RP-008180-DS-cm5-datasheet.pdf |
+| RPi_CM5IO_datasheet.pdf | CM5 IO board: the M.2 M key socket's use (its schematic appendix is an image) | RP-008182-DS-2 | https://pip-assets.raspberrypi.com/categories/1097-raspberry-pi-compute-module-5-io-board/documents/RP-008182-DS-2-cm5io-datasheet.pdf |
+| Hirose_DF40_catalog.pdf | DF40C-100DS-0.4V(51) receptacle, 1.5 mm stack: recommended PCB layout p. 4 (the CM5 footprint `RPI_CM5_2xDF40C-100DS`; connector places cross-checked against the CM4IO KiCad footprint, https://datasheets.raspberrypi.com/cm4io/CM4IO-KiCAD.zip) | Hirose DF40 catalog, Feb.1.2022 | https://www.farnell.com/datasheets/3689589.pdf |
+| NVIDIA_Jetson_Orin_NX_DS-10712-001_v0.1.pdf | Jetson Orin NX (U901): pin list p. 33-35, power and system pins Table 21, sequencing 2.6, power states 2.7, PCIe/UART/CAN pin types | NVIDIA DS-10712-001 v0.1 (preliminary, October 2021; the public copy) | https://connecttech.com/pdf/jetson_orin_nx_datasheet.pdf |
+| TE_M2_114-115006.pdf | M.2 key M socket TE 1-2199230-6 (J801, J902): Figure 2 recommended PCB layout for 2.25/3.2/4.2 mm, p. 3 | TE application specification 114-115006 Rev. B | https://static.chipdip.ru/lib/784/DOC037784306.pdf |
+| TE_1-2199230-5_M2_KeyM.pdf | TE M.2 key M 4.2 mm family summary (the -6 is the 30 µin gold version) | TE product sheet 1-2199230-5 | https://static.chipdip.ru/lib/784/DOC037784304.pdf |
+| UDinfo_M2P-42DE_M2_2242.pdf | M.2 key M pin assignment (the socket symbol's pin table, p. 19-21) | UD info M2P-42DE spec | https://www.wdlsystems.com/specifications/spec_M2P-42DE.pdf |
+| Swissbit_N3000_M2_2242.pdf | M.2 pin table cross-check: "TX and RX pins are labeled from the SSD view" (p. 11) | Swissbit N3000 Rev. 1.01 | https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/8446/SN3000MB1T92I-2MA2-3GB-STD.pdf |
+| TE_DDR4_SODIMM_114-115015.pdf | DDR4 SO-DIMM 260P socket family (2309407-2309410): application only; the land pattern is in the customer drawings, not fetched | TE 114-115015 Rev A | https://static.chipdip.ru/lib/875/DOC011875344.pdf |
+| onsemi_2N7002L.pdf | 2V7002LT1G N-MOSFET, AEC-Q101 (Q905, Q906): SOT-23 case 318 style 21 (1 G, 2 S, 3 D), VGS(th) 1.0-2.5 V | onsemi 2N7002L/D | https://www.onsemi.com/download/data-sheet/pdf/2n7002l-d.pdf |
 
 Not fetched: Microchip's MCP2518FD datasheet (HTTP 403 to scripts, here and from the desktop, 2026-12-26), so the DAQ controller is the TCAN4550-Q1; TDK's ACT45B choke datasheet (403 too), so the chokes are Coilcraft's.
 Not fetched: the LTC3350 (hold-up controller class named in DESIGN.md, Q13). analog.com timed out from
 here and from the desktop (2026-12-25); the hold-up block waits for its datasheet.
+Not fetched (tq #517): NVIDIA's Jetson Orin NX data sheet v1.7 (Arrow's copy refuses scripts) and the Jetson Orin NX/Nano design guide DG-10931-001 (NVIDIA login; Mouser's copy refuses scripts), so 09_Orin follows the public v0.1 data sheet; TE's SO-DIMM 2309409/2309413 customer drawings (te.com and RS refuse scripts), so the Orin socket's footprint is not built; Murata's 22 µF 25 V 1210 sheet (the VIN_ORIN output caps are given by value).
