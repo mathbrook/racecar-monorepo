@@ -1,7 +1,7 @@
 # Datasheets used for the vehicle computer's Altium libraries
 
-The PDFs live next to this file on the desktop working copy and stay out of Git
-(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN; tq #516, MCU analog and safety outputs; tq #517, the CM5 and Orin sheets; tq #518, the network and camera sheets). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
+The PDFs, the STEP models (`3D/`) and the vendors' archives live next to this file on the desktop
+working copy and stay out of Git (`.gitignore`; the PcbLib embeds the models it uses); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN; tq #516, MCU analog and safety outputs; tq #517, the CM5 and Orin sheets; tq #518, the network and camera sheets). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
 
 | File | Part / topic | Document, revision | URL |
 |---|---|---|---|
@@ -83,6 +83,8 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | Jetson-Orin-NX-Nano-Thermal-AppNote_TDG-11127-001v1.5.pdf | the Orin's thermal design (for the enclosure and heatsink, not used on the schematic) | NVIDIA TDG-11127-001 v1.5 (user download) | https://developer.nvidia.com/embedded/downloads (login) |
 | ENG_CD_2309409_6.pdf | TE DDR4 SO-DIMM 260P socket 2309409-x (5.2 mm): recommended PCB layout and Detail D, sheet 2 (footprint `TE_2309409_SODIMM260_H5.2`) | TE customer drawing 2309409 rev 6 (user download) | https://www.te.com (product 2309409-2) |
 | ENG_SS_114-115015_A2.pdf | TE application specification for the DDR4 SO-DIMM sockets (mating, latch, board thickness) | TE 114-115015 rev A2 (user download) | https://www.te.com |
+| 3D/c-2309409-1-1-3d.stp | TE 2309409-1 SO-DIMM socket STEP model (from ENG_CVM_CVM_2309409-1_1.3d_stp.zip), linked to `TE_2309409_SODIMM260_H5.2` | TE, CREO export 2021-12-09 (user download, tq #519) | https://www.te.com (product 2309409-2, CAD) |
+| 3D/P3767-pcba-envelop_20230310.stp | Jetson Orin NX / Orin Nano module envelope STEP (from Jetson_Orin_NX_Orin_Nano_Module_3D_STEP_Model_20230310.zip; its README: DRAM height raised to the tallest device), not linked yet | NVIDIA, 2023-03-10 (user download) | https://developer.nvidia.com/embedded/downloads (login) |
 
 Web pages cited (not saved): Stereolabs ZED X specifications (https://www.stereolabs.com/docs/products/cameras/zedx/specifications: PoC, 1.46 W at 12 V, 6-30 V), GMSL2 power requirements (https://www.stereolabs.com/docs/products/embedded/zed-link-capture-card/gmsl2/gmsl-2-power-requirements: 12 V on the coax), ZED Link specifications (https://www.stereolabs.com/docs/products/embedded/zed-link-capture-card/gmsl2/specifications: MAX9296A on the Mono, MAX96712 on the Duo and Quad, FAKRA Z).
 

@@ -805,6 +805,13 @@ the datum holes, a 0.25 mm stagger, the key gap 2.50, NPTH Ø1.60 (X) and Ø1.10
 two 3.50 x 4.60 mm hold-down lands 12.00 mm behind the holes, unnumbered), checked side by side
 with footprint_compare_drawing, and linked to U901's symbol (pins and pads match, 260).
 
+3D: TE's STEP model of the socket (`c-2309409-1-1-3d.stp`, from ENG_CVM_CVM_2309409-1_1) is linked
+to the footprint, moved onto its origin; its rotation is not yet checked (no STEP reader on this
+side, and the 3D view doesn't come through the screenshot): look at it in the 3D view before
+layout. NVIDIA's module envelope (`P3767-pcba-envelop_20230310.stp`) is **not linked**: its origin
+and the module's seated height over the socket can't be checked here, and a misplaced body would
+mislead the height DRC. The LTC3350's QFN and the SOD123 carry extruded bodies.
+
 | Block | Parts | Why |
 |---|---|---|
 | Module | U901 Jetson Orin NX, a 5-part symbol (power and control, ground, PCIe/USB/GbE, CAN/UART/I2C/GPIO, CSI/camera) checked against the DS pin list (Orin NX function names; v1.7 re-check above) | Socket TE 2309409-2 (DDR4 SO-DIMM 260P, 5.2 mm); footprint `TE_2309409_SODIMM260_H5.2` from TE's customer drawing (above). The placed U901 picks the footprint up at the next Update From Libraries |

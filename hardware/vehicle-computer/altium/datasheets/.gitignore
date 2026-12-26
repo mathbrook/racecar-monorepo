@@ -1,3 +1,9 @@
 # The PDFs are the vendors'; SOURCES.md says where each came from.
 *.pdf
 *.PDF
+# Vendor files (STEP models, archives) stay on the desktop too; the libraries embed what they use.
+*.zip
+*.stp
+*.step
+*.STEP
+*.xlsm
