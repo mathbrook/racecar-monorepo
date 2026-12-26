@@ -31,9 +31,59 @@ def run(d, fn):
 def test_default_design_is_legal(default):
     res = rules.check(default)
     assert [r for r in res if r.status == rules.FAIL] == []
-    # only the suspension pickups are left for review (structure for the dampers / rear rocker)
-    assert [r.rule for r in res if r.status == rules.REVIEW] == ["F.1.17/SES (pickups)"]
+    # rev 2: every suspension pickup on a node, nothing left for review
+    assert [r.rule for r in res if r.status == rules.REVIEW] == []
     assert len(rules.MANUAL) > 20
+
+
+def test_rev2_package(default):
+    """tq #504: wheelbase 1535, tracks 1200/1200, the pack behind the seat inside the side
+    impact structure, every frame-side pickup on a node, the rockers on the top rails with
+    the dampers' inner eyes on one centreline node per axle, >= 2500 N m/deg."""
+    p, L, f = default.params, default.lay, default.frame
+    assert (p.wheelbase, p.track_front, p.track_rear) == (1535.0, 1200.0, 1200.0)
+    pack = default.comp("accumulator")
+    assert L.x_mh < pack.lo[0] and pack.hi[0] < default.template.hip[0]
+    assert all(how == "node" and off <= p.node_tol for _, off, how in f.attachments.values())
+    assert len(f.attachments) == 26                          # 13 a side (the front tie rods are on the rack)
+    for axle, node in (("front", "fa_damper"), ("rear", "ra_damper")):
+        assert f.attachments[f"{axle}_spring_chassis_L"][0] == node == f.attachments[f"{axle}_spring_chassis_R"][0]
+    assert stiffness.torsion(f)["stiffness_nm_per_deg"] >= 2500
+    mp = pk.mass_properties(default)
+    assert 0.50 <= mp["front_weight"] <= 0.54 and mp["cg"][2] < 300
+
+
+def test_pack_bay_top_clears_the_driver(default):
+    f, t = default.frame, default.template
+    x = f.p("p_sis_L")[0]
+    assert default.lay.x_mh < x < default.comp("accumulator").hi[0] + 150
+    torso = next(c for c in default.body.parts if c.name == "torso")
+    from kmslap.chassis.geom import seg_seg_dist_3d
+    cross = f.member("pbay_cross")
+    assert seg_seg_dist_3d(torso.a, torso.b, f.p(cross.a), f.p(cross.b)) - torso.r - cross.tube.r >= fr.SEAT_SHELL - 1
+
+
+def test_pack_placements():
+    """The seatback P50B pack is the default's; the COSMX doesn't fit behind the seat; a rear
+    pack puts the weight back and the yaw inertia up."""
+    from kmslap.chassis import packs
+    p = pk.aligned_params(HP)
+    _, env, _ = pk.pack_box()
+    assert packs._seatback_fits(p, env)
+    assert not any(packs._seatback_fits(p, e) for _, _, e, _ in packs._candidates("cosmx"))
+    rear = pk.design(p=pk.aligned_params(HP, pack_place="rear"), pack=pk.PACK, rotated=False)
+    seat = pk.design()
+    mr, ms = pk.mass_properties(rear), pk.mass_properties(seat)
+    assert mr["front_weight"] < ms["front_weight"] - 0.03 and mr["inertia"][2] > ms["inertia"][2] + 10
+
+
+def test_compare_with_nextgen(default):
+    from kmslap.chassis import compare
+    c = compare.comparison(default)
+    a, b = c["chassis"], c["nextgen"]
+    assert abs(sum(a["groups"].values()) - a["mass"]) < 1e-6 and abs(sum(b["groups"].values()) - b["mass"]) < 1e-6
+    assert a["wheelbase"] == pytest.approx(1.535)
+    assert "WHEELBASE" in compare.nextgen_changes(c)
 
 
 def test_no_clashes_in_default(default):
@@ -54,7 +104,7 @@ def test_no_clashes_in_default(default):
     (dict(front_hoop_margin=-30.0), rules.fh_above_wheel),
     (dict(hoop_bend_radius=60.0), rules.bend_radius),
     (dict(shoulder_bar_height=450.0), rules.shoulder_belt),
-    (dict(shoulder_bar_height=450.0), rules.ts_below_shoulder),
+    (dict(shoulder_bar_height=250.0), rules.ts_below_shoulder),
     (dict(fb_top=400.0), rules.internal_section),
     (dict(sis_hw_front=230.0, sis_hw_main=235.0, mh_bottom_hw=230.0, fh_bottom_hw=225.0), rules.cockpit_opening),
     (dict(helmet_clearance=20.0), rules.helmet_hoops),

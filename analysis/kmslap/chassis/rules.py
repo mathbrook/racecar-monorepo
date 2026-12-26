@@ -773,15 +773,25 @@ def ts_in_rollover(d):
 
 @rule("F.11.2.1-3", "Pack side protection Equivalent to the SIS up to min(upper SIS height, pack top); not the container")
 def pack_side(d):
+    """The side structure beside the pack: the side impact structure when the pack is
+    between the hoops (behind the seat, rev 2), else the rear bay's rails (rev 1)."""
     f, p = d.frame, d.params
     pk = d.comp("accumulator")
     need = min(d.lay.z_sis + p.tubes["B"].r, pk.hi[2])
+    in_sis = d.lay.x_mh <= pk.lo[0] and pk.hi[0] <= d.lay.x_fh
     for s in _sides():
-        up, lo = f.chains[f"rear_upper_{s}"], f.chains[f"rear_lower_{s}"]
+        if in_sis:
+            up, lo = f.chains[f"upper_sis_{s}"], f.chains[f"lower_sis_{s}"]
+            where = "side impact structure"
+        else:
+            up, lo = f.chains[f"rear_upper_{s}"], f.chains[f"rear_lower_{s}"]
+            where = "rear bay"
         ms = _chain_members(f, up) + _chain_members(f, lo)
-        diag = [m for m in f.with_role("battery_protection") if m.name.endswith(f"_{s}") and m not in ms]
+        bay_nodes = set(up) | set(lo)
+        role = "side_impact" if in_sis else "battery_protection"
+        diag = [m for m in f.with_role(role) if m.a in bay_nodes and m.b in bay_nodes and m not in ms]
         if any(tube_shortfalls(m.tube, "B") for m in ms + diag):
-            return FAIL, f"{s}: rear bay tubes below size B"
+            return FAIL, f"{s}: {where} tubes below size B"
         if not diag:
             return FAIL, f"{s}: no diagonal in the pack side bay"
         span = (min(f.p(n)[0] for n in up), max(f.p(n)[0] for n in up))
@@ -790,15 +800,27 @@ def pack_side(d):
         top = min(f.p(n)[2] for n in up) + ms[0].tube.r
         if top < need - 0.5:
             return FAIL, f"{s}: side structure top {top:.0f} < {need:.0f}"
-    return PASS, f"size-B upper/lower/diagonal both sides, top {top:.0f} >= {need:.0f}"
+    return PASS, f"{where}: size-B upper/lower/diagonals both sides, top {top:.0f} >= {need:.0f}"
 
 
 @rule("F.11.2.4", "TS parts other than the pack below 350 mm from the ground protected by F.5.16 structure")
 def ts_low(d):
-    low = [c.name for c in d.components if c.inboard_ts and c.name != "accumulator" and c.lo[2] < TS_SIDE_PROTECTION_Z]
+    low = [c for c in d.components if c.inboard_ts and c.name != "accumulator" and c.lo[2] < TS_SIDE_PROTECTION_Z]
     if not low:
         return PASS, "no other inboard TS part below 350 mm"
-    return REVIEW, "below 350 mm, show F.5.16 protection: " + ", ".join(low)
+    # F.5.16: triangulated structure of size-C tube around them. The rear box qualifies when
+    # its side bays are triangulated, its tubes at least size C, and the parts inside its hull
+    f = d.frame
+    if _tube(d):
+        bays = [b for b in f.bays if b.startswith(("rear_bay", "mh_brace_support"))]
+        nodes = {n for b in bays for n in f.bays[b]} | set(f.chains.get("rb_upper", [])) | set(f.chains.get("rb_lower", []))
+        tri = bays and all(_triangulated(f, f.bays[b])[0] for b in bays)
+        ms = [m for m in f.members if m.a in nodes and m.b in nodes and "non_primary" not in m.roles]
+        sized = all(not tube_shortfalls(m.tube, "C") for m in ms)
+        inside = [c for c in low if hull_contains([f.p(n) for n in nodes], c.corners()).all()]
+        if tri and sized and len(inside) == len(low):
+            return PASS, "below 350 mm inside the triangulated size-C rear box (F.5.16): " + ", ".join(c.name for c in low)
+    return REVIEW, "below 350 mm, show F.5.16 protection: " + ", ".join(c.name for c in low)
 
 
 @rule("F.11.3.1-5", "Rear bulkhead protects the TS: SIS-Equivalent within 100 mm of the pack (else F.5.16); top edge in "
@@ -1017,15 +1039,34 @@ def heat_gap(d):
     return (PASS if g >= 25 else FAIL), f"closest: {n} {g:.0f} mm from the driver / seat (min 25)"
 
 
+def _panel_excess(panel, a, b) -> float:
+    """How far the segment a -> b passes outside a firewall panel (<= 0: through it, blocked;
+    inf: it doesn't cross the panel's plane)."""
+    axis, c, (u0, u1), (v0, v1) = panel
+    k = 0 if axis == "x" else 2
+    if (a[k] - c) * (b[k] - c) > 0 or a[k] == b[k]:
+        return math.inf
+    q = a + (c - a[k]) / (b[k] - a[k]) * (b - a)
+    u, v = (q[1], q[2]) if axis == "x" else (q[0], q[1])
+    return max(u0 - u, u - u1, v0 - v, v - v1)
+
+
+def _firewall_side(fw, q) -> bool:
+    """True when the point is on the TS side of the (stepped) firewall."""
+    if fw.lid is None:
+        return q[0] < fw.x
+    return q[0] < fw.x or (q[0] < fw.front_x and q[2] < fw.lid)
+
+
 @rule("T.1.8.1-2", "Firewall between the driver (and harness) and every TS part / lithium battery / coolant; no line "
                    "of sight below 100 mm above the helmet bottom")
 def firewall_los(d):
     fw, t = d.firewall, d.template
     zmax = t.helmet_bottom + FIREWALL_LOS_ABOVE_HELMET_BOTTOM
     src = [c for c in d.components if (c.kind == "ts" and c.inboard_ts) or c.name == "lv_battery"]
-    behind = [c for c in src if c.hi[0] > fw.x]
-    if behind:
-        return FAIL, "ahead of the firewall: " + ", ".join(c.name for c in behind)
+    front = [c for c in src if not all(_firewall_side(fw, q) for q in c.corners())]
+    if front:
+        return FAIL, "on the driver's side of the firewall: " + ", ".join(c.name for c in front)
     driver_pts = []
     for cap in d.body.parts:
         for s in np.linspace(0, 1, 5):
@@ -1034,32 +1075,35 @@ def firewall_los(d):
                 if q[2] + dz <= zmax:
                     driver_pts.append(q + np.array([0, 0, dz]))
     driver_pts.append(np.array([t.head[0], 0, zmax]))
+    driver_pts = [q for q in driver_pts if not _firewall_side(fw, q)]
+    panels = fw.panels()
     worst = -math.inf
     for c in src:
         for q in c.corners():
             for pt in driver_pts:
-                if pt[0] <= fw.x:
-                    continue
-                s = (fw.x - pt[0]) / (q[0] - pt[0])
-                cross = pt + s * (q - pt)
-                over = max(cross[2] - fw.top, abs(cross[1]) - fw.hw)
-                worst = max(worst, over)
+                worst = max(worst, min(_panel_excess(pn, pt, q) for pn in panels))
     if worst > 0:
-        return FAIL, f"line of sight over/around the firewall by {worst:.0f} mm (top {fw.top:.0f})"
-    return PASS, f"firewall at x = {fw.x:.0f}, top {fw.top:.0f}: no sight line (margin {-worst:.0f} mm)"
+        return FAIL, f"line of sight past the firewall by {worst:.0f} mm (top {fw.top:.0f})"
+    shape = f"stepped over the pack (lid {fw.lid:.0f}, front panel x = {fw.front_x:.0f}), " if fw.lid is not None else ""
+    return PASS, f"firewall at x = {fw.x:.0f}, {shape}top {fw.top:.0f}: no sight line (margin {-worst:.0f} mm)"
 
 
 @rule("T.1.8.4-5", "EV firewall: aluminium on the TS side, grounded; the pack container not part of it")
 def firewall_material(d):
+    from kmslap.chassis.geom import box_box_gap
     fw = d.firewall
     pk = d.comp("accumulator")
     if fw.material != "aluminum":
         return FAIL, f"{fw.material} firewall"
-    if pk.hi[0] >= fw.x - 1:
+    gaps = []
+    for axis, c, (u0, u1), (v0, v1) in fw.panels():
+        lo, hi = ((c, u0, v0), (c, u1, v1)) if axis == "x" else ((u0, v0, c), (u1, v1, c))
+        gaps.append(box_box_gap(pk.lo, pk.hi, np.array(lo), np.array(hi)))
+    if min(gaps) < 1:
         return FAIL, "pack container touches / forms the firewall"
     if fw.grounded is None:
         return REVIEW, "not specified: firewall grounding (EV.7.7)"
-    return PASS, f"aluminium, grounded, {fw.x - pk.hi[0]:.0f} mm ahead of the pack"
+    return PASS, f"aluminium, grounded, {min(gaps):.0f} mm from the pack"
 
 
 # ---- T.2 driver accommodation ---------------------------------------------------------

@@ -127,17 +127,29 @@ def specs(wheelbase_mm: float, cg_h: float, targets: Targets = Targets()):
     # enough) that the rim's inboard edge clears the legs at full lock. The tie rod / toe
     # link joint sits behind the axle and high (w = 60) so the tie rod passes over the
     # motor as the wheel steers; the push/pullrod meets its wishbone inboard of the motor.
+    #
+    # Rev 2 (tq #504): the frame is built around these points, so each axle's upper and
+    # lower pickups share two transverse stations (one frame "vertical" per station carries
+    # both), and the rocker sits on the top rail of its box at the axle, 25 mm above the
+    # rail's node, with the transverse damper running inboard to a node on the centreline
+    # (both dampers end to end, as on HyTech's hub-motor car). Front: the front legs at
+    # +105 mm and the rear legs at -15 mm, ahead of the rack (tie rods at -62 mm; legs
+    # further back hit the rim at lock or squeeze the tie rod, tq #504 sweep), the front
+    # hoop behind the rack; the rocker between the legs at +45 mm on the front box's top
+    # rail (z 470). Rear: the legs at +-75 mm, the rear legs and the toe link on the rear
+    # bulkhead; the rocker at the axle on the rear box's top rail at the upper
+    # side-impact height (z 372).
     front = AxleSpec(
         "front", 0.0, 610.0, -1.5, 0.0, 5.0, 7.0, -22.0, 82.0, 88.0, (-65.0, -62.0, 61.0),
         rc=30.0, fvsa=1500.0, anti_j=j_front, svsa=2000.0, lca_y=175.0, uca_y=235.0,
-        lca_x=(80.0, -70.0), uca_x=(105.0, -45.0), actuation="pushrod", rod_on="lca",
-        rod_inset=190.0, rod_lift=14.0, rocker_pivot=(0.0, 225.0, 440.0), rod_side=(0, 1, 1),
+        lca_x=(105.0, -15.0), uca_x=(105.0, -15.0), actuation="pushrod", rod_on="lca",
+        rod_inset=190.0, rod_lift=14.0, rocker_pivot=(45.0, 236.0, 495.0), rod_side=(0, 1, 1),
         spring_dir=(0, -1, 0), steered=True, caliper_clock=0.0)
     rear = AxleSpec(
         "rear", -L, 600.0, -1.0, 0.2, 0.0, 6.0, -22.0, 82.0, 88.0, (-65.0, -62.0, 61.0),
         rc=45.0, fvsa=1400.0, anti_j=j_rear, svsa=2000.0, lca_y=190.0, uca_y=240.0,
-        lca_x=(80.0, -70.0), uca_x=(105.0, -45.0), actuation="pushrod", rod_on="lca",
-        rod_inset=190.0, rod_lift=14.0, rocker_pivot=(0.0, 225.0, 430.0), rod_side=(0, 1, 1),
+        lca_x=(75.0, -75.0), uca_x=(75.0, -75.0), actuation="pushrod", rod_on="lca",
+        rod_inset=190.0, rod_lift=14.0, rocker_pivot=(0.0, 215.0, 397.0), rod_side=(0, 1, 1),
         spring_dir=(0, -1, 0), steered=False, caliper_clock=0.0)
     return front, rear
 
@@ -297,14 +309,26 @@ class Design:
     numbers: dict = field(default_factory=dict)
 
 
-def car_for(brand: str):
+# Rev 2 (tq #504): the car the suspension is designed on. The wheelbase and tracks are the
+# rev-2 package (top EV cars run 1530-1540 / 1200-1250, HyTech 1535 / 1200); mass, CG
+# height and front weight are the chassis's bottom-up figures (`kmslap chassis describe`
+# with a 78 kg driver), in place of kmslap's 4wd_dti estimate. kmslap/car is not changed.
+REV2_CAR = dict(wheelbase=1.535, track_front=1.200, track_rear=1.200, mass=277.6, cg_height=0.294,
+                front_weight=0.527)
+
+
+def car_for(brand: str, **overrides):
+    import dataclasses
+
     from kmslap.car.drivetrain import variant
-    return variant(f"4wd_{brand}")
+    car = variant(f"4wd_{brand}")
+    return dataclasses.replace(car, **overrides) if overrides else car
 
 
-def make(brand: str = "dti", targets: Targets = Targets(), wheel: packaging.Wheel | None = None) -> Design:
+def make(brand: str = "dti", targets: Targets = Targets(), wheel: packaging.Wheel | None = None,
+         car_overrides: dict | None = None) -> Design:
     wheel = wheel or packaging.Wheel()
-    car = car_for(brand)
+    car = car_for(brand, **(REV2_CAR if car_overrides is None else car_overrides))
     hub = packaging.hub_drive(brand)
     sf, sr = specs(car.wheelbase * 1e3, car.cg_height * 1e3, targets)
     sf = replace(sf, half_track=car.track_front * 500)

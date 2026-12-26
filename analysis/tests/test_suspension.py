@@ -157,3 +157,16 @@ def test_design_fits_the_10_inch_wheel():
         res = packaging.check(HP[name], w, h, 0.0, racks=racks)
         worst = min(res.items(), key=lambda kv: kv[1][0])
         assert worst[1][0] > 0, worst
+
+
+def test_rev2_package():
+    """tq #504: the hardpoints are for wheelbase 1535 and tracks 1200 / 1200; each axle's
+    upper and lower pickups share their two stations (the frame's verticals) and the rocker
+    sits between the legs."""
+    assert TOML["wheelbase"] == pytest.approx(1535.0)
+    for name in ("front", "rear"):
+        t = TOML[name]
+        assert t["half_track"] == pytest.approx(600.0, abs=0.05)
+        pts = t["points"]
+        assert pts["lca_f"][0] == pytest.approx(pts["uca_f"][0]) and pts["lca_r"][0] == pytest.approx(pts["uca_r"][0])
+        assert pts["uca_r"][0] < pts["rocker_pivot"][0] < pts["uca_f"][0]

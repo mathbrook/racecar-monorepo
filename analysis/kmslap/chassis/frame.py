@@ -13,12 +13,23 @@ The layout is derived, front to back, from the driver:
     its top above the wheel (F.5.7.4);
   - the main hoop's height solved so the helmet clears the hoop-to-hoop line by
     `helmet_clearance` (F.5.6.4.a);
-  - the rear bay behind the main hoop sized for the accumulator envelope, closed by the
-    rear bulkhead (F.11.3).
+  - rev 2 (tq #504): the accumulator behind the seat, between the driver's back and the
+    main hoop, inside the side impact structure (`pack_place = "seatback"`); the rear box
+    behind the main hoop is short (the rear wishbones' legs, the rocker, the rear
+    bulkhead on the rear legs) and narrows hard to the pickups. `pack_place = "rear"` is
+    rev 1's layout (the pack behind the main hoop, the rear box sized around it).
 
-Node names: <station>_<place>_<L|R>, stations fb (front bulkhead), fs (front suspension
-station), fh (front hoop), h (harness station), mh (main hoop), rs (rear suspension
-station), rb (rear bulkhead). `Frame.chains` and `Frame.bays` name the rules features
+The suspension boxes are built around the suspension's frame-side points: each wishbone
+station is a kinked "vertical" through its lower and upper pickup nodes, the rockers sit
+on the top rails and the transverse dampers meet end to end on a node on the
+centreline, every side bay triangulated (F.1.17) with diagonals that end on the pickup
+nodes, so each pickup is on a node, not mid-tube.
+
+Node names: <station>_<place>_<L|R>, stations fb (front bulkhead), fs / fa / fr (front
+wishbones' front legs / rocker / rear legs), fh (front hoop), h (harness station), mh
+(main hoop), rs / ra (rear front legs / rocker), rb (rear bulkhead, on the rear legs);
+places bot, uca (upper wishbone pickup), top, sis, ...; fa_damper and ra_damper are the
+centreline damper nodes. `Frame.chains` and `Frame.bays` name the rules features
 (upper side impact member, bulkhead supports, brace supports...) as node lists, which is
 what the checker reads; another frame (or a monocoque's hard points, #497) only has to
 fill the same names.
@@ -80,12 +91,17 @@ class Tube:
         return f"{'' if self.shape == 'round' else 'sq '}{self.od:g} x {self.wall:g} {self.material}"
 
 
-# default tubes for each F.3.4.1 size (common imperial round tube)
+# default tubes for each F.3.4.1 size (common imperial round tube). Rev 2 (tq #504): the
+# lightest common tube that meets each size, the larger OD where it is no heavier (a 1.25 in
+# x 0.049 meets size B at 0.94 kg/m against 0.97 for 1.0 x 0.065, with 57 % more I; a
+# 1.125 x 0.083 meets A at the 1.0 x 0.095's mass with 33 % more I, bent at >= 3 x OD).
+# E is the non-primary tube (floor, top and damper members the rules don't size).
 TUBES = {
-    "A": Tube(25.4, 2.4),        # 1.0 x 0.095
-    "B": Tube(25.4, 1.65),       # 1.0 x 0.065
-    "C": Tube(25.4, 1.25),       # 1.0 x 0.049
-    "D": Tube(34.9, 1.25),       # 1.375 x 0.049
+    "A": Tube(28.575, 2.11),     # 1.125 x 0.083
+    "B": Tube(31.75, 1.245),     # 1.25 x 0.049
+    "C": Tube(25.4, 1.245),      # 1.0 x 0.049
+    "D": Tube(34.925, 1.245),    # 1.375 x 0.049
+    "E": Tube(25.4, 0.889),      # 1.0 x 0.035 (non-primary)
 }
 
 # F.3.2.1: role -> (table letter, steel size, aluminium permitted)
@@ -107,9 +123,10 @@ ROLES = {
     "component_protection": ("n", "C", True),
     "structural": ("o", "C", True),
     "rear_impact": ("m", "B", True),                    # F.11.3.1: SIS-Equivalent within 100 mm of the pack
+    "non_primary": ("-", "E", True),                    # not required by the rules: floor, top, damper members
 }
-PRIMARY_ROLES = {k for k in ROLES if k not in ("component_protection",)}
-_ORDER = "CBA"                                          # weakest .. strongest of the round-tube sizes
+PRIMARY_ROLES = {k for k in ROLES if k not in ("component_protection", "non_primary")}
+_ORDER = "ECBA"                                         # weakest .. strongest of the round-tube sizes
 
 
 def size_for(roles) -> str:
@@ -134,20 +151,22 @@ class Member:
 
 @dataclass
 class Params:
-    """Every length in mm, angles in degrees."""
+    """Every length in mm, angles in degrees. The defaults are rev 2 (tq #504): wheelbase
+    1535, tracks 1200/1200, the accumulator behind the seat ahead of the main hoop, a short
+    rear box that only carries the rear suspension, the inverters and the low voltage."""
     # wheels and ride (V.1, V.4)
-    wheelbase: float = 1550.0
+    wheelbase: float = 1535.0
     track_front: float = 1200.0
-    track_rear: float = 1180.0
-    tire_radius: float = 203.2          # 16 x 7.5-10 (Hoosier R20/LC0 class)
+    track_rear: float = 1200.0
+    tire_radius: float = 203.0          # 16 x 7.5-10 (Hoosier R20/LC0 class), loaded
     tire_width: float = 190.0
     rim_diameter: float = 254.0         # 10 in
-    ground_clearance: float = 60.0      # ground to the bottom of the lower SIS tubes (V.1.4.2)
+    ground_clearance: float = 50.0      # ground to the bottom of the lower SIS tubes (V.1.4.2)
     # driver (F.5.6.5-6)
-    main_hoop_to_rear_axle: float = 350.0
-    hip_to_main_hoop: float = 600.0
-    hip_height: float = 205.0           # hip circle centre above the ground
-    torso_angle: float = 40.0           # from vertical (T.2.1: > 30 is Reclined)
+    main_hoop_to_rear_axle: float = 315.0
+    hip_to_main_hoop: float = 631.0     # the head restraint just ahead of the main hoop (45 deg torso)
+    hip_height: float = 190.0           # hip circle centre above the ground: on the floor tubes + a thin seat
+    torso_angle: float = 45.0           # from vertical (T.2.1: > 30 is Reclined); steeply reclined, low hoops
     neck_angle: float = 10.0
     hip_to_pedal: float = 950.0         # hip centre to the rearmost pedal face (>= 915)
     driver_mass: float = 78.0
@@ -155,41 +174,52 @@ class Params:
     pedal_box_depth: float = 140.0      # pedal face to the front of the pedal box at full travel
     pedal_clearance: float = 30.0       # to the bulkhead / AIP (F.8.6.3: >= 25)
     steering_wheel_ahead_of_hip: float = 420.0
-    steering_wheel_height: float = 610.0
+    steering_wheel_height: float = 615.0
     steering_wheel_diameter: float = 250.0
     steering_wheel_rim: float = 30.0
-    front_hoop_ahead_of_wheel: float = 110.0   # FH centreline ahead of the rim's front face
+    front_hoop_ahead_of_wheel: float = 80.0    # FH centreline ahead of the rim's front face
     front_hoop_margin: float = 15.0     # FH top surface above the wheel top
     # hoops
     helmet_clearance: float = 60.0      # target for F.5.6.4.a (>= 50); sets the main hoop height
     main_hoop_top: float | None = None  # top surface; None: solved from helmet_clearance
-    main_hoop_brace_drop: float = 100.0 # brace node below the top surface (F.5.9.4: <= 160)
-    hoop_bend_radius: float = 80.0      # F.5.2.1: >= 3 x OD
-    fh_bottom_hw: float = 260.0         # half widths (tube centres)
+    main_hoop_brace_drop: float = 150.0 # brace node below the top surface (F.5.9.4: <= 160)
+    hoop_bend_radius: float = 90.0      # F.5.2.1: >= 3 x OD (28.6 mm hoops)
+    fh_bottom_hw: float = 335.0         # half widths (tube centres): the cockpit is a parallel box
     fh_top_hw: float = 150.0
-    mh_bottom_hw: float = 240.0
+    mh_bottom_hw: float = 335.0         # the pack (581 wide) sits between the main hoop legs, 25 mm clear
     mh_brace_hw: float = 190.0
     mh_top_hw: float = 160.0
-    sis_hw_front: float = 300.0         # upper SIS at the front hoop
-    sis_hw_main: float = 305.0          # upper SIS at the main hoop
+    sis_hw_front: float = 335.0         # upper SIS at the front hoop (parallel sides: the pack is beside it)
+    sis_hw_main: float = 335.0          # upper SIS at the main hoop
     upper_sis_height: float = 325.0     # its top edge above the lower SIS's lowest bottom (F.6.4.4: 290-345)
     shoulder_bar_height: float = 640.0  # centre, above ground
     shoulder_belt_spacing: float = 200.0  # T.2.6.2: 175-235
-    # front box
-    fb_hw: float = 200.0
-    fb_bottom: float = 75.0
-    fb_top: float = 455.0
-    fbs_hw: float = 240.0               # upper bulkhead support at the front hoop
-    front_station: float = 150.0        # fs: ahead of the front axle (front pickups)
-    # rear bay
-    rear_hw: float = 245.0
-    pack_size: tuple = (467.0, 384.0, 305.0)   # accumulator envelope L x W x H (kmslap accumulator layout)
-    pack_gap_front: float = 40.0        # main hoop rear surface to the pack
-    pack_gap_rear: float = 25.0         # pack to the rear bulkhead front surface (F.11.4.2: >= 25 total)
-    rear_station_ahead_of_axle: float = 150.0
-    rear_pickup_station: float | None = None   # rr: x from the rear axle (negative: behind) for the
-                                               # rear wishbones' rear legs; None: no rr station
-    lap_mount_behind_hip: float = 50.0
+    # front box: bulkhead, then the stations of the front wishbones' legs and the rocker
+    # (x from the front axle; aligned_params takes them from the hardpoints), the front hoop
+    fb_hw: float = 175.0
+    fb_bottom: float = 90.0
+    fb_top: float = 470.0               # T.1.2: the 350 mm template over the front box floor tubes
+    fbs_hw: float = 280.0               # upper bulkhead support at the front hoop
+    front_station: float = 105.0        # fs: the front legs
+    front_rear_station: float = -15.0   # fr: the rear legs
+    front_rocker_station: float = 45.0  # fa: the rocker pivots and the damper node
+    # rear box: the rear wishbones' front legs (rs), the rocker (ra), the rear legs and toe
+    # links on the rear bulkhead (rb), x from the rear axle
+    rear_hw: float = 200.0              # rear bulkhead top half width
+    rear_station_ahead_of_axle: float = 75.0
+    rear_rocker_station: float = 0.0
+    rear_pickup_station: float = -75.0
+    # pickups: each frame-side point sits on a node through a tab / clevis
+    pickup_tab: float = 20.0            # wishbone and toe-link clevis, inboard of the pin
+    rocker_tab: float = 25.0            # rocker pivot above its node on the top rail
+    node_tol: float = 40.0              # a pickup within this of a node is on it (tab)
+    # accumulator: where it goes and its envelope as placed (x, y, z)
+    pack_place: str = "seatback"        # seatback (behind the seat, ahead of the main hoop) | rear
+    pack_size: tuple = (291.0, 581.0, 188.0)
+    pack_clearance: float = 25.0        # to the impact structure (F.11.4.2)
+    pack_gap_rear: float = 25.0         # rear pack: to the rear bulkhead
+    pack_bay_top: bool = True           # seatback: X over the pack at the upper SIS height
+    lap_mount_behind_hip: float = 80.0
     tubes: dict = field(default_factory=lambda: dict(TUBES))   # by size letter
     tube_overrides: dict = field(default_factory=dict)          # member name prefix -> Tube
 
@@ -219,7 +249,10 @@ class Layout:
     pack_x: tuple               # (rear, front)
     pack_z: tuple
     template: drv.Template
-    x_rr: float | None = None
+    x_rr: float | None = None   # (rev 1 only)
+    x_fr: float = 0.0
+    x_fa: float = 0.0
+    x_rk: float = 0.0           # rear rocker station
 
 
 def solve_main_hoop(t: drv.Template, fh_top: tuple, x_mh: float, clearance: float) -> float:
@@ -256,15 +289,19 @@ def layout(p: Params) -> Layout:
     fh_top = sw[1] + p.steering_wheel_diameter / 2 + p.front_hoop_margin
     mh_top = p.main_hoop_top or solve_main_hoop(t, (x_fh, fh_top), x_mh, p.helmet_clearance)
     L, W, H = p.pack_size
-    pack_front = x_mh - rA - p.pack_gap_front
-    pack_rear = pack_front - L
-    x_rb = pack_rear - p.pack_gap_rear - rB
     pack_z0 = z_bot + p.tubes["B"].r + 10.0
-    return Layout(x_ra, x_mh, x_fh, x_fb, p.front_station,
-                  hip[0] - p.lap_mount_behind_hip, x_ra + p.rear_station_ahead_of_axle, x_rb,
-                  z_bot, z_sis, fh_top, mh_top, pedal_x, pedal_front, sw, sw_front,
-                  (pack_rear, pack_front), (pack_z0, pack_z0 + H), t,
-                  None if p.rear_pickup_station is None else x_ra + p.rear_pickup_station)
+    x_rb = x_ra + p.rear_pickup_station
+    if p.pack_place == "rear":           # rev 1: behind the main hoop, the rear box around it
+        pack_front = x_mh - rA - p.pack_clearance
+        pack_rear = pack_front - L
+        x_rb = min(x_rb, pack_rear - p.pack_gap_rear - rB)
+    else:                                # behind the seat, ahead of the main hoop
+        pack_rear = x_mh + rA + p.pack_clearance
+        pack_front = pack_rear + L
+    return Layout(x_ra, x_mh, x_fh, x_fb, p.front_station, hip[0] - p.lap_mount_behind_hip,
+                  x_ra + p.rear_station_ahead_of_axle, x_rb, z_bot, z_sis, fh_top, mh_top, pedal_x, pedal_front,
+                  sw, sw_front, (pack_rear, pack_front), (pack_z0, pack_z0 + H), t, None,
+                  p.front_rear_station, p.front_rocker_station, x_ra + p.rear_rocker_station)
 
 
 @dataclass
@@ -320,10 +357,11 @@ class Frame:
     def primary(self) -> list[Member]:
         return [m for m in self.members if set(m.roles) & PRIMARY_ROLES]
 
-    def add(self, name, a, b, roles, piece=""):
+    def add(self, name, a, b, roles, piece="", tube: Tube | None = None):
+        """A member; its tube: an override by name prefix, else `tube`, else its roles' size."""
         roles = (roles,) if isinstance(roles, str) else tuple(roles)
-        tube = next((t for pre, t in self.params.tube_overrides.items() if name.startswith(pre)), None)
-        self.members.append(Member(name, a, b, roles, tube or self.params.tubes[size_for(roles)], piece))
+        over = next((t for pre, t in self.params.tube_overrides.items() if name.startswith(pre)), None)
+        self.members.append(Member(name, a, b, roles, over or tube or self.params.tubes[size_for(roles)], piece))
 
     def split(self, m: Member, node: str):
         """Put `node` (already in nodes) on member m, keeping its piece."""
@@ -363,26 +401,89 @@ def _lerp(p, q, x):
     return p + t * (q - p)
 
 
+TORSO_R = 110.0             # driver.body's torso capsule radius
+SEAT_SHELL = 25.0           # seat back shell + padding between the torso and a tube
+
+
+def pack_bay_top_x(p: Params, L: Layout) -> float | None:
+    """x of the station on the upper SIS that closes the top of the pack bay: the most
+    forward x (ahead of the main hoop) where a cross tube at the upper SIS height clears
+    the driver's torso (template hip -> shoulder line, capsule radius 110 mm) by the seat
+    shell; None if there is no room 150 mm ahead of the main hoop."""
+    t = L.template
+    hip, sh = np.array(t.hip), np.array(t.shoulder)
+    need = TORSO_R + p.tubes["E"].r + SEAT_SHELL
+    best = None
+    for x in np.arange(L.x_mh + 150.0, L.pack_x[1] + 150.0, 5.0):
+        q = np.array([x, L.z_sis])
+        u = np.clip(np.dot(q - hip, sh - hip) / np.dot(sh - hip, sh - hip), 0, 1)
+        if np.linalg.norm(q - (hip + u * (sh - hip))) >= need:
+            best = float(x)
+        else:
+            break
+    return best
+
+
+def _suspension_points(hardpoints: dict | None) -> dict:
+    if hardpoints is None:
+        from kmslap.chassis import hardpoints as hp
+        hardpoints = hp.frame_points(hp.load())
+    return hardpoints
+
+
 def build(p: Params | None = None, hardpoints: dict | None = None, attach_tol: float = 60.0) -> Frame:
-    """The frame for these parameters; with `hardpoints` ({name: xyz}, frame-side suspension
-    points, left side), each is put on the nearest node or member (split there) when within
-    `attach_tol`, and recorded in Frame.attachments with its bracket offset."""
+    """The frame for these parameters around the suspension's frame-side points
+    (`hardpoints`: {"<axle>_<point>_<L|R>": xyz}, kmslap.chassis.hardpoints.frame_points;
+    None: the committed suspension file). The suspension stations' nodes are the pickups,
+    moved by their tabs (`pickup_tab` inboard for the wishbones and toe links,
+    `rocker_tab` down for the rockers, onto the centreline for the dampers' inner eyes),
+    at the stations' x in `p`. Then every point in `hardpoints` is attached
+    (Frame.attachments): on a node within `node_tol`, else as before (attach())."""
     p = p or Params()
+    pts = _suspension_points(hardpoints)
     L = layout(p)
     f = Frame(p, L)
     N = f.nodes
-    rA = p.tubes["A"].r
+    rA, rB = p.tubes["A"].r, p.tubes["B"].r
+    rear_pack = p.pack_place == "rear"
+    pw = p.pack_size[1] / 2 + p.pack_clearance + rB if rear_pack else 0.0
+
+    def hp_(name):
+        return np.asarray(pts[f"{name}_L"], float)
+
+    def pick(name, x, widen=0.0):
+        """The node for a wishbone pickup: the lower wishbones' clevises stand on top of their
+        tube (node below the pin), the upper ones on the side (node inboard)."""
+        q = hp_(name)
+        if "lca" in name:
+            return np.array([x, max(q[1], widen), q[2] - p.pickup_tab])
+        return np.array([x, max(q[1] - p.pickup_tab, widen), q[2]])
+    x_fs, x_fr, x_fa = p.front_station, p.front_rear_station, p.front_rocker_station
+    x_rs, x_rb, x_rk = L.x_rs, L.x_rb, L.x_rk
+    f_rk, r_rk = hp_("front_rocker_pivot"), hp_("rear_rocker_pivot")
+    left = {
+        "fs_bot": pick("front_lca_f", x_fs), "fs_uca": pick("front_uca_f", x_fs),
+        "fr_bot": pick("front_lca_r", x_fr), "fr_uca": pick("front_uca_r", x_fr),
+        "fa_top": np.array([x_fa, f_rk[1], f_rk[2] - p.rocker_tab]),
+        "rs_bot": pick("rear_lca_f", x_rs, pw), "rs_uca": pick("rear_uca_f", x_rs, pw),
+        "rb_bot": pick("rear_lca_r", x_rb, pw), "rb_uca": pick("rear_uca_r", x_rb, pw),
+        "ra_top": np.array([x_rk, max(r_rk[1], pw), r_rk[2] - p.rocker_tab]),
+    }
+    N["fa_damper"] = np.array([x_fa, 0.0, hp_("front_spring_chassis")[2]])
+    N["ra_damper"] = np.array([x_rk, 0.0, hp_("rear_spring_chassis")[2]])
     for s, side in ((1, "L"), (-1, "R")):
         def P(x, y, z):
             return np.array([x, s * y, z], float)
+        for k, v in left.items():
+            N[f"{k}_{side}"] = v * [1, s, 1]
         N[f"fb_bot_{side}"] = P(L.x_fb, p.fb_hw, p.fb_bottom)
         N[f"fb_top_{side}"] = P(L.x_fb, p.fb_hw, p.fb_top)
         N[f"fh_bot_{side}"] = P(L.x_fh, p.fh_bottom_hw, L.z_bot)
         N[f"fh_sis_{side}"] = P(L.x_fh, p.sis_hw_front, L.z_sis)
         N[f"fh_fbs_{side}"] = P(L.x_fh, p.fbs_hw, p.fb_top)
-        N[f"fh_top_{side}"] = P(L.x_fh, p.fh_top_hw, L.fh_top - p.tubes["A"].r)
-        N[f"fs_bot_{side}"] = _lerp(N[f"fh_bot_{side}"], N[f"fb_bot_{side}"], L.x_fs)
-        N[f"fs_top_{side}"] = _lerp(N[f"fh_fbs_{side}"], N[f"fb_top_{side}"], L.x_fs)
+        N[f"fh_top_{side}"] = P(L.x_fh, p.fh_top_hw, L.fh_top - rA)
+        N[f"fs_top_{side}"] = _lerp(N[f"fb_top_{side}"], N[f"fa_top_{side}"], x_fs)
+        N[f"fr_top_{side}"] = _lerp(N[f"fa_top_{side}"], N[f"fh_fbs_{side}"], x_fr)
         N[f"mh_bot_{side}"] = P(L.x_mh, p.mh_bottom_hw, L.z_bot)
         N[f"mh_sis_{side}"] = P(L.x_mh, p.sis_hw_main, L.z_sis)
         N[f"mh_br_{side}"] = P(L.x_mh, p.mh_brace_hw, L.mh_top - p.main_hoop_brace_drop)
@@ -390,50 +491,64 @@ def build(p: Params | None = None, hardpoints: dict | None = None, attach_tol: f
         sis, br = N[f"mh_sis_{side}"], N[f"mh_br_{side}"]
         N[f"mh_sb_{side}"] = sis + (p.shoulder_bar_height - sis[2]) / (br[2] - sis[2]) * (br - sis)
         N[f"h_bot_{side}"] = _lerp(N[f"fh_bot_{side}"], N[f"mh_bot_{side}"], L.x_h)
-        N[f"rb_bot_{side}"] = P(L.x_rb, p.rear_hw, L.z_bot)
-        N[f"rb_top_{side}"] = P(L.x_rb, p.rear_hw, L.z_sis)
-        N[f"rs_bot_{side}"] = _lerp(N[f"mh_bot_{side}"], N[f"rb_bot_{side}"], L.x_rs)
-        N[f"rs_top_{side}"] = _lerp(N[f"mh_sis_{side}"], N[f"rb_top_{side}"], L.x_rs)
-        if L.x_rr is not None:
-            N[f"rr_bot_{side}"] = _lerp(N[f"mh_bot_{side}"], N[f"rb_bot_{side}"], L.x_rr)
-            N[f"rr_top_{side}"] = _lerp(N[f"mh_sis_{side}"], N[f"rb_top_{side}"], L.x_rr)
+        N[f"rb_top_{side}"] = P(x_rb, max(p.rear_hw, pw), L.z_sis)
+        N[f"rs_top_{side}"] = _lerp(N[f"mh_sis_{side}"], N[f"ra_top_{side}"], x_rs)
+    x_p = pack_bay_top_x(p, L) if p.pack_place == "seatback" and p.pack_bay_top else None
+    bay_top = x_p is not None
+    if bay_top:
+        for side in "LR":
+            N[f"p_sis_{side}"] = _lerp(N[f"fh_sis_{side}"], N[f"mh_sis_{side}"], x_p)
 
+    # the rear box: brace supports; around a rear pack it is also the pack's protection
+    sup = ("main_hoop_bracing_support", "battery_protection") if rear_pack else ("main_hoop_bracing_support",)
+    near = rear_pack and L.pack_x[0] - (x_rb + rB) <= 100.0
+    rb_tube = None if near else p.tubes["C"]          # F.11.3.1: size C when the pack is > 100 mm away
     for side in "LR":
         def n(k):
             return f"{k}_{side}"
-        # front box: bulkhead supports (F.6.2)
-        f.add(n("fbs_lower_front"), n("fb_bot"), n("fs_bot"), "front_bulkhead_support", n("fbs_lower"))
-        f.add(n("fbs_lower_rear"), n("fs_bot"), n("fh_bot"), "front_bulkhead_support", n("fbs_lower"))
-        f.add(n("fbs_upper_front"), n("fb_top"), n("fs_top"), "front_bulkhead_support", n("fbs_upper"))
-        f.add(n("fbs_upper_rear"), n("fs_top"), n("fh_fbs"), "front_bulkhead_support", n("fbs_upper"))
-        f.add(n("fbs_vertical"), n("fs_bot"), n("fs_top"), "front_bulkhead_support")
-        f.add(n("fbs_diag_front"), n("fs_bot"), n("fb_top"), "front_bulkhead_support")
-        f.add(n("fbs_diag_rear_lo"), n("fs_bot"), n("fh_sis"), "front_bulkhead_support")
-        f.add(n("fbs_diag_rear_hi"), n("fs_bot"), n("fh_fbs"), "front_bulkhead_support")
+        # front box: bulkhead supports (F.6.2), the wishbones' stations, the rocker
+        for k, (a_, b_) in enumerate((("fb_bot", "fs_bot"), ("fs_bot", "fr_bot"), ("fr_bot", "fh_bot"))):
+            f.add(n(f"fbs_lower_{k}"), n(a_), n(b_), "front_bulkhead_support", n("fbs_lower"))
+        for k, (a_, b_) in enumerate((("fb_top", "fs_top"), ("fs_top", "fa_top"), ("fa_top", "fr_top"),
+                                      ("fr_top", "fh_fbs"))):
+            f.add(n(f"fbs_upper_{k}"), n(a_), n(b_), "front_bulkhead_support", n("fbs_upper"))
+        for st in ("fs", "fr"):
+            f.add(n(f"{st}_vert_lo"), n(f"{st}_bot"), n(f"{st}_uca"), "front_bulkhead_support", n(f"{st}_vertical"))
+            f.add(n(f"{st}_vert_hi"), n(f"{st}_uca"), n(f"{st}_top"), "front_bulkhead_support", n(f"{st}_vertical"))
+        for k, (a_, b_) in enumerate((("fb_bot", "fs_uca"), ("fs_uca", "fb_top"),            # bulkhead bay
+                                      ("fs_uca", "fr_uca"), ("fs_bot", "fr_uca"),            # wishbone bay
+                                      ("fs_uca", "fa_top"), ("fa_top", "fr_uca"),
+                                      ("fr_uca", "fh_bot"), ("fr_uca", "fh_sis"), ("fr_uca", "fh_fbs"))):  # rack bay
+            f.add(n(f"fbox_diag_{k}"), n(a_), n(b_), "front_bulkhead_support")
         # front hoop bracing (F.6.3)
         f.add(n("fh_brace"), n("fh_top"), n("fb_top"), "front_hoop_bracing")
-        # side impact structure (F.6.4)
-        f.add(n("sis_upper"), n("fh_sis"), n("mh_sis"), "side_impact")
+        # side impact structure (F.6.4); with the pack behind the seat it is also the pack's
+        # side protection (F.11.2)
         f.add(n("sis_lower_front"), n("fh_bot"), n("h_bot"), ("side_impact", "harness_attachment"), n("sis_lower"))
         f.add(n("sis_lower_rear"), n("h_bot"), n("mh_bot"), ("side_impact", "harness_attachment"), n("sis_lower"))
         f.add(n("sis_diag_front"), n("fh_sis"), n("h_bot"), "side_impact")
-        f.add(n("sis_diag_rear"), n("h_bot"), n("mh_sis"), "side_impact")
-        # main hoop bracing and supports (F.5.9, F.6.6); rear bay = pack protection (F.11.2)
+        if bay_top:          # the upper SIS carries the X over the pack at p_sis: a W truss
+            f.add(n("sis_upper_0"), n("fh_sis"), n("p_sis"), "side_impact", n("sis_upper"))
+            f.add(n("sis_upper_1"), n("p_sis"), n("mh_sis"), "side_impact", n("sis_upper"))
+            f.add(n("sis_diag_mid"), n("h_bot"), n("p_sis"), "side_impact")
+            f.add(n("sis_diag_rear"), n("p_sis"), n("mh_bot"), "side_impact")
+        else:
+            f.add(n("sis_upper"), n("fh_sis"), n("mh_sis"), "side_impact")
+            f.add(n("sis_diag_rear"), n("h_bot"), n("mh_sis"), "side_impact")
+        # main hoop bracing and the rear box (F.5.9, F.6.6, F.11.3)
         f.add(n("mh_brace"), n("mh_br"), n("rb_top"), "main_hoop_bracing")
-        sup = ("main_hoop_bracing_support", "battery_protection")
-        f.add(n("rear_upper_front"), n("mh_sis"), n("rs_top"), sup, n("rear_upper"))
-        f.add(n("rear_lower_front"), n("mh_bot"), n("rs_bot"), sup, n("rear_lower"))
-        f.add(n("rear_vertical"), n("rs_bot"), n("rs_top"), sup)
-        f.add(n("rear_diag_front"), n("mh_bot"), n("rs_top"), sup)
-        rear = ["rs", "rr", "rb"] if L.x_rr is not None else ["rs", "rb"]
-        for k, (a_, b_) in enumerate(zip(rear, rear[1:])):
-            sfx = "" if k == 0 else str(k + 1)
-            f.add(n(f"rear_upper_rear{sfx}"), n(f"{a_}_top"), n(f"{b_}_top"), sup, n("rear_upper"))
-            f.add(n(f"rear_lower_rear{sfx}"), n(f"{a_}_bot"), n(f"{b_}_bot"), sup, n("rear_lower"))
-            f.add(n(f"rear_diag_rear{sfx}"), n(f"{a_}_bot"), n(f"{b_}_top"), sup)
-            if b_ == "rr":
-                f.add(n("rear_vertical2"), n("rr_bot"), n("rr_top"), sup)
-        f.add(n("rb_side"), n("rb_bot"), n("rb_top"), ("rear_impact",) + sup)
+        for k, (a_, b_) in enumerate((("mh_sis", "rs_top"), ("rs_top", "ra_top"), ("ra_top", "rb_top"))):
+            f.add(n(f"rear_upper_{k}"), n(a_), n(b_), sup, n("rear_upper"))
+        for k, (a_, b_) in enumerate((("mh_bot", "rs_bot"), ("rs_bot", "rb_bot"))):
+            f.add(n(f"rear_lower_{k}"), n(a_), n(b_), sup, n("rear_lower"))
+        f.add(n("rs_vert_lo"), n("rs_bot"), n("rs_uca"), sup, n("rs_vertical"))
+        f.add(n("rs_vert_hi"), n("rs_uca"), n("rs_top"), sup, n("rs_vertical"))
+        for k, (a_, b_) in enumerate((("mh_bot", "rs_uca"), ("rs_uca", "mh_sis"),           # brace-support bay
+                                      ("rs_uca", "rb_uca"), ("rs_bot", "rb_uca"),            # wishbone bay
+                                      ("rs_uca", "ra_top"), ("ra_top", "rb_uca"))):
+            f.add(n(f"rbox_diag_{k}"), n(a_), n(b_), sup)
+        f.add(n("rb_side_lo"), n("rb_bot"), n("rb_uca"), ("rear_impact",) + sup, n("rb_side"), tube=rb_tube)
+        f.add(n("rb_side_hi"), n("rb_uca"), n("rb_top"), ("rear_impact",) + sup, n("rb_side"), tube=rb_tube)
 
     # hoops: one continuous tube each
     fh = ["fh_bot_L", "fh_sis_L", "fh_fbs_L", "fh_top_L", "fh_top_R", "fh_fbs_R", "fh_sis_R", "fh_bot_R"]
@@ -443,85 +558,105 @@ def build(p: Params | None = None, hardpoints: dict | None = None, attach_tol: f
         f.add(f"front_hoop_{k}", fh[k], fh[k + 1], "front_hoop", "front_hoop")
     for k in range(len(mh) - 1):
         f.add(f"main_hoop_{k}", mh[k], mh[k + 1], "main_hoop", "main_hoop")
-    # cross members
+    # front bulkhead
     f.add("fb_bottom", "fb_bot_L", "fb_bot_R", "front_bulkhead")
     f.add("fb_top", "fb_top_L", "fb_top_R", "front_bulkhead")
     f.add("fb_side_L", "fb_bot_L", "fb_top_L", "front_bulkhead")
     f.add("fb_side_R", "fb_bot_R", "fb_top_R", "front_bulkhead")
-    fb_w = 2 * p.fb_hw + 2 * p.tubes["B"].r
-    fb_h = p.fb_top - p.fb_bottom + 2 * p.tubes["B"].r
-    if fb_w > 400 or fb_h > 350:        # F.8.4.3.a
-        f.add("fb_diagonal", "fb_bot_L", "fb_top_R", "front_bulkhead_brace")
-    f.add("fs_floor", "fs_bot_L", "fs_bot_R", "structural")
-    f.add("fs_top_cross", "fs_top_L", "fs_top_R", "structural")
-    f.add("fbox_floor_diag_front", "fb_bot_L", "fs_bot_R", "structural")
-    f.add("fbox_floor_diag_rear", "fs_bot_R", "fh_bot_L", "structural")
-    f.add("fh_floor", "fh_bot_L", "fh_bot_R", "structural")
-    f.add("harness_bar", "h_bot_L", "h_bot_R", "harness_attachment")
-    f.add("cockpit_floor_diag_front", "fh_bot_L", "h_bot_R", "structural")
-    f.add("cockpit_floor_diag_rear", "h_bot_R", "mh_bot_L", "structural")
-    f.add("mh_floor", "mh_bot_L", "mh_bot_R", "structural")
+    f.add("fb_diagonal", "fb_bot_L", "fb_top_R", "front_bulkhead_brace")     # F.8.4.3 (honeycomb IA, > 400 x 350)
+    # floor, front to back: a cross tube at every station, one diagonal per bay
+    # floor, front to back: a cross tube at every station, one diagonal per bay (non-primary
+    # tube except the harness bar and the rear bulkhead's bottom)
+    NP = "non_primary"
+    floor = ["fb_bot", "fs_bot", "fr_bot", "fh_bot", "h_bot", "mh_bot", "rs_bot", "rb_bot"]
+    # (the crosses at the support rails' bends are the same size as the rails, F.5.2.3)
+    cross = {"fs_bot": ("fs_floor", "front_bulkhead_support"), "fr_bot": ("fr_floor", "front_bulkhead_support"),
+             "fh_bot": ("fh_floor", NP), "h_bot": ("harness_bar", "harness_attachment"), "mh_bot": ("mh_floor", NP),
+             "rs_bot": ("rs_floor", "main_hoop_bracing_support")}
+    for st, (name, role) in cross.items():
+        f.add(name, f"{st}_L", f"{st}_R", role)
+    f.add("rb_bottom", "rb_bot_L", "rb_bot_R", "rear_impact", tube=rb_tube)
+    for k, (a_, b_) in enumerate(zip(floor, floor[1:])):
+        sa, sb = ("L", "R") if k % 2 == 0 else ("R", "L")
+        f.add(f"floor_diag_{k}", f"{a_}_{sa}", f"{b_}_{sb}", NP)
+    # top of the front box (z = bulkhead top): the rocker station's cross and the dampers'
+    # node on it, one diagonal each side of it (fs_top and fr_top sit on straight rails)
+    f.add("fa_top_cross", "fa_top_L", "fa_top_R", "front_bulkhead_support")
+    f.add("fa_damper_L", "fa_top_L", "fa_damper", NP)
+    f.add("fa_damper_R", "fa_damper", "fa_top_R", NP)
+    f.add("ftop_diag_0", "fb_top_L", "fa_top_R", NP)
+    f.add("ftop_diag_1", "fa_top_R", "fh_fbs_L", NP)
+    # cockpit, main hoop: the shoulder bar; with the pack behind the seat, a diagonal in the
+    # main hoop's plane behind the pack (the cockpit's rear end can't rack) and an X over
+    # the pack at the upper SIS height, under the driver's back (closes the cockpit's
+    # section over the pack bay; the open length is from there to the front hoop)
     f.add("shoulder_bar", "mh_sb_L", "mh_sb_R", "shoulder_harness_bar")
-    f.add("rs_floor", "rs_bot_L", "rs_bot_R", "battery_protection")
-    f.add("rear_floor_diag_front", "mh_bot_L", "rs_bot_R", "structural")
-    if L.x_rr is not None:
-        f.add("rr_floor", "rr_bot_L", "rr_bot_R", "battery_protection")
-        f.add("rear_floor_diag_rear", "rs_bot_R", "rr_bot_L", "structural")
-        f.add("rear_floor_diag_rear2", "rr_bot_L", "rb_bot_R", "structural")
-    else:
-        f.add("rear_floor_diag_rear", "rs_bot_R", "rb_bot_L", "structural")
-    f.add("rb_top", "rb_top_L", "rb_top_R", "rear_impact")
-    f.add("rb_bottom", "rb_bot_L", "rb_bot_R", "rear_impact")
-    f.add("rb_diagonal", "rb_top_L", "rb_bot_R", "rear_impact")
+    if bay_top:
+        f.add("mh_diagonal", "mh_bot_L", "mh_sis_R", NP)
+        f.add("pbay_cross", "p_sis_L", "p_sis_R", NP)
+        f.add("pbay_diag_0", "p_sis_L", "mh_sis_R", NP)
+        f.add("pbay_diag_1", "p_sis_R", "mh_sis_L", NP)
+    # top of the rear box (upper SIS height): the rocker station's cross and the dampers'
+    # node on it, one diagonal each side of it
+    f.add("ra_top_cross", "ra_top_L", "ra_top_R", "main_hoop_bracing_support")
+    f.add("ra_damper_L", "ra_top_L", "ra_damper", NP)
+    f.add("ra_damper_R", "ra_damper", "ra_top_R", NP)
+    f.add("rtop_diag_0", "mh_sis_L", "ra_top_R", NP)
+    f.add("rtop_diag_1", "ra_top_R", "rb_top_L", NP)
+    # rear bulkhead (F.11.3): top, bottom, sides, diagonal
+    f.add("rb_top", "rb_top_L", "rb_top_R", "rear_impact", tube=rb_tube)
+    f.add("rb_diagonal", "rb_top_L", "rb_bot_R", "rear_impact", tube=rb_tube)
 
-    mids = ["rs", "rr"] if L.x_rr is not None else ["rs"]
     for side in "LR":
         def n(k):
             return f"{k}_{side}"
         f.chains |= {
-            n("upper_sis"): [n("fh_sis"), n("mh_sis")],
+            n("upper_sis"): [n("fh_sis"), n("p_sis"), n("mh_sis")] if bay_top else [n("fh_sis"), n("mh_sis")],
             n("lower_sis"): [n("fh_bot"), n("h_bot"), n("mh_bot")],
-            n("fb_support_upper"): [n("fb_top"), n("fs_top"), n("fh_fbs")],
-            n("fb_support_lower"): [n("fb_bot"), n("fs_bot"), n("fh_bot")],
+            n("fb_support_upper"): [n("fb_top"), n("fs_top"), n("fa_top"), n("fr_top"), n("fh_fbs")],
+            n("fb_support_lower"): [n("fb_bot"), n("fs_bot"), n("fr_bot"), n("fh_bot")],
             n("fh_brace"): [n("fh_top"), n("fb_top")],
             n("mh_brace"): [n("mh_br"), n("rb_top")],
-            n("mh_brace_support_upper"): [n("rb_top")] + [n(f"{s_}_top") for s_ in mids[::-1]] + [n("mh_sis")],
-            n("mh_brace_support_lower"): [n("rb_top")] + [n(f"{s_}_bot") for s_ in mids[::-1]] + [n("mh_bot")],
-            n("rear_upper"): [n("mh_sis")] + [n(f"{s_}_top") for s_ in mids] + [n("rb_top")],
-            n("rear_lower"): [n("mh_bot")] + [n(f"{s_}_bot") for s_ in mids] + [n("rb_bot")],
+            n("mh_brace_support_upper"): [n("rb_top"), n("ra_top"), n("rs_top"), n("mh_sis")],
+            n("mh_brace_support_lower"): [n("rb_top"), n("rb_uca"), n("rs_bot"), n("mh_bot")],
+            n("rear_upper"): [n("mh_sis"), n("rs_top"), n("ra_top"), n("rb_top")],
+            n("rear_lower"): [n("mh_bot"), n("rs_bot"), n("rb_bot")],
         }
         f.bays |= {
-            n("side_impact"): [n("fh_bot"), n("h_bot"), n("mh_bot"), n("mh_sis"), n("fh_sis")],
-            n("fb_support_front"): [n("fs_bot"), n("fb_bot"), n("fb_top"), n("fs_top")],
-            n("fb_support_rear"): [n("fh_bot"), n("fs_bot"), n("fs_top"), n("fh_fbs"), n("fh_sis")],
-            n("mh_brace_support"): [n("mh_bot"), n("rs_bot"), n("rs_top"), n("mh_sis")],
+            n("side_impact"): [n("fh_bot"), n("h_bot"), n("mh_bot"), n("mh_sis")]
+            + ([n("p_sis")] if bay_top else []) + [n("fh_sis")],
+            n("fb_support_front"): [n("fb_bot"), n("fs_bot"), n("fs_uca"), n("fs_top"), n("fb_top")],
+            n("fb_support_mid"): [n("fs_bot"), n("fr_bot"), n("fr_uca"), n("fr_top"), n("fa_top"), n("fs_top"),
+                                  n("fs_uca")],
+            n("fb_support_rear"): [n("fr_bot"), n("fh_bot"), n("fh_sis"), n("fh_fbs"), n("fr_top"), n("fr_uca")],
+            n("mh_brace_support"): [n("mh_bot"), n("rs_bot"), n("rs_uca"), n("rs_top"), n("mh_sis")],
+            n("rear_bay"): [n("rs_bot"), n("rb_bot"), n("rb_uca"), n("rb_top"), n("ra_top"), n("rs_top"),
+                            n("rs_uca")],
         }
-        for k, (a_, b_) in enumerate(zip(mids, mids[1:] + ["rb"])):
-            f.bays[n(f"rear_bay{'' if k == 0 else k + 1}")] = [n(f"{a_}_bot"), n(f"{b_}_bot"), n(f"{b_}_top"),
-                                                               n(f"{a_}_top")]
     f.chains |= {"front_hoop": fh, "main_hoop": mh, "shoulder_bar": ["mh_sb_L", "mh_sb_R"],
                  "rb_upper": ["rb_top_L", "rb_top_R"], "rb_lower": ["rb_bot_L", "rb_bot_R"],
                  "rb_diagonal": ["rb_top_L", "rb_bot_R"],
                  "front_bulkhead": ["fb_bot_L", "fb_top_L", "fb_top_R", "fb_bot_R"]}
-    if hardpoints:
+    if hardpoints is not None:
         attach(f, hardpoints, attach_tol)
     return f
 
 
 def attach(f: Frame, points: dict, tol: float = 60.0):
     """Put each frame-side hardpoint on the frame. Frame.attachments[name] =
-    (node, bracket offset mm, how), how one of:
-      "node"            within 15 mm of an existing node;
+    (node, offset mm, how), how one of:
+      "node"            within Params.node_tol of a node (the pickup's tab / clevis);
       "member <name>"   within `tol` of a member: a node is added there (the member split),
                         the offset is the bracket's;
       "stubs <mm>"      farther: a node at the point, tied by two new size-C tubes to the
                         two nearest nodes (placeholders for a pickup structure to design;
                         the total stub length is given).
     """
+    node_tol = f.params.node_tol
     for name, xyz in points.items():
         q = np.asarray(xyz, float)
         node, d = min(((k, float(np.linalg.norm(v - q))) for k, v in f.nodes.items()), key=lambda t: t[1])
-        if d <= 15.0:
+        if d <= node_tol:
             f.attachments[name] = (node, d, "node")
             continue
         best = None

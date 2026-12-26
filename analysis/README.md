@@ -475,7 +475,8 @@ open) and a steel spaceframe (tq #494).
 - `design.py`: the targets, the hardpoints that meet them (the instant centres are adjusted
   until the measured roll centre, swing arm and anti hit the targets, the tie rod's inner
   point is placed for least bump steer, the rocker is sized for the motion ratio), and the
-  rates on kmslap's `4wd_dti` car (286 kg, CG 271 mm, 53 % front).
+  rates on the rev-2 car (`REV2_CAR`: wheelbase 1535, tracks 1200 / 1200, and the chassis's
+  bottom-up 277.6 kg, CG 294 mm, 52.7 % front in place of kmslap's `4wd_dti` estimate).
 - `hardpoints.py` + `hardpoints.toml`: the file the chassis reads (below). `plots.py`, `cad.py`.
 
 ```sh
@@ -499,16 +500,34 @@ Targets, and why (refs in `~/dev/racecar-refs/`: Porto 2026 roll-heave, Aston 20
 | bump steer | < 0.01 deg/25 mm | | |
 | travel, motion ratio | +-30 mm, 0.9 | | 54 mm of damper stroke (Ohlins TTX25 FSAE, 57 mm) |
 
-The design meets these numbers, measured by `geometry.py`. Front then rear: RC 29.8 / 45.0 mm,
-FVSA 1503 / 1400 mm, camber gain -0.95 / -1.02 deg per 25 mm, bump steer -0.004 / -0.001 deg per
+**Rev 2 (tq #504): the hardpoints for the compact car.** Wheelbase 1535 and tracks 1200 / 1200
+(top EV cars run 1530-1540 / 1200-1250, HyTech 1535 / 1200), and the points placed so the
+frame can carry every one on a node:
+
+- each axle's upper and lower pickups share two transverse stations (one frame "vertical"
+  per station carries both): front legs at +105 / -15 mm from the axle, rear at +-75 mm.
+  The front rear legs stay ahead of the rack (tie rods at -62 mm): swept further back (-90
+  to -120) they hit the rim at full lock or squeeze the tie rod (-1 to -5 mm); the front
+  hoop goes behind the rack instead;
+- the rockers sit between the legs on the boxes' top rails, 25 mm above the rail's node
+  (front +45 mm at z 495 on the front box top, rear at the axle at z 397 on the rear box
+  top), and the transverse dampers run inboard to one node on the centreline per axle,
+  end to end, as on HyTech's hub-motor car;
+- the rear toe link's inner end lands 30 mm from the rear upper pickup's node, on the rear
+  bulkhead.
+
+The design meets the targets, measured by `geometry.py`. Front then rear: RC 29.8 / 45.0 mm,
+FVSA 1504 / 1400 mm, camber gain -0.95 / -1.02 deg per 25 mm, bump steer -0.003 / -0.001 deg per
 25 mm, KPI 7.0 / 6.0, scrub 10.4 / 11.4 mm, caster 5.0 / 0, trail 17.7 / 0 mm. With 225 lbf/in
-springs at motion ratio 0.90 the ride frequencies are 3.15 / 3.42 Hz. The anti-roll bars add
-41.6 / 11.1 N/mm at the wheel, which gives 0.60 deg/g and a front TLLTD of 0.564. Anti-dive is
+springs at motion ratio 0.90 the ride frequencies are 3.23 / 3.46 Hz. The anti-roll bars add
+54.0 / 17.7 N/mm at the wheel, which gives 0.60 deg/g and a front TLLTD of 0.557. Anti-dive is
 19.9 %, anti-squat 25.0 %, rear anti-lift under braking 14.6 % and front anti-lift under drive
-12.3 %. At 26 deg inner lock the outer wheel is at 20.1 deg (Ackermann 87 %) with 21.5 mm of
-rack travel. At 25 m/s the aero sinks the car 6 mm at the front and 7 mm at the rear. The
-roll centre's lateral movement is large (~45 mm per degree of roll); that is the next thing
-to tune.
+12.3 %. At 26 deg inner lock the outer wheel is at 20.1 deg (Ackermann 83 %) with 21.5 mm of
+rack travel (the shorter wheelbase needs ~5 % less lock for the same hairpin). At 25 m/s the
+aero sinks the car 6 mm at the front and 7 mm at the rear. The roll centre's lateral
+movement is large (~45 mm per degree of roll); that is the next thing to tune. (Rev 1, for
+wheelbase 1615 and tracks 1220 / 1200 on kmslap's 286 kg car: 3.15 / 3.42 Hz, TLLTD 0.564,
+Ackermann 87 %.)
 
 Packaging inside the 10-inch rim (inner barrel radius 112 mm, an ESTIMATE), radius from the
 axle: brake disc 90 mm, caliper 104 mm, ball joints 82 / 88 mm with 12 mm housings, bearing
@@ -517,9 +536,9 @@ The ball joints sit 22 mm inboard of the wheel's centre plane, which keeps the s
 small. The legs are narrow near the joint, so the rim's edge clears them at full lock. The
 steering arm sits behind the axle and 61 mm high, so the tie rod passes over the motor. The
 pushrod meets the lower wishbone inboard of the motor's end, on a cross tube. Over +-30 mm
-bump x full lock, the smallest clearances are 1.6 mm (front tie rod to the motor), 1.9 mm
-(front lower rear leg to the rim) and 2.4 mm (tie rod to the upper rear leg). The rear has
-7.7 mm or more everywhere. With the AMK motor (assumed 130 mm long) the front tie rod hits it
+bump x full lock, the smallest clearances are 1.5 mm (front tie rod to the motor), 2.2 mm
+(front lower front leg to the rim) and 5.0 mm (front upper front leg to the rim); at the
+rear 1.5 mm (toe link to the upper rear leg). With the AMK motor (assumed 130 mm long) the front tie rod hits it
 by 2 mm at full bump and lock. The fix is the AMK drawing, then either 2 deg less lock or a
 higher steering arm.
 
@@ -544,11 +563,11 @@ numbers, for information only). The file is generated. Edit the spec in `design.
 **Into kmslap's car model** (`out/suspension/car_fields_dti.json`; `kmslap/car` itself is not
 changed here):
 - `Car.roll_stiffness_front` (the front share of lateral load transfer, used by `envelope.py`,
-  `mintime_dt.py`, `twotrack.py` and `torque_control.py`) becomes 0.564, in place of the 0.5
+  `mintime_dt.py`, `twotrack.py` and `torque_control.py`) becomes 0.557, in place of the 0.5
   guess.
 - New `Car` fields would carry the rest: `rc_height_front/rear` (0.030 / 0.045 m),
   `anti_dive_front`, `anti_squat_rear`, `anti_lift_*` (0.20 / 0.25 / 0.15 / 0.12),
-  `wheel_rate_front/rear` (31.9 kN/m), roll stiffness per axle (32.2 / 22.0 kN m/rad) and the
+  `wheel_rate_front/rear` (31.9 kN/m), roll stiffness per axle (34.0 / 24.2 kN m/rad) and the
   unsprung mass per corner (13.8 kg).
 - The double-track model would split lateral load transfer into a geometric part (sprung mass
   x RC height + unsprung mass x wheel radius, with no lag) and an elastic part (through the
@@ -564,8 +583,8 @@ a 7-inch rim: lateral and combined runs at 8-14 psi, -4 to 0 deg camber, 0.2-1.5
 loaded radius and vertical stiffness against load and pressure. The kinematics don't depend
 on it, but the ride rates (tyre rate 105 N/mm assumed), the loaded radius (203 mm) and the
 static camber targets do. Also open: the motor brand (AMK DD5 drawing needed), the rim (a
-custom CFRP rim gains barrel radius), the steering-lock target, and the frame pickups once
-#494 places its tubes.
+custom CFRP rim gains barrel radius) and the steering-lock target. The frame pickups are
+placed (rev 2: every one on a frame node, `kmslap chassis describe`).
 
 ## Chassis design
 
@@ -578,33 +597,100 @@ the 95th-percentile template, the car packaged in it, and its stiffness and CAD.
   36 manual (SES / inspection) items. `RULES.md` is the digest and the readings taken. Tube
   sizes, bends and triangulation apply to a tube frame; the rest reads named features a
   monocoque can fill too (#497).
-- `frame.py`: nodes and members from ~50 parameters, every tube tagged with its F.3.2.1
+- `frame.py`: nodes and members from ~60 parameters, every tube tagged with its F.3.2.1
   role; stations derived from the driver (hip to pedals, steering wheel, helmet line sets
-  the main hoop height) and the accumulator envelope (rear bay).
-- `packaging.py`: the driver, the accumulator (`kmslap accumulator` layout, COSMX 140s1p,
-  3 rows x 2 layers), DTI/AMK hub-motor corners, DTI F-SiC inverters, the vehicle computer,
-  the front node, cooling, ZED X and OS1 with their forward views; clashes; mass, CG and
-  inertia from the parts (estimates marked in each part's `source`).
+  the main hoop height), the suspension's stations (wishbone legs, rockers) and the
+  accumulator's place (behind the seat, or behind the main hoop as in rev 1).
+- `packaging.py`: the driver, the accumulator (`kmslap accumulator` layout), DTI/AMK
+  hub-motor corners, DTI F-SiC inverters, the vehicle computer, the front node, side-pod
+  radiators (`radiator_core`, sized from the motors' and inverters' losses), ZED X and OS1
+  with their forward views, the (stepped) firewall; clashes; mass, CG and inertia from the
+  parts (estimates marked in each part's `source`).
 - `hardpoints.py` reads the suspension's hardpoints (#495's schema
   `kmslap.suspension.hardpoints/1`); without explicit parameters the frame takes its
-  wheelbase and tracks and puts stations on the wishbone legs. Each frame-side pickup lands
-  on a node, a new node on a tube (bracket offset reported) or, past 60 mm, a node with two
-  placeholder stubs (structure still to design).
+  wheelbase and tracks and builds its suspension stations on the pickups. A pickup within
+  40 mm of a node is on it (the clevis tab); otherwise it gets a new node on a tube (bracket
+  offset reported) or, past 60 mm, a node with two placeholder stubs.
 - `stiffness.py`: torsional stiffness with a 3D beam FE (numpy/scipy, checked against
   closed forms in the tests): rear pickups held, a couple at the front pickups.
-- `cad.py`: STEP / STL / glTF / iso and side PNGs with build123d, through
-  `kmslap/accumulator/cad.sh`.
+- `packs.py`: the accumulator's three placements, each refitted with the COSMX and the P50B
+  pack (`kmslap accumulator` layouts) and built into the car. `compare.py`: the bottom-up
+  car against kmslap's `ng_4wd_dti` (`car/nextgen.py`, read only).
+- `cad.py`: STEP / STL / glTF / iso, side and rear 3/4 PNGs with build123d, through
+  `kmslap/accumulator/cad.sh`, with the suspension's CAD (links, rockers, dampers, hub
+  motors, wheels) from the same hardpoints.
 
 ```sh
 kmslap chassis describe            # dimensions, mass/CG, clashes, sensor views, pickups
 kmslap chassis check --manual      # rules (exit 1 on a fail)
 kmslap chassis stiffness           # N m/deg between the axles
-kmslap chassis cad                 # out/chassis/chassis_spaceframe.{step,stl,glb,json,png}
+kmslap chassis packs               # where the pack goes: the placements x packs, built
+kmslap chassis compare             # against car/nextgen.py, and what it would change
+kmslap chassis cad                 # out/chassis/chassis_spaceframe.{step,stl,glb,json,_iso/_side/_rear34.png}
 ```
 
-First design (Dec 2026): wheelbase 1615, tracks 1220/1200 (#495's), frame 37 kg of 1 in
-tube (0.095 / 0.065 / 0.049 wall by role), car 288 kg with a 78 kg driver, CG 311 mm high,
-48.8% front, ~1250 N m/deg. kmslap's `4wd_dti` estimate is 286 kg, 271 mm, 53% front.
+**Rev 2 (tq #504).** Rev 1 (#494) was long and soft: the pack hung behind the main hoop
+over the rear axle, the rear box sized around it. Rev 2 follows the top EV cars
+(`~/dev/racecar-refs/teams/BENCHMARK.md`; HyTech's 4WD hub-motor steel car): a short rear
+box that ends just behind the rear axle and narrows hard to the pickups, both rockers on
+the rear box's top with the dampers end to end across it (the front the same on the front
+box's top), the radiators in side pods beside the main hoop outside the frame, a steeply
+reclined driver, and every bay triangulated with every pickup on a node.
+
+| | rev 1 (#494) | rev 2 (#504) | target |
+|---|---|---|---|
+| wheelbase, tracks | 1615, 1220 / 1200 | 1535, 1200 / 1200 | 1535, 1200 / 1200 |
+| accumulator | COSMX 140s1p, 467 x 384 x 305, behind the main hoop over the axle | Molicel P50B 142s3p (8 Modules, 2 x 2, turned), 291 x 581 x 188, behind the seat | out of the cantilever |
+| frame | 37.2 kg, 121 tubes | 37.5 kg, 140 tubes | <= 30 kg |
+| torsional stiffness | 1255 N m/deg | 2802 N m/deg | >= 2500 (aim 3000) |
+| frame length, main hoop top | 2315, 1165 | 2158, 1103 | |
+| car with a 78 kg driver | 287.5 kg | 277.6 kg | <= 275 |
+| CG height | 311 mm | 294 mm | <= 290 |
+| front weight | 48.8 % | 52.7 % | 50-53 % |
+| yaw inertia | 134 kg m^2 | 108 kg m^2 | |
+| pickups | 9 mid-tube brackets, 3 off the frame (stubs) | all 26 on nodes | on nodes |
+| rules | 62 pass, 1 review (pickups) | 63 pass, 0 review | 0 fail |
+
+How it gets there:
+
+- **The pack behind the seat** (`kmslap chassis packs`): between the driver's back and the
+  main hoop, inside the side impact structure, the firewall stepped over it (a panel
+  behind the seat back, a lid, then the main hoop panel). Of the placements, it puts the
+  CG forward (52.7 % front against 45 % behind the main hoop) and close to the yaw axis
+  (108 kg m^2 against 142), keeps the rear box small (frame 37.5 kg against ~42, 2160 mm
+  long against ~2400) and passes every rule. Behind the main hoop it sits ~5 mm lower but
+  needs a wider, longer, size-B rear box. Beside the driver no Module fits the 94 mm
+  pocket between the hips and the side impact tubes (COSMX rows are 130 wide, P50B 146):
+  the cockpit would widen to +-370-390 mm and the pack would sit in the side-impact crush
+  zone. Only the P50B fits behind the seat (581 x 291 x 188 standing 291 deep); the COSMX
+  packs are 305 high in two layers or too long in one (it would need the main hoop 190 mm
+  further back). The P50B is also 8 kg lighter and 0.9 kWh bigger.
+- **Stiffness**: the cockpit (open from the front hoop to the main hoop) was most of the
+  twist. A diagonal in the main hoop's plane behind the pack, an X over the pack at the
+  upper SIS height under the driver's back (`pack_bay_top_x` places it clear of the torso
+  and the seat shell) and a W in each side impact bay close the cockpit's rear 300 mm; the
+  boxes are triangulated top, bottom and sides; the cockpit is a parallel box (+-335 mm,
+  the pack's width); the lower pickups' nodes sit under their clevises, deepening the
+  boxes; and the tubes are the lightest that meet each size with the bigger OD where it
+  costs nothing (A 1.125 x 0.083, B 1.25 x 0.049, C 1.0 x 0.049, non-primary 1.0 x 0.035).
+- **Mass is not met.** The rules-sized tubes (hoops, side impact, braces, bulkhead, harness
+  and shoulder bars, size A/B) weigh 18.0 kg and the size-C supports the rules ask for
+  (front bulkhead supports, main hoop brace supports, the rear bulkhead) 13.2 kg: 31 kg
+  before a floor or top tube. The rest is 6.2 kg of non-primary tube. 30 kg needs fewer
+  C-size support bays (fewer pickup stations) or a composite/aluminium structure (#497).
+- The front box is 470 mm high so the T.1.2 template (350 mm) passes over its floor tubes;
+  the rear box's top is the upper SIS height (the rear bulkhead's top edge must be in the
+  SIS zone); the front hoop is 90 mm behind the front wishbones' rear legs, behind the rack.
+- DT.2.4.2: the OS1 moves to the nose over the attenuator (aero zone, like AMZ's front-wing
+  lidar; the front box's top carries the dampers); the ZED X stays under the main hoop.
+
+Against kmslap's `ng_4wd_dti` (`kmslap chassis compare`; `car/nextgen.py` unchanged): 277.6
+against 292.5 kg (78 against 75 kg driver), CG 0.294 against 0.292 m, front 0.527 against
+0.483, Izz 108 against 124 kg m^2. By group: frame +9.5 kg (37.5 against 28), pack -10.4
+(P50B), corners -8.7, aero -4.8 (12 kg estimate here), driverless kit -6.7 (no EBS,
+steering actuator, INS or RES here). To carry rev 2, nextgen.py would take WHEELBASE 1.535,
+TRACK_REAR 1.200, a 37.5 kg frame, the P50B 142s3p pack behind the seat (x ~1.04 m, z ~0.19
+m), the inverters, LV and computer in the rear box, the radiators beside the main hoop.
 
 ## Drivetrains and torque control (WIP)
 
