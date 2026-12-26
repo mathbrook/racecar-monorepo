@@ -22,7 +22,8 @@ the Orin's buck-boost but the CM5's hold-up controller still a placeholder, and 
 and camera sheets (`10_Ethernet`, `11_GMSL2`, tq #518: [The network](#the-network-10_ethernet),
 [The camera](#the-camera-11_gmsl2)), each drawn around a part not yet placed: the switch's
 symbol is held by the pin-table check and the GMSL2 deserializer's datasheet could not be
-downloaded. The connector sheet is empty. The KiCad sheets are the
+downloaded. The connector sheet (`12_Connectors`, tq #520) is drawn: every off-board net
+ends on an Amphenol AT/ATM, M12 X-coded, FAKRA, USB-C or header pin ([Connectors](#connectors)). The KiCad sheets are the
 reference until the Altium sheets catch up, then they go.
 
 ## Contents
@@ -131,6 +132,10 @@ The user (binding):
 | 2026-12-26 | Camera: the ZED X takes 6-30 V over the coax, 1.46 W typical (Stereolabs), and the ZED Link cards put 12 V on it, so `POC_CAM0/1` are `VIN_ORIN` (12 V) through TPS1H200A-Q1 high sides at 0.5 A, on while `3V3_ORIN` is up. Deserializer: the MAX9296A (two GMSL2 links, the ZED Link Mono's; the Duo and Quad use the MAX96712), not drawn: analog.com refuses scripted downloads | `POC_CAM` "buck, eFuse per link", `1V2_GMSL` |
 | 2026-12-26 | Deserializer drawn (tq #519): U1103 MAX9296A from its 298-page data sheet (19-100424 Rev 0); link A to CSI-2 port A on `ORIN_CSI0/1` (4 lanes, CSI0 clock), link B to port B on `ORIN_CSI2/3`; CFG0 10.0k to GND (I2C, address 0x90), CFG1 10.0k to GND (coax, GMSL2, 6 Gbps); `VDD` and `VTERM` from `1V2_GMSL` (LMR36015-Q1 from `VIN_ORIN`, the `1V2_NET` block; the internal 1.0 V regulator, REG_ENABLE then REG_MNL), `VDD18` from `1V8_GMSL` (TLV76701 from `3V3_ORIN`), `VDDIO` `3V3_ORIN` (`CAM_I2C` is 3.3 V open drain); `PWDNB` pulled up, not driven by `CAM0_PWDN` | "deserializer core buck/LDO", `1V8_ORIN`, `PWDN` from `GMSL_PWDN` |
 | 2026-12-26 | Orin re-check against DS-10712 v1.7, DG-10931 v1.5, DA-11434 v1.0 (Q19 closed): `MODULE_ID` pulled up (R925) with a legacy-module interlock on the buck-boost enable (D903); `POWER_EN` divider 49.9k/47k (4.7 V); `5V_ORIN` enabled by `3V3_ORIN`; `CAM0_PWDN`, `CSI1_CLK`, `CSI3_CLK` unused; socket footprint from TE 2309409 rev 6 | v0.1 drawing: `MODULE_ID` open, 91k (3.1 V), `5V_ORIN` on `VIN_ORIN`, no socket footprint |
+| 2026-12-26 | Connectors (12_Connectors, tq #520): Amphenol Sine AT (13 A) and ATM (7.5 A) right-angle PCB receptacles, DT/DTM compatible, for every harness branch (PWR ATF13-4P, SDC ATF13-2P on its own, ACT ATF13-12PA, FRONT-A/B and REAR-A/B ATM13-12P keys A-D, ACC/COCKPIT/SENSORS-A/B ATM13-08P keys A-D); HARTING 21 03 381 4804 M12 X-coded for the OS1 and debug Ethernet; Rosenberger 59S2AA-400A5-Z twin FAKRA Z; GCT USB4105 USB-C for CM5 boot and Orin recovery; FTSH-105 console header | groups only; "M12 X-coded or an automotive Ethernet connector" |
+| 2026-12-26 | `LV_IN` on two AT contacts, each with its own 10 A fuse in the harness (EV.7.6.3): 15.9 A worst case at 9 V | one pin "sized for ~13 A" |
+| 2026-12-26 | INV and DAQ pass through the board (FRONT-A to REAR-A); the dash joins the front INV run in the harness; DAQ for the bench at REAR-A | INV on FRONT, REAR and COCKPIT; DAQ on DEBUG |
+| 2026-12-26 | Telemetry USB VBUS: U1201 TPS1H200A-Q1 from `5V_CM5`, 0.5 A, DIAG_EN low (full protection, no diagnostics) | "the switch on 12_Connectors", no part |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -997,8 +1002,8 @@ enable that disappears with the DSMS or the RES as well as with the MCU.
 | ID | Name | Type | Dir | Domain | Group | Source |
 |---|---|---|---|---|---|---|
 | IF-42 | `CAN_ACC_H/L` | CAN FD transceiver, classic 500k today (FDCAN1) | bidir | MCU | ACC | `cars.toml` `buses.ACC` |
-| IF-43 | `CAN_INV_H/L` | CAN FD transceiver, classic 500k (vendor devices) (FDCAN2) | bidir | MCU | FRONT, REAR, COCKPIT (dash) | `cars.toml` `buses.INV` |
-| IF-44 | `CAN_DAQ_H/L` | CAN FD, 1M today; FD on the next car (TCAN4550-Q1 on SPI2, Q11) | bidir | MCU, CM5, Orin | FRONT, REAR, DEBUG | `cars.toml` `buses.DAQ`; `protocols/DESIGN.md` |
+| IF-43 | `CAN_INV_H/L` | CAN FD transceiver, classic 500k (vendor devices) (FDCAN2) | bidir | MCU | FRONT, REAR (the dash on the front run) | `cars.toml` `buses.INV` |
+| IF-44 | `CAN_DAQ_H/L` | CAN FD, 1M today; FD on the next car (TCAN4550-Q1 on SPI2, Q11) | bidir | MCU, CM5, Orin | FRONT, REAR | `cars.toml` `buses.DAQ`; `protocols/DESIGN.md` |
 | IF-45 | `CAN_FRONT_H/L` | CAN FD, the front node's private bus (FDCAN3) | bidir | MCU | FRONT | front node (2026-12-25); was the spare fourth bus |
 | IF-64 | `FRONT_PWR` | LV out to the front node, eFuse, MCU-switchable, on by default | out | MCU | FRONT | **new**: front node |
 
@@ -1265,23 +1270,254 @@ board's peak at 12 V. The LV battery's capacity and the GLV fuse need checking
 
 ## Connectors
 
-Grouped by where the harness goes, for a board behind the firewall near the main hoop (Q2).
-Counts are signals, before grounds and shields. A group may become more than one connector;
-mixing power, analog and CAN in one connector is for the next stage.
+Drawn on `altium/12_Connectors` (tq #520). Every off-board net of sheets 01-11 ends on a
+connector pin here or is marked unused below; ERC's "net with only one pin" list went from 97
+to 39, and the 39 left are the switch's `SW_*` nets on 10, which wait for U1001 (Q20), not for
+a connector. Grouped by where the harness goes, for a board behind the firewall near the main
+hoop (Q2). Sheet ports carry the other sheets' port names; nets that reach two connectors here
+(`CAN_INV_*`, `CAN_DAQ_*`, `BSPD_SENS_5V`, `USB_TELEMETRY_VBUS`) have one port at each, no
+net labels.
 
-| Group | Goes to | Interfaces | Signals |
+**Families.** Every harness connector is an Amphenol Sine **AT** (size 16, 13 A a contact) or
+**ATM** (size 20, 7.5 A a contact) right-angle PCB receptacle: Deutsch DT/DTM compatible (the
+harness side is ordinary DT06/DTM06 or AT06/ATM06 plugs, the FSAE norm), IP67 mated,
+-55 to +125 °C, and their drawings and STEP models are on Amphenol's own site without a login.
+TE (AMPSEAL, DTM PCB headers), Molex (MX150) and Phoenix Contact refuse scripted downloads, so
+they could not be drawn from a datasheet. AT for power, the shutdown circuit and the actuator
+loads; ATM, with flange and screw-down bodies, for signals. Identical housings never share a
+key: ATM 12-pin keys A-D (FRONT-A, FRONT-B, REAR-A, REAR-B), ATM 8-pin keys A-D (ACC,
+COCKPIT, SENSORS-A, SENSORS-B), the AT parts each a different size. **GLV and the shutdown
+circuit are apart**: the SDC has its own 2-pin AT housing (J1202), which no GLV plug can mate.
+No connector carries Tractive System (EV.7.5.3); the BSPD's current sensor is GLV-side.
+
+**Ethernet**: the OS1 rev7 has a 12-pin sensor connector with power, sync and four pairs
+(datasheet p. 6), and Ouster sells its sensor cable with flying leads, so the board splits it:
+the four pairs on an **M12 X-coded** socket (1000BASE-T, IEC 61076-2-109, the industrial
+standard), power and sync on SENSORS-A. HARTING **21 03 381 4804** (angled, rear panel,
+Cat 6A, IP67, -40 to +85 °C) for both the LiDAR and the debug port: either plugged into the
+other is harmless (both are switch ports). Its PCB drawing is not downloadable by script
+(the data sheet has no drawing; the catalogue page is a 240 dpi picture), so J1212/J1213 have
+no footprint yet (Q23). H-MTD was not used: one pair a port, and 1000BASE-T needs four.
+
+**Camera**: Rosenberger **59S2AA-400A5-Z**, a twin FAKRA right-angle plug, code Z (the ZED
+Link cards' coding), 50 Ω to 6 GHz, 1 A DC on the centre contact, -40 to +105 °C, lands from
+Rosenberger's MB_187. Outer contact to GND: it is the PoC return. **Debug USB**: GCT
+**USB4105-GF-A** (USB-C, USB 2.0 only, -40 to +85 °C) for the CM5's rpiboot and the Orin's
+recovery port, each a sink (CC1/CC2 5.1k to GND), VBUS unused (both modules are
+self-powered; DG-10931 3.2 needs no VBUS for recovery), bench only behind a cap. **Consoles**:
+J1217, a second FTSH-105 (the SWD header's part): the three UARTs, `CM5_NRPIBOOT` and
+`ORIN_FORCE_RECOVERY_N` (the bench adapter's buttons pull them to GND). The Orin's UART is
+1.8 V. J4 (SWD) and J5 (BOOT0) stay on 04_MCU.
+
+**Telemetry USB power**: U1201 TPS1H200A-Q1 from `5V_CM5`, on by the CM5's `VBUS_EN`
+(`USB_TELEMETRY_VBUS_EN`, VIH 1.8 V), current limit R1205 4.02k (0.5 A, the part's ICL
+table as on 01), DIAG_EN to GND: "diagnostics disabled, full protections" while on (SLVSEE0E
+Table 6-3); FAULT and DELAY open; 10 µF + 100 nF on VBUS, 100 nF on VS. 200 mΩ (400 hot) drops
+0.2 V at 0.5 A: VBUS ≥ 4.8 V. The radio's D+/D- run through an ATM connector: full speed only.
+
+**Rules checked** (FSAE 2027, DV 2027): EV.7.6.3 (each parallel conductor its own overcurrent
+protection) for the two `LV_IN` contacts; EV.7.6.2.b (fuse continuous rating ≤ the protected
+component's) for the 10 A fuses against 13 A contacts; EV.7.5.3 (no TS in a GLV connector);
+T.4.2.7 and T.4.3.2 (APPS and BSE checkable by a detachable connector): met by each sensor's
+own connector at the pedal box, not by J1204, which carries all of them; DT.2.1 and DT.3.2.1b:
+`ACT_IN` arrives on J1207 pin 1 straight from the GLVMS-DSMS-Remote Stop Relay-EBS relay chain
+in the harness; DT.4.1-DT.4.3: the DV, Remote Stop and EBS relays stay in the harness (Q4),
+the board drives the DV relay's coil (J1205-10).
+
+**Current margins** (contact rating against the net's worst case):
+
+| Net | Worst case | Contact | Margin |
 |---|---|---|---|
-| PWR | the GLV supply (via the master switch and fuse); the switched actuator feed | IF-1, IF-2, IF-68 | 3 (`LV_IN` sized for ~13 A) |
-| FRONT | the front node; front corners (front inverters on the hub cars, the steering actuator); the fallback pedal group if fitted | IF-31, IF-32, IF-35, IF-43 (INV), IF-44 (DAQ), IF-45, IF-64; fallback: IF-3 to IF-9, IF-17, IF-18 | 11 (20 with the fallback group) |
-| REAR | rear corners and the main hoop: rear inverters, pumps, rear brake, EBS, the DV relay, the remote-stop receiver, the ASSI, the BSPD's brake sensor | IF-10 to IF-12, IF-19 to IF-22, IF-24 to IF-26, IF-28 to IF-30, IF-33, IF-34, IF-37, IF-38, IF-40, IF-41, IF-43 (INV), IF-44 (DAQ), IF-62, IF-63 | 25 |
-| ACC | the accumulator (ACU, BMS, precharge, charger), the shutdown circuit through the BSPD, the BSPD's current sensor | IF-13 to IF-15, IF-27, IF-42, IF-63 | 7 (`SDC_BSPD_*` sized for the SDC's current) |
-| COCKPIT | the dash, the DSMS, the sounders | IF-23, IF-36, IF-39, IF-43 (INV, the dash) | 5 |
-| SENSORS | the VectorNav, the LiDAR, the camera, the telemetry radio | IF-46 to IF-48, IF-50 to IF-56 | Ethernet (M12 X-coded or an automotive Ethernet connector), 2 FAKRA, a VN connector (2 UARTs, sync, power), USB |
-| DEBUG | the bench, reached without taking the board out | IF-44 (DAQ), IF-49, IF-57 to IF-61, IF-65 | Ethernet, 2 USB, J4 (SWD), J5 (BOOT0), a header for three consoles |
+| `LV_IN` (J1201-1, -2) | 15.9 A at 9 V (board 12.7 A + LV_PROT high-side loads 3.2 A), 13.9 A at 12 V | 2 x 13 A, each fed by its own 10 A fuse (EV.7.6.3) | 8.0 A a contact, 61 %; a fuse blowing at the peak drops the board (fail-safe: the BSPD relay opens) |
+| `GND` (J1201-3, -4) | 15.9 A + low sides 3 A = 18.9 A | 2 x 13 A | 9.5 A a contact, 73 %; the load returns on J1207 share it |
+| `SDC_BSPD_*` (J1202) | 5 A (K301's contact rating bounds the SDC) | 13 A | 2.6x |
+| `ACT_IN` (J1207-1) | 3.1 A design (2 valves + steering enable); 8.6 A if all three U607 channels sit in current limit | 13 A | 4.2x design, 1.5x worst |
+| EBS valves, DSSI lamps (J1207) | 1.5 A design, 2.85 A current limit | 13 A | 4.6x on the limit |
+| `LOWSIDE_*` (J1207) | 1.5 A continuous, 9.5 A NCV8406B limit (25 °C) | 13 A | 1.4x on the limit |
+| `LIDAR_PWR` (J1210-1) | 2.95 A (28 W at 9.5 V, -40 °C start), trip 4.1 A min | 7.5 A | 2.5x |
+| `STEER_EN_EXT` | 2.85 A limit (U607) | 7.5 A | 2.6x |
+| `FRONT_PWR` | 1.0 A limit | 7.5 A | 7.5x |
+| `DV_RELAY_COIL_EXT`, `RTD_BUZZER_EXT`, `DV_ALERT_SOUND_EXT` | 0.2 / 0.5 / 1 A, 1.73 A limit (U608) | 7.5 A | 4.3x on the limit |
+| `INV_EN_*_EXT` | mA, 0.6 A limit | 7.5 A | 12x |
+| `VN_PWR`, `USB_TELEMETRY_VBUS` | 0.6 A limits | 7.5 A | 12x |
+| `SENS_5V_A/B`, `BSPD_SENS_5V` | 0.3 A limit (TPS7B4253-Q1) | 7.5 A | 25x |
+| `GMSL2_CAM0/1` | 0.6 A PoC limit (0.12 A typical) | 1 A (FAKRA centre) | 1.7x |
+| Ethernet pairs | signal only, no PoE | 0.5 A | n/a |
 
-The BSPD's reset button (IF-16) is dropped: the BSPD clears only at power-on (EV.8.2.3,
-Q17). The CS+/CS- jacks (IF-67) are on the ACC
-harness, by the current sensor, not on this board.
+**Pinouts.** Face view of the AT/ATM receptacles: 12-pin top row 1-6, bottom 12-7; 8-pin top
+1-4, bottom 8-5; 4-pin top 4, 1, bottom 3, 2 (Amphenol drawings, sheet 1). Destinations are
+the harness branch.
+
+J1201 PWR, ATF13-4P-BM01 (mates AT06-4S), to the GLV battery via the GLVMS and the fuse box:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1 | `LV_IN` | ≤ 8.0 A (10 A fuse) | GLV feed A |
+| 2 | `LV_IN` | ≤ 8.0 A (10 A fuse) | GLV feed B |
+| 3 | `GND` | ≤ 9.5 A | GLV return |
+| 4 | `GND` | ≤ 9.5 A | GLV return |
+
+J1202 SDC, ATF13-2P-BM01 (mates AT06-2S), the shutdown circuit through the BSPD relay:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1 | `SDC_BSPD_IN` | ≤ 5 A | SDC, upstream (ACU side) |
+| 2 | `SDC_BSPD_OUT` | ≤ 5 A | SDC, downstream |
+
+J1203 FRONT-A, ATM13-12PA-BM01 (key A), front node, front inverters, steering actuator; INV
+and DAQ pass through to J1205 (the board sits mid-bus; the dash joins the front INV run in the
+harness, not a stub on its own connector):
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1, 2 | `CAN_FRONT_H`, `CAN_FRONT_L` | signal | front node |
+| 3, 4 | `CAN_INV_H`, `CAN_INV_L` | signal | front inverters, dash |
+| 5, 6 | `CAN_DAQ_H`, `CAN_DAQ_L` | signal | front DAQ nodes |
+| 7 | `FRONT_PWR` | 1.0 A limit | front node supply |
+| 8 | `GND` | 1 A | front node return |
+| 9 | `INV_EN_FL_EXT` | mA (0.6 A limit) | FL inverter enable |
+| 10 | `INV_EN_FR_EXT` | mA (0.6 A limit) | FR inverter enable |
+| 11 | `STEER_EN_EXT` | ≤ 2.85 A limit | steering actuator enable (from `ACT_PWR`) |
+| 12 | `GND` | ≤ 3 A | enable returns |
+
+J1204 FRONT-B, ATM13-12PB-BM01 (key B), the analog pedal fallback group (fitted only without
+the front node):
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1 | `APPS1` | 0.14 mA | APPS 1 |
+| 2 | `APPS2` | 0.14 mA | APPS 2 |
+| 3 | `BSE` | 0.14 mA | BSE |
+| 4 | `STEER_ANGLE` | 0.14 mA | steering angle sensor |
+| 5 | `BRAKE_PRESS_F` | 0.14 mA | front brake pressure |
+| 6, 7 | `AIN_SPARE_1`, `AIN_SPARE_2` | 0.14 mA | spare 0-5 V inputs |
+| 8 | `SENS_5V_A` | 0.3 A limit | APPS1, BSE supply |
+| 9 | `SENS_5V_B` | 0.3 A limit | APPS2, steering, pressure supply |
+| 10, 11 | `GND` | 0.1 A | sensor returns |
+| 12 | spare (No ERC) | | |
+
+J1205 REAR-A, ATM13-12PC-BM01 (key C), rear inverters, RES, EBS state, DV relay:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1, 2 | `CAN_INV_H`, `CAN_INV_L` | signal | rear inverters |
+| 3, 4 | `CAN_DAQ_H`, `CAN_DAQ_L` | signal | rear DAQ nodes, the HIL's DAQ tap |
+| 5 | `INV_EN_RL_EXT` | mA (0.6 A limit) | RL inverter enable |
+| 6 | `INV_EN_RR_EXT` | mA (0.6 A limit) | RR inverter enable |
+| 7 | `RES_GO_EXT` | 1 mA | RES receiver Go |
+| 8 | `RES_STOP_SENSE_EXT` | 1 mA | Remote Stop Relay state |
+| 9 | `EBS_STATE_EXT` | 1 mA | EBS armed/activated |
+| 10 | `DV_RELAY_COIL_EXT` | ~0.2 A (1.73 A limit) | Driverless System Relay coil |
+| 11, 12 | `GND` | ≤ 1 A | returns |
+
+J1206 REAR-B, ATM13-12PD-BM01 (key D), rear sensors and the BSPD's brake sensor:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1 | `BRAKE_PRESS_R` | 0.14 mA | rear brake pressure |
+| 2, 3 | `EBS_PRESS_1`, `EBS_PRESS_2` | 0.14 mA | EBS tank pressures |
+| 4-7 | `AIN_SPARE_3` to `AIN_SPARE_6` | 0.14 mA | spare 0-5 V inputs |
+| 8 | `SENS_5V_B` | 0.3 A limit (shared with J1204-9) | rear sensor supply |
+| 9 | `GND` | 0.1 A | sensor return |
+| 10 | `BSPD_BRAKE_PRESS` | 0.14 mA | the BSPD's own pressure sensor (Q16) |
+| 11 | `BSPD_SENS_5V` | ~10 mA | its supply (P-13) |
+| 12 | `GND` | 10 mA | its return |
+
+J1207 ACT, ATF13-12PA-BM01 (key A, mates AT06-12SA), actuator feed and switched loads, rear:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1 | `ACT_IN` | ≤ 3.1 A (8.6 A worst) | GLVMS-DSMS-RES-EBS relay chain (DT.2.1, DT.3.2.1b) |
+| 2 | `EBS_VALVE_1_EXT` | ≤ 1.5 A | EBS valve 1 |
+| 3 | `EBS_VALVE_2_EXT` | ≤ 1.5 A | EBS valve 2 |
+| 4 | `ASSI_YELLOW_EXT` | ≤ 1.5 A | DSSI yellow lamps |
+| 5 | `ASSI_BLUE_EXT` | ≤ 1.5 A | DSSI blue lamps |
+| 6 | `LOWSIDE_1_EXT` | ≤ 1.5 A | pump or fan 1 (low side) |
+| 7 | `LOWSIDE_2_EXT` | ≤ 1.5 A | pump or fan 2 (low side) |
+| 8-10 | `GND` | ≤ 4.5 A | valve and lamp returns |
+| 11, 12 | spare (No ERC) | | |
+
+J1208 ACC, ATM13-08PA-BM01 (key A), the accumulator:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1, 2 | `CAN_ACC_H`, `CAN_ACC_L` | signal | ACU, BMS, charger |
+| 3 | `TS_ACTIVE_SENSE_EXT` | 1 mA | ACU TS-active line |
+| 4 | `GND` | 0.1 A | return |
+| 5 | `BSPD_HALL` | signal | DHAB current sensor output |
+| 6 | `BSPD_SENS_5V` | ~20 mA | DHAB supply |
+| 7 | `GND` | ~20 mA | DHAB return |
+| 8 | spare (No ERC) | | |
+
+J1209 COCKPIT, ATM13-08PB-BM01 (key B), DSMS and sounders:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1 | `DSMS_SENSE_EXT` | 1 mA | DSMS sense contact |
+| 2 | `GND` | 1 mA | return |
+| 3 | `RTD_BUZZER_EXT` | ≤ 0.5 A | RTD buzzer |
+| 4 | `DV_ALERT_SOUND_EXT` | ≤ 1 A | Emergency alert sounder |
+| 5 | `GND` | ≤ 1.5 A | sounder returns |
+| 6-8 | spare (No ERC) | | |
+
+J1210 SENSORS-A, ATM13-08PC-BM01 (key C), LiDAR power and sync, telemetry radio:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1 | `LIDAR_PWR` | ≤ 2.95 A | OS1 power (sensor cable pin 1) |
+| 2 | `GND` | ≤ 2.95 A | OS1 return (pin 7) |
+| 3 | `LIDAR_SYNC` | signal, 3.3 V | OS1 sync input |
+| 4 | `GND` | signal | sync return |
+| 5 | `USB_TELEMETRY_VBUS` | 0.5 A limit | radio VBUS |
+| 6, 7 | `USB_TELEMETRY_P`, `USB_TELEMETRY_N` | signal | radio D+/D- (full speed) |
+| 8 | `GND` | 0.5 A | radio return |
+
+J1211 SENSORS-B, ATM13-08PD-BM01 (key D), the VectorNav:
+
+| Pin | Net | Current | Destination |
+|---|---|---|---|
+| 1 | `VN_PWR` | 0.5 A limit | VN supply |
+| 2 | `GND` | 0.5 A | VN return |
+| 3 | `VN_UART1_TX` | signal | VN UART1 RX (from the MCU) |
+| 4 | `VN_UART1_RX` | signal | VN UART1 TX (to the MCU) |
+| 5 | `VN_SYNC_OUT` | signal | VN time pulse (to the CM5) |
+| 6 | `VN_UART2_RX` | signal | VN UART2 TX (to the CM5) |
+| 7 | `VN_UART2_TX` | signal | VN UART2 RX (from the CM5) |
+| 8 | `GND` | signal | signal return |
+
+J1212 LiDAR Ethernet and J1213 debug Ethernet, HARTING 21 03 381 4804 (M12 X-coded female):
+
+| Pin | J1212 net | J1213 net | Destination |
+|---|---|---|---|
+| 1, 2 | `ETH_LIDAR_TRD0_P/N` | `ETH_DEBUG_TRD0_P/N` | pair A |
+| 3, 4 | `ETH_LIDAR_TRD1_P/N` | `ETH_DEBUG_TRD1_P/N` | pair B |
+| 5, 6 | `ETH_LIDAR_TRD2_P/N` | `ETH_DEBUG_TRD2_P/N` | pair C |
+| 7, 8 | `ETH_LIDAR_TRD3_P/N` | `ETH_DEBUG_TRD3_P/N` | pair D |
+| S | `CHASSIS` | `CHASSIS` | cable shield (the Bob Smith terminations on 10) |
+
+J1214 GMSL2, Rosenberger 59S2AA-400A5-Z: 1 `GMSL2_CAM0` (the ZED X), 2 `GMSL2_CAM1` (spare
+camera), S `GND`. Pad 1 is the port on the right seen from the mating side.
+
+J1215 (CM5 USB boot) and J1216 (Orin recovery), GCT USB4105-GF-A: A6/B6 D+
+(`USB_CM5_BOOT_P`, `USB_ORIN_RECOVERY_P`), A7/B7 D-, A5/B5 CC1/CC2 to GND through 5.1k
+(R1201-R1204), A1B12/B1A12 and the shell `GND`; A4B9/B4A9 (VBUS) and A8/B8 (SBU) unused.
+
+J1217 consoles, Samtec FTSH-105-01-F-DV-K: 1 `MCU_CONSOLE_TX`, 2 `MCU_CONSOLE_RX`,
+3 `UART_CM5_CONSOLE_TX`, 4 `UART_CM5_CONSOLE_RX`, 5 `UART_ORIN_CONSOLE_TX` (1.8 V),
+6 `UART_ORIN_CONSOLE_RX` (1.8 V), 7 `CM5_NRPIBOOT`, 8 `GND`, 9 `ORIN_FORCE_RECOVERY_N`,
+10 `GND`.
+
+**Left unused on purpose** (No ERC on the pin): the spares J1204-12, J1207-11/12, J1208-8,
+J1209-6/7/8; J1215/J1216 VBUS and SBU (self-powered device ports, no alternate modes);
+U1201 FAULT and DELAY (diagnostics off). Not on a connector: `POC_CAM0/1` (they reach the coax
+through the PoC filter, not yet drawn, Q21), SWD and BOOT0 (J4, J5 on 04).
+
+The footprints (`AMPHENOL_ATF13-2P/-4P/-12P`, `AMPHENOL_ATM13-08P/-12P`,
+`ROSENBERGER_59S2AA_FAKRA2`, `GCT_USB4105`) were built from the vendors' recommended PCB
+layouts and passed the drawing check (footprint_compare_drawing); 3D bodies are extruded boxes
+of the drawings' outline, centred on the pads (the real bodies sit forward of the pins: place
+from the STEP models at layout). The BSPD's reset button (IF-16) is dropped (Q17); the
+CS+/CS- jacks (IF-67) are on the ACC harness by the current sensor, not on this board.
 
 ## Bring-up and HIL tests
 
@@ -1447,3 +1683,18 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   pin-table check (its table prints "D1–" with a Unicode minus). The transformers isolate
   1500 Vrms and the switch's pins are rated ±6 kV HBM. Recommend: add a low-capacitance
   4-line array on the chip side of T1003 and T1004 once a part passes the check.
+- **Q23. The M12 X-coded footprint.** J1212 and J1213 (HARTING 21 03 381 4804) have no
+  footprint: HARTING's per-part data sheet has no drawing and its catalogue page (04-10) is a
+  240 dpi picture whose numbers can't be read; Phoenix Contact, Metz and Bel refuse scripted
+  downloads. Recommend: download the 21 03 381 4804 drawing (HARTING eCatalogue, "Drawing" or
+  the STEP/2D CAD) in a browser into `datasheets/`, then build the footprint from it. TE's
+  AMPSEAL/DTM and Molex MX150 drawings refuse scripts too, which is why the harness connectors
+  are Amphenol's.
+- **Q24. ESD on the USB and console ports.** J1215-J1217 and the telemetry USB have no TVS
+  (bench-only ports behind caps; the radio's lines sit inside the harness). Recommend: a
+  low-capacitance 2-line array on each USB pair once a part passes the pin-table check (as
+  Q22).
+- **Q25. The OS1 cable.** The board splits the OS1's 12-pin sensor cable (datasheet p. 6):
+  pairs to the M12, power and sync to J1210. Recommend: order the flying-lead sensor cable and
+  build that split in the harness; check the OS1's sync input level against the CM5's 3.3 V
+  `SYNC_OUT` in Ouster's hardware manual (not in the repo) before using `LIDAR_SYNC`.
