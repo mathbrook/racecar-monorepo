@@ -229,7 +229,9 @@ writeShellApplication {
     run_name=big-sim-$$-$RANDOM
     port=0
     for _ in $(seq 200); do
-      p=$((20000 + RANDOM % 40000))
+      # Below Linux's ephemeral range (32768-60999), so an outgoing connection can't take the
+      # port between this check and the stack binding it (CI flake: CONNECTION_TO_SELF)
+      p=$((20000 + RANDOM % 12000))
       # Free if nothing answers on it
       if ! (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then port=$p; break; fi
     done
