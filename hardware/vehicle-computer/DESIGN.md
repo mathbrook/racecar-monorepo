@@ -128,6 +128,7 @@ The user (binding):
 | 2026-12-26 | Network rails: `1V2_NET` (switch core) from an LMR36015-Q1 on `LV_PROT` (100k/499k, 10 µH, 4 x 22 µF, the 3V3_NET block re-used), enabled by `PG_NET` so it follows `3V3_NET`, its PGOOD on `RESET_N`; `2V5_NET` (PHYs) from a TLV76701 on `3V3_NET` (21.5k/10.0k) | `1V1_NET` buck, no 2.5 V |
 | 2026-12-26 | `LIDAR_PWR`: LM5060-Q1 + NVMFS6H836NL from `LV_PROT`, `EN_LIDAR` (PC13) and `PG_LIDAR` (PF10) on the MCU; VDS trip 3.32k x 16 µA = 53 mV (4.1 A minimum hot), latch-off, timer 68 nF (23 ms start-up, 12 ms over-current) | TPS16630 / TPS48110-Q1; the TPS1HB08-Q1 is held by the pin-table check |
 | 2026-12-26 | Camera: the ZED X takes 6-30 V over the coax, 1.46 W typical (Stereolabs), and the ZED Link cards put 12 V on it, so `POC_CAM0/1` are `VIN_ORIN` (12 V) through TPS1H200A-Q1 high sides at 0.5 A, on while `3V3_ORIN` is up. Deserializer: the MAX9296A (two GMSL2 links, the ZED Link Mono's; the Duo and Quad use the MAX96712), not drawn: analog.com refuses scripted downloads | `POC_CAM` "buck, eFuse per link", `1V2_GMSL` |
+| 2026-12-26 | Deserializer drawn (tq #519): U1103 MAX9296A from its 298-page data sheet (19-100424 Rev 0); link A to CSI-2 port A on `ORIN_CSI0/1` (4 lanes, CSI0 clock), link B to port B on `ORIN_CSI2/3`; CFG0 10.0k to GND (I2C, address 0x90), CFG1 10.0k to GND (coax, GMSL2, 6 Gbps); `VDD` and `VTERM` from `1V2_GMSL` (LMR36015-Q1 from `VIN_ORIN`, the `1V2_NET` block; the internal 1.0 V regulator, REG_ENABLE then REG_MNL), `VDD18` from `1V8_GMSL` (TLV76701 from `3V3_ORIN`), `VDDIO` `3V3_ORIN` (`CAM_I2C` is 3.3 V open drain); `PWDNB` pulled up, not driven by `CAM0_PWDN` | "deserializer core buck/LDO", `1V8_ORIN`, `PWDN` from `GMSL_PWDN` |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -844,12 +845,16 @@ KSZ9477 needs 100 or 1000 Mbit/s on every PTP port (DS 4.6). The OS1 also takes
 
 ## The camera (11_GMSL2)
 
-Drawn on `altium/11_GMSL2` (tq #518) as far as the public documents go.
+Drawn on `altium/11_GMSL2`: the PoC power in tq #518, the deserializer in tq #519 from the MAX9296A data sheet (19-100424 Rev 0, 11/18, 298 pages).
 
 | Block | Parts | Why |
 |---|---|---|
 | PoC power | U1101, U1102 TPS1H200A-Q1 from `VIN_ORIN` (12 V) to `POC_CAM0`, `POC_CAM1`; CL 4.02k (0.5 A), IN and DIAG_EN 10k to `3V3_ORIN`, FAULT 10k to `3V3_ORIN` to TP1102/TP1104; 100 nF 100 V in and out; TP1101/TP1103 | The ZED X takes 6-30 V over the coax and draws 1.46 W typical, 1.48 W max at 12 V (0.122 A); the ZED Link cards output 12 V (Stereolabs, "GMSL2 power requirements"). The PoC is on only while the Orin's carrier I/O rail is |
-| Deserializer | **not drawn**: the MAX9296A (two GMSL2 links in, two 4-lane CSI-2 ports out; the part on Stereolabs' ZED Link Mono, whose driver the ZED X ships with); the MAX96712 is the 4-link part on the Duo and Quad | analog.com refuses scripted downloads, so its pins, supplies, PoC filter (inductors and ferrites between `POC_CAMx` and the coax), AC coupling and register straps wait for its datasheet. Planned: link A to CSI-2 x4 on `ORIN_CSI0/1` (CSI0 clock), link B on `ORIN_CSI2/3`; I2C on `GMSL_I2C_SCL/SDA` (3.3 V, pulled up on the module); `PWDN` from `GMSL_PWDN`; the coax to 12_Connectors as `GMSL2_CAM0/1` (FAKRA Z) |
+| Deserializer | U1103 MAX9296A (MAX9296AGTM/V+, 48-TQFN 7 x 7, AEC-Q100, -40 to +105 °C), the ZED Link Mono's part. Link A to CSI-2 port A (`ORIN_CSI0_D0/D1`, `ORIN_CSI1_D0/D1`, clock `ORIN_CSI0_CLK`), link B to port B (`ORIN_CSI2/3`, clock `ORIN_CSI2_CLK`); `CSI1_CLK` and `CSI3_CLK` unused on 09 (No ERC). I2C (MFP11/MFP12) on `GMSL_I2C_SDA/SCL`, the module's `CAM_I2C` (2.2k to 3.3 V on the module) | Pin Description p. 16-20 (the symbol passed the pin-table check), Table 2 p. 22, Tables 10 and 11 p. 44-45. **No footprint**: the data sheet points to outline 21-0144 and land pattern 90-0130 on maximintegrated.com, which refuses scripts (HTTP/2 reset, 2026-12-26) |
+| Straps and clock | CFG0 R1110 10.0k 1 % to GND (0x90, I2C), CFG1 R1111 10.0k to GND (coax, GMSL2, 6 Gbps), R1 open on both (Tables 10, 11); XRES R1109 402R 1 %; Y1101 25 MHz ABM8 (the MCU's crystal, ±20 ppm against ±200 ppm), C1116/C1117 15 pF; `PWDNB` R1118 10k to `3V3_ORIN` | CL 10 pF = (C + 3 pF)(C + 1 pF)/(2C + 4 pF) + 2 pF stray (CIN_X1 3 pF, CIN_X2 1 pF): C = 14 pF, 15 pF fitted (+0.5 pF, a few ppm). `PWDNB`'s VIH is 0.7 x VDDIO = 2.31 V and the Orin's `CAM0_PWDN` is 1.8 V CMOS (DS-10712 v1.7), so the deserializer runs whenever its rails are up and is reset over I2C (RESET_ALL); `GMSL_PWDN` is no longer used. LOCK (MFP1) to TP1105, ERRB (MFP4) to TP1106 (open drain, 40k up inside) |
+| Coax and line | C1118/C1120 100 nF 50 V 0603 in series with SIOAP/SIOBP to `GMSL2_CAM0/1` (CLINK, Table 2: 0.1 µF in GMSL2); SIOAN/SIOBN AC-terminated: 100 nF + 49.9R to GND ("any unused SIO pins must be AC-terminated with 50 Ω", p. 35) | 50 V because the coax side carries the 12 V PoC. Line-fault detection (LMN0-3) can't be used with PoC (p. 35): MFP7-10 left open (1M pull-downs inside) |
+| Supplies | `1V2_GMSL`: U1104 LMR36015-Q1 from `VIN_ORIN`, EN `3V3_ORIN`, 400 kHz, L1101 10 µH SRP6060FA, 4 x 22 µF, 100k/499k (1.200 V), CFF 20 pF, TP1107 (the `1V2_NET` block of 10). `VTERM` through FB1101. `1V8_GMSL`: U1105 TLV76701 from `3V3_ORIN`, 12.4k/10.0k (1.79 V), TP1108. Decoupling per Table 2: 10 nF at each VDD18, VTERM and VDDIO pin, 100 nF at VDD and CAP_VDD, 10 µF bulk on each | Two 6 Gbps links: VDD 240 mA typ / 550 mA max at 1.05-1.26 V, VDD18 150/190 mA, VTERM 33/50 mA (p. 7): about 1.1 W worst case. 12 V to 1.2 V at 400 kHz is a 250 ns on-time, over the 83 ns minimum. VDD18's 25 mVp-p noise limit (Table 1) is why it is an LDO. The rails follow `3V3_ORIN`, which follows `SYS_RESET*`, so no camera I/O is up before the module (DG-10931 6.1). The parts may power up in any order (p. 46) |
+| PoC filter | **not drawn**: `POC_CAM0/1` stop at their test points | The MAX9296A data sheet has no PoC section (its one mention: line fault can't be used with PoC), and the ADI GMSL2 channel specification only sets the loss limits the PoC network must meet; the inductor chain and its current rating need ADI's PoC guidance (an analog.com download) |
 | Channel | the ADI GMSL2 channel specification (the copy Stereolabs publishes) | Insertion and return loss limits for the coax, connectors and the PCB trace to the FAKRA: 50 Ω, short |
 
 ## Interfaces
@@ -1107,8 +1112,8 @@ are the design maxima; thermals at 85 °C ambient.
 | Orin | `VIN_ORIN` | `LV_PROT` | LM5176-Q1 (U902) 4-switch buck-boost to 12 V, 6 A, 4 x NVMFS6H836NL ([The Orin domain](#the-orin-domain-09_orin)) | the Orin NX module (5-20 V input), `3V3_ORIN`, `5V_ORIN`, the GMSL2 rails | `EN_ORIN` (10k, 100k pull-down), PGOOD to `PG_ORIN` (10k to `3V3_MCU`, 1k series) | 09 |
 | Orin | `3V3_ORIN` | `VIN_ORIN` | LM61460-Q1 (U903), 400 kHz, 4.7 µH, 6 x 22 µF | the Orin's NVMe (J902), the CAN transceiver's VIO | on when the module releases `SYS_RESET*` (DS-10712 2.6.1); also replaces `3V3_NVME_ORIN` | 09 |
 | Orin | `5V_ORIN` | `VIN_ORIN` | TPS7B8150-Q1 (U904) | U905's VCC, the `SLEEP/WAKE*` pull-up | ~75 mA: 0.5 W at 12 V, Tj +32 °C | 09 |
-| Orin | `1V8_ORIN` | LDO | | the deserializer's I/O, if it needs one | the module's I/O needs none (DS-10712 2.4: "no I/O voltage is required"); waits for the MAX9296A's datasheet | |
-| Orin | deserializer core | buck/LDO | | the deserializer's core | waits for the MAX9296A's datasheet | |
+| Orin | `1V8_GMSL` | `3V3_ORIN` | TLV76701 (U1105), 12.4k/10.0k (1.79 V) | the deserializer's VDD18 | 190 mA max, 0.29 W; the module's I/O needs no 1.8 V rail, `1V8_ORIN` dropped | 11 |
+| Orin | `1V2_GMSL` | `VIN_ORIN` | LMR36015-Q1 (U1104), 400 kHz, 10 µH, 4 x 22 µF, 100k/499k; EN `3V3_ORIN` | the deserializer's VDD (internal 1.0 V regulator) and VTERM (through FB1101) | 0.6 A max | 11 |
 | Orin | `POC_CAM0`, `POC_CAM1` | `VIN_ORIN` | TPS1H200A-Q1 (U1101, U1102), 0.5 A | the cameras, over the coax (through the PoC filter, not drawn) | 12 V, as the ZED Link cards; on with `3V3_ORIN` | 11 |
 
 Why these parts: TI's automotive (AEC-Q100) parts, one buck (LMR36015-Q1, 60 V) for both
@@ -1198,7 +1203,7 @@ Each figure is marked **datasheet** (the vendor's published number) or **estimat
 | Orin NX 16GB | Orin | 25 W | 40 W | datasheet power modes: 10, 15, 25 W, and 40 W MAXN Super on JetPack 6.2 (verify for the module bought) |
 | Orin NVMe | Orin | 3 W | 7 W | estimate (Gen 4 x4 2242; through U903) |
 | Orin buck-boost losses (U902, ~93 %) | Orin | 2.5 W | 4.5 W | design: FET, inductor and sense-resistor losses below ([The Orin domain](#the-orin-domain-09_orin)); part of the conversion line below |
-| GMSL2 deserializer | Orin | 1 W | 1.5 W | estimate |
+| GMSL2 deserializer | Orin | 0.6 W | 1.1 W | datasheet: MAX9296A p. 7, two 6 Gbps links, VDD 240/550 mA, VDD18 150/190 mA, VTERM 33/50 mA (typical/max) |
 | Camera over coax (ZED X) | Orin | 1.5 W | 1.5 W | datasheet: Stereolabs, 1.46 W typical, 1.48 W max at 12 V |
 | Conversion losses (~88%) | all | 7.8 W | 15 W | estimate |
 | **Board and its sensors** | | **~69 W** | **~128 W** | |
@@ -1386,11 +1391,14 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   (its rows read "10 AV D D H", "4 TXRX1P_B 36 AV D D L"). `pdftotext` reads those rows
   cleanly; the check's own reader does not. U1001 stays unplaced and its footprint unbuilt
   until the user switches the check off for this one part.
-- **Q21. The GMSL2 deserializer's documents.** analog.com refuses scripted downloads
-  (here and from the desktop: HTTP/2 errors and time-outs), so the MAX9296A's datasheet and
-  ADI's PoC filter guidance aren't in `altium/datasheets/`. Recommend: download the MAX9296A
-  data sheet (and the MAX96712's, for a 4-camera option) in a browser, then draw the
-  deserializer, its PoC filter and supplies, and the CSI-2 and I2C to 09's ports.
+- **Q21. The GMSL2 deserializer's documents.** The user downloaded the MAX9296A data sheet
+  (tq #519) and U1103 is drawn from it. Two gaps remain, both analog.com documents that refuse
+  scripts: the package outline 21-0144 / land pattern 90-0130 (so U1103 has no footprint),
+  and ADI's power-over-coax guidance (the data sheet has no PoC section, so the inductor chain
+  between `POC_CAM0/1` and the coax isn't drawn and the camera gets no power yet). Recommend:
+  download both in a browser (the 48-TQFN outline and the GMSL2 PoC application note or the
+  MAX96717/ZED Link reference PoC network), then build the footprint and the PoC filter for
+  0.122 A at 12 V (the ZED X's 1.48 W max) with margin for inrush.
 - **Q22. ESD on the external Ethernet ports.** Not fitted: the TPD4E05U06-Q1 is held by the
   pin-table check (its table prints "D1–" with a Unicode minus). The transformers isolate
   1500 Vrms and the switch's pins are rated ±6 kV HBM. Recommend: add a low-capacitance
