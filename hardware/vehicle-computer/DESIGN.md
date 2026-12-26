@@ -89,7 +89,8 @@ The user (binding):
 | 2026-12-25 | DT.2.1: steering and brake actuator power comes in on its own input, `ACT_IN`, already switched by the GLVMS, DSMS, RES relay and EBS relay in the harness; the board only protects it (`ACT_PWR`) | EBS valves fed from `HS_LV` (LV_PROT) |
 | 2026-12-25 | Rails: MCU domain LMR36015-Q1 5 V then TLV767-Q1 3.3 V; sensor supplies TPS7B4253-Q1 tracking `5V_MCU`; network LMR36015-Q1 3.3 V; CM5 LM61460-Q1 5 V/6 A from the hold-up bus; front node and VectorNav TPS1H200A-Q1, on by default | "buck", "LDO", "tracking LDO", "eFuse" |
 | 2026-12-25 | The MCU domain's input is `LV_PROT` OR the CM5 hold-up bus (two Schottkys), so the MCU outlives an LV loss long enough to sequence the CM5's shutdown | MCU from `LV_PROT` only (it would die first and drop `EN_CM5`) |
-| 2026-12-26 | BSPD in Altium (03_BSPD): LM2901B-Q1 comparators on `LV_PROT` (input range), sensor supply TPS7B4253-Q1 tracking `5V_BSPD`, persistence 0.31 s nominal / 0.455 s worst case, current trip 7.4 A (DHAB S/133 ch1; 5 kW = 9.31 A at 537 V), brake 30 bar (Q18), SN74HCS74-Q1 latch cleared only at power-on, G5Q-1A4 relay (5 A 30 VDC), SN74LVC2G17-Q1 Schmitt Ioff state buffers | round 2: LM2901 on 5 V, 10 Ω sensor supply, CD4013, external reset button (IF-16), G5V-1 (1 A), 74LVC3G34/1G34, thresholds TBD |
+| 2026-12-26 | BSPD in Altium (03_BSPD): LM2901B-Q1 comparators on `LV_PROT` (input range), sensor supply TPS7B4253-Q1 tracking `5V_BSPD`, persistence 0.31 s nominal / 0.455 s worst case, current trip 6.3 A nominal / 7.7 A worst case (DHAB S/133 ch1; 5 kW = 8.34 A at the 599 V full charge), brake 30 bar (Q18), SN74HCS74-Q1 latch cleared only at power-on, G5Q-1A4 relay (5 A 30 VDC), SN74LVC2G17-Q1 Schmitt Ioff state buffers | round 2: LM2901 on 5 V, 10 Ω sensor supply, CD4013, external reset button (IF-16), G5V-1 (1 A), 74LVC3G34/1G34, thresholds TBD |
+| 2026-12-26 | BSPD current threshold sized at the maximum pack voltage (599.2 V, COSMX 140s or P50B 142s at full charge): 5 kW = 8.34 A; `VTH_I` 16.5k/18.7k, 6.3 A nominal, 7.7 A worst case | 7.4 A nominal / 8.9 A worst case against 9.31 A at the nominal 537 V |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -423,8 +424,8 @@ and FSAE 2027 EV.8.7.
 | Comparator supply | R316 100 Ω, C310 1 µF 50 V, C308/C309 | `VCMP` from `LV_PROT`: the LM2901B's inputs work only up to VCC - 2 V (SLCS142H 5.7), so a 5 V supply could not see the 4.85 V short-to-supply threshold |
 | Sensor supply | U306 TPS7B4253-Q1 from `LV_PROT`, ADJ on `5V_BSPD`, C315-C317, TP314 | `BSPD_SENS_5V` (IF-63) tracks `5V_BSPD` within ±4 mV, current-limited (≥ 301 mA) and short-to-battery proof, so a harness short can't take the BSPD's logic down with it (was a 10 Ω resistor from `5V_BSPD`) |
 | Inputs | R301/R304 10k series, R302/R305 100k pull-down at the connector side, C301/C302 100 nF 50 V | an open input reads 0 V; a short to LV (up to 34 V) is within the LM2901B's 36 V input rating; 1.6 kHz filter. The pull-down sits before the series resistor, so the comparator sees the sensor without a divider error |
-| Thresholds | R307/R308 11.8k/13.7k 0.1 % (`VTH_I`), R309/R310 38.3k/19.6k (`VTH_P`), R313-R315 3.01k/93.1k/3.01k (`VTH_HI`, `VTH_LO`), R311/R312 49.9k/49.9k (`VMID`), 100 nF each, TP303-TP307 | ratiometric to `5V_BSPD`, which the sensors' supply tracks. Values from `design_compute_component_value` (E96) and checked with `design_describe_circuits` (ratios 0.537, 0.339, 0.970, 0.030, 0.500) |
-| Condition comparators | U301A current (`I_HIGH`), U301B brake (`P_HIGH`); R303/R306 2.2M hysteresis to the input node; R317/R318 10k pull-ups | open-collector outputs high while the condition holds; 0.85 A of hysteresis on the current |
+| Thresholds | R307/R308 16.5k/18.7k 0.1 % (`VTH_I`, 2.656 V), R309/R310 38.3k/19.6k (`VTH_P`), R313-R315 3.01k/93.1k/3.01k (`VTH_HI`, `VTH_LO`), R311/R312 49.9k/49.9k (`VMID`), 100 nF each, TP303-TP307 | ratiometric to `5V_BSPD`, which the sensors' supply tracks. Values from `design_compute_component_value` (E96) and checked with `design_describe_circuits` (ratios 0.339, 0.970, 0.030, 0.500; `VTH_I` 0.531 from the tool's 1.65k/1.87k, scaled ×10) |
+| Condition comparators | U301A current (`I_HIGH`), U301B brake (`P_HIGH`); R303/R306 2.2M hysteresis to the input node; R317/R318 10k pull-ups | open-collector outputs high while the condition holds; 0.85 A of hysteresis on the current (release 5.5 A) |
 | Open/short windows | U302A-D onto `SOK_RAW` (wired, R320 pull-up) | low when either input is under 0.15 V (open, short to GND) or over 4.85 V (short to the supply or to LV) (EV.8.7.3) |
 | Persistence timer | D301/D302 BAT54H (AND), R321 470k 1 %, C311 1 µF 50 V X7R, U301C against `VMID`, TP309 | C311 charges only while both conditions hold; either one dropping empties it through its diode. U301C pulls `PRE_N` low when `TIMER` passes 2.5 V (EV.8.7.2) |
 | Sensor-fault filter | R322 1M, C312 100 nF, U301D against `VMID`, TP310 | a window fault for 47-92 ms pulls `PRE_N` low; a connector glitch shorter than that doesn't latch the car off |
@@ -439,9 +440,15 @@ The sensors (off the board):
   ratiometric, output clamped to 0.2-0.3 V and 4.7-4.8 V, total error 0.35 A at 0 A and 1.5 A
   at 37 A over -40 to 125 °C, 70 Hz). Channel 2 (±750 A) is left for the ACU. The test coil
   and the CS+/CS- jacks are by it (IF-66, IF-67).
-- **5 kW at nominal pack voltage:** the pack is 144s1p COSMX at 3.73 V nominal a cell
-  (`analysis/datasheets/cosmx_95b0d0hd.toml`), 537.1 V; 5 kW is **9.31 A**. The BSPD trips at
-  7.4 A nominal (3.99 kW).
+- **5 kW, held at the maximum pack voltage:** EV.8.7.2 names the nominal voltage, but the
+  threshold is sized so the worst-case trip stays under 5 kW at full charge, which covers
+  both candidate packs: COSMX 140s1p at 4.28 V max a cell is 599.2 V (`kmslap accumulator
+  layout cosmx 140 1`), Molicel P50B 142s at 4.2 V is 596 V. 5 kW at 599.2 V is **8.34 A**
+  (9.31 A at the COSMX 144s nominal 537 V, 3.73 V a cell). The BSPD trips at **6.3 A
+  nominal** (3.8 kW at 599 V) and **7.7 A worst case** (4.63 kW at 599 V, 0.62 A margin).
+- **The minimum trip (4.8 A, 2.6 kW at 537 V) is above any braking current:** while
+  braking the motors regenerate, so the DC current is negative and can't reach a positive
+  threshold; the TS's own idle draw (inverter logic, a DC-DC if fitted) is well under 1 A.
 - **Hard braking: 30 bar** on the BSPD's own 0.5-4.5 V, 0-100 bar sensor (Q16). The rules
   give no number (EV.4.6 points to the BSE); 30 bar is a placeholder for the brake design
   to set (Q18): one resistor, R310, moves it.
@@ -454,9 +461,9 @@ Ib 50 nA, Vol 0-0.55 V; SN74HCS74 VT+ 1.7-3.15 V):
 |---|---|---|---|---|---|
 | Persistence, timer only | < 0.5 s (EV.8.7.2) | 0.19 s | 0.31 s | 0.43 s | t = RC ln((5 - V0)/(5 - VMID)), V0 = Vol + diode Vf, 0-0.45 V |
 | Persistence, to the contact opening | < 0.5 s | | | 0.455 s | + relay release (5 ms max, 20 ms allowed with the diode) + DHAB and the 1.6 kHz filter (5 ms) + comparator and latch (µs) |
-| Current trip, circuit only | | 6.8 A | 7.4 A | 8.0 A | divider 0.1 %, Vos, Vol into the hysteresis |
-| Current trip, with the sensor | ≤ 9.31 A (5 kW) | 5.9 A | 7.4 A | 8.9 A | + DHAB 0.6 A at 8 A, ratiometric 0.2 A, tracking 4 mV; 4.75 kW at the maximum |
-| Current release | | | 6.6 A | | hysteresis R303 2.2M |
+| Current trip, circuit only | | 5.7 A | 6.3 A | 6.8 A | divider 0.1 %, Vos, Vol into the hysteresis |
+| Current trip, with the sensor | ≤ 8.34 A (5 kW at 599.2 V) | 4.8 A | 6.3 A | 7.7 A | + DHAB 0.6 A total error at ~8 A (gain and offset, error table), ratiometric 0.2 A, tracking 4 mV (0.08 A); 4.63 kW at 599 V |
+| Current release | | | 5.5 A | | hysteresis R303 2.2M |
 | Brake trip, circuit only | hard braking | 29.2 bar | 30.0 bar | 30.7 bar | plus the pressure sensor's own error |
 | Window low / high | DHAB clamps 0.2 V / 4.7 V | 0.149 / 4.845 V | 0.152 / 4.848 V | 0.155 / 4.851 V | 45 mV and 145 mV of margin to the clamps |
 | Sensor-fault filter | | 47 ms | 70 ms | 92 ms | |
@@ -467,8 +474,8 @@ EV.8.7 point by point:
 - **8.7.1** non-programmable: comparators, a flip-flop and a relay; the MCU only reads
   buffered copies (P-13).
 - **8.7.2** current ≥ the 5 kW level AND hard braking for 0.5 s opens the SDC: the timer's
-  maximum to the contact opening is 0.455 s; the current threshold's maximum is 8.9 A of
-  9.31 A.
+  maximum to the contact opening is 0.455 s; the current threshold's maximum is 7.7 A,
+  under the 8.34 A of 5 kW at the full-charge 599 V (and the 9.31 A at nominal).
 - **8.7.3** open or short on either sensor input opens the SDC within 92 ms: open (100k
   pull-down to 0 V), short to GND (0 V), short to the 5 V supply or to LV (above 4.85 V);
   a short of `BSPD_SENS_5V` itself drops both outputs to 0 V.
@@ -869,7 +876,7 @@ harness, by the current sensor, not on this board.
    contact (both conditions: 0.31 s nominal, 0.455 s worst case, never 0.5 s), the
    open/short trips on each input, the latch holding through the inputs returning to
    normal and clearing only at a power cycle, and that a fault present at power-on keeps
-   the relay open. Check `VTH_I` (7.4 A) and `VTH_P` (30 bar) at TP303/TP304.
+   the relay open. Check `VTH_I` (6.3 A, 2.656 V) and `VTH_P` (30 bar) at TP303/TP304.
 3. **MCU domain alone** (modules not fitted): rails, the MCU over SWD (J4), BOOT0 (J5), the
    watchdog's trip (P-6), every safety output's default (P-5), the analog front ends against
    a calibrated source (R-1, R-2, R-4) and the ratiometric reading with the supply swept,
