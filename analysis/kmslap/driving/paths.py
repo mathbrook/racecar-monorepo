@@ -101,9 +101,12 @@ def speed_profile(path: Path, a_lat: float, a_accel, a_brake: float,
         return math.sqrt(max(0.0, 1.0 - (v[j] ** 2 * abs(path.k[j]) / a_lat) ** 2)) if combined else 1.0
     if v_start is not None:
         v[0] = min(v[0], v_start)
+    # Accelerating, the step's start sets what's left (its speed is known; the end's is only a cap
+    # yet). Braking, the tighter of the step's two ends (the near end's at its speed after the
+    # forward pass, which only falls): the ellipse holds at a corner's entry too
     for i in range(1, len(v)):
         a = (a_accel(v[i - 1]) if callable(a_accel) else a_accel) * left(i - 1)
         v[i] = min(v[i], math.sqrt(v[i - 1] ** 2 + 2 * a * ds[i - 1]))
     for i in range(len(v) - 2, -1, -1):
-        v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + 2 * a_brake * left(i + 1) * ds[i]))
+        v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + 2 * a_brake * min(left(i), left(i + 1)) * ds[i]))
     return v

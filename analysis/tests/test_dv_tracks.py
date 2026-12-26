@@ -252,10 +252,12 @@ def test_combined_speed_profile_leaves_corners_to_cornering():
     plain = speed_profile(line, a_lat, a_long, brake, v_start=0.0)
     both = speed_profile(line, a_lat, a_long, brake, v_start=0.0, combined=True)
     assert np.all(both <= plain + 1e-9)
+    # Each step within the ellipse: accelerating against its start's lateral load, braking the tighter end's
     ay = both ** 2 * np.abs(line.k)
-    ax = np.gradient(both ** 2 / 2, line.s)
-    ellipse = (ax / np.where(ax > 0, a_long, brake)) ** 2 + (ay / a_lat) ** 2
-    assert np.percentile(ellipse, 99) <= 1.05     # within the ellipse (but for the gradient's error)
+    ax = np.diff(both ** 2) / (2 * np.diff(line.s))
+    ay_step = np.where(ax > 0, ay[:-1], np.maximum(ay[:-1], ay[1:]))
+    ellipse = (ax / np.where(ax > 0, a_long, brake)) ** 2 + (ay_step / a_lat) ** 2
+    assert ellipse.max() <= 1 + 1e-9
     acc = D.acceleration(CAR).line
     straight = speed_profile(acc, a_lat, a_long, brake, v_start=0.0)
     assert np.allclose(straight, speed_profile(acc, a_lat, a_long, brake, v_start=0.0, combined=True))

@@ -488,8 +488,8 @@ sequenceDiagram
     loop every 10 ms while it drives a plan
         S->>V: CAN dv_drive_command (torque, steer, brake; counter, CRC)
         S->>C: Zenoh control/yaw_request: YawRequest {seq, stamp, active,<br/>the plan's road wheel angle and yaw rate here}
-        C->>C: YawRequestGate: stamp within 100 ms, seq newer, values in range?<br/>yes: set_yaw_request; active false: clear_yaw_request
-        C->>C: target = request's yaw rate + (steer - request's steer) v / L<br/>held 100 ms from when it came; then the steer's own, v / L x steer
+        C->>C: YawRequestGate: stamp at most 100 ms old and 20 ms ahead, seq newer, values in range?<br/>yes: set_yaw_request; active false: clear_yaw_request
+        C->>C: target = request's yaw rate + (steer - request's steer) v / L<br/>until 100 ms after its stamp; then the steer's own, v / L x steer
         C->>V: CAN pi_motor_torque_command (each hub motor's torque)
         V->>V: each motor within its limit, the sum within the stack's torque
     end
@@ -501,12 +501,20 @@ sequenceDiagram
   speed (the follower's own `yaw_ref`). On `control/yaw_request`, every period the driver drives a
   plan, and once with `active` false when it stops (done, or the VCU no longer lets it drive).
 - **The checks** (`ksu_daq/control/yaw_request.hpp`, `YawRequestGate`), standing in for CAN's
-  counter and CRC: stale if its stamp is more than 100 ms from the controller's clock either way;
-  out of order if its seq isn't newer than the last taken (unless its stamp is well past it: a stack
-  that restarted); out of range if not a number, a road wheel angle past 0.6 rad or a yaw rate past
-  3 rad/s. A rejected request leaves the last one taken, which `HubTorqueController` holds 100 ms
-  from when it came. **The fallback:** with no fresh request the target is the controller's own,
+  counter and CRC: stale if its stamp is more than 100 ms before the controller's clock; clock skew
+  if it is more than 20 ms ahead of it (counted apart, `yaw_requests_clock_skew` in the summary, and
+  a warning at most every 5 s); out of order if its seq isn't newer than the last taken (unless its
+  stamp is well past it: a stack that restarted); out of range if not a number, a road wheel angle
+  past 0.6 rad or a yaw rate past 3 rad/s. A rejected request leaves the last one taken, which
+  `HubTorqueController` holds until 100 ms after its stamp, so no request older than 100 ms is ever
+  aimed for. **The fallback:** with no fresh request the target is the controller's own,
   from the steer (`dv_drive_command`'s) and speed, as without `--yaw-request`.
+- **The clocks must be synced** where the stack and the controller run on different computers (the
+  stack on the Orin, the controller on the Pi): the freshness check compares the stack's stamp with
+  the Pi's CLOCK_REALTIME, so the two need PTP (planned for the board), well inside the 20 ms
+  allowed ahead. Unsynced, requests are rejected as clock skew (or as stale, if the Orin is behind)
+  and torque vectoring stays on its own target: safe, but the request does nothing. In the sim both
+  read the sim's clock.
 - **Off by default:** `ksu_daq_control --yaw-request`, `big-sim --controller qp --yaw-request`.
   The controller joins the stack's transport for it (with `--fast` it is on it already).
 - **Not deterministic in lockstep:** the request is a Zenoh sample, not ordered with the clock's
@@ -912,3 +920,10 @@ the walk's ends.
   5.2 against 3.6). The request's target is the plan's yaw rate plus the steer's away from the plan's
   steer, which is close to what the steer alone gives on a near-neutral car whose follower tracks
   within 0.1-0.2 m: there is little left for it to correct. It stays off by default.
+- Review fixes: the yaw request is held until 100 ms after its stamp (not after it was drained),
+  stamps more than 20 ms ahead are clock skew, and the fast plans' braking takes the tighter of a
+  step's two lateral loads (the ellipse now holds to 1 + 1e-13 per step, entry included). The fast
+  plans were re-exported, so the fast columns above are before that: dv_autocross_1 `--plans fast`
+  now takes 31.54 s with `--controller qp --yaw-request` (0 cones, 6.5 deg, lateral 0.09/0.35 m,
+  every request taken), and 31.34 s with **1 cone** on `--controller fixed` (7.9 deg, 1.0 m off).
+  The fast plans want qp on this car until the plain load split is looked at again.

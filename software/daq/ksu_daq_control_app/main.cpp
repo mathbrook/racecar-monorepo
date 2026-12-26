@@ -446,6 +446,8 @@ int main(int argc, char** argv) {
     uint64_t with_request = 0, yaw_request_unreadable = 0;
   } summary;
   YawRequestGate yaw_gate;  // the control loop's
+  // ...its count of requests stamped ahead (clock skew), for the watcher's warning
+  std::atomic<uint64_t> yaw_skewed{0};
   // ...and for the log while it is taking torque away
   std::atomic<uint64_t> reducing{0};
   std::atomic<uint8_t> reasons{0};  // why it isn't controlling, for the log (SlipController::Reason)
@@ -555,10 +557,15 @@ int main(int argc, char** argv) {
           }
           const YawRequestGate::Request request{m.header().seq(), m.header().stamp_ns(), m.active(), m.steer_rad(),
                                                 m.yaw_rate_rad_s()};
-          switch (yaw_gate.check(request, stamp_clock_ns())) {
-            case YawRequestGate::Verdict::kAccepted:
-              hub->set_yaw_request(request.steer_rad, request.yaw_rate, now_us());
+          const uint64_t stamp_now = stamp_clock_ns();
+          switch (yaw_gate.check(request, stamp_now)) {
+            case YawRequestGate::Verdict::kAccepted: {
+              // Held from its own stamp, not from when it was drained: the controller drops it 100 ms
+              // after the stack made it (a stamp a little ahead counts from now)
+              const uint64_t age_us = stamp_now > request.stamp_ns ? (stamp_now - request.stamp_ns) / 1'000 : 0;
+              hub->set_yaw_request(request.steer_rad, request.yaw_rate, now_us() - uint32_t(age_us));
               break;
+            }
             case YawRequestGate::Verdict::kCleared:
               hub->clear_yaw_request();
               break;
@@ -566,6 +573,7 @@ int main(int argc, char** argv) {
               break;  // the last taken stands until it's stale: then the controller's own target
           }
         }
+        yaw_skewed.store(yaw_gate.clock_skew(), std::memory_order_relaxed);
       }
       if (hub) {
         // Blind (its inputs aren't all fresh), it doesn't ask for control: the VCU's own split
@@ -625,6 +633,8 @@ int main(int argc, char** argv) {
   auto next_stats = std::chrono::steady_clock::now() + o.stats_interval;
   auto next_reducing_log = std::chrono::steady_clock::now();
   uint64_t reducing_logged = 0;
+  uint64_t skew_warned = 0;
+  auto next_skew_warning = std::chrono::steady_clock::now();
   uint8_t reasons_logged = 0;
   int sig = 0;
   while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(100))) == 0) {
@@ -708,6 +718,19 @@ int main(int argc, char** argv) {
       }
     }
 
+    // The stack's yaw requests stamped ahead of this clock: the two computers' clocks are apart
+    // (PTP not synced), and torque vectoring is on its own target. At most every 5 s
+    if (yaw_requests && now >= next_skew_warning) {
+      const uint64_t skewed = yaw_skewed.load(std::memory_order_relaxed);
+      if (skewed != skew_warned) {
+        spdlog::warn("the stack's yaw rate requests: {} stamped more than 20 ms ahead of this clock (clock skew: is "
+                     "PTP synced?); torque vectoring aims for its own target without them",
+                     skewed - skew_warned);
+        skew_warned = skewed;
+        next_skew_warning = now + std::chrono::seconds(5);
+      }
+    }
+
     // While traction control takes torque away: once a second, what it did in it
     if (slip && now >= next_reducing_log) {
       next_reducing_log = now + std::chrono::seconds(1);
@@ -744,9 +767,10 @@ int main(int argc, char** argv) {
                  summary.not_optimal);
   }
   if (yaw_requests) {
-    spdlog::info("the stack's yaw rate request: {} taken, {} stale, {} out of order, {} out of range, {} unreadable; "
-                 "aimed for in {} frames",
-                 yaw_gate.accepted(), yaw_gate.stale(), yaw_gate.out_of_order(), yaw_gate.out_of_range(),
+    spdlog::info("the stack's yaw rate request: {} taken, {} stale, {} clock skew, {} out of order, {} out of range, {} "
+                 "unreadable; aimed for in {} frames",
+                 yaw_gate.accepted(), yaw_gate.stale(), yaw_gate.clock_skew(), yaw_gate.out_of_order(),
+                 yaw_gate.out_of_range(),
                  summary.yaw_request_unreadable, summary.with_request);
   }
   // The same, in a file: whatever runs this may cut the log off as it stops it (big-sim's pipe
@@ -770,6 +794,7 @@ int main(int argc, char** argv) {
     if (yaw_requests) {
       file << "yaw_requests_taken=" << yaw_gate.accepted() << "\n"
            << "yaw_requests_stale=" << yaw_gate.stale() << "\n"
+           << "yaw_requests_clock_skew=" << yaw_gate.clock_skew() << "\n"
            << "yaw_requests_out_of_order=" << yaw_gate.out_of_order() << "\n"
            << "yaw_requests_out_of_range=" << yaw_gate.out_of_range() << "\n"
            << "steps_with_yaw_request=" << summary.with_request << "\n";

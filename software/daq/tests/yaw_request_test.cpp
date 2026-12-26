@@ -37,11 +37,22 @@ TEST(YawRequestGate, TakesEachNewRequestInTurn) {
 
 TEST(YawRequestGate, AStaleRequestIsNotTaken) {
   YawRequestGate gate;
-  // 100 ms old is the most; past it, stale. A stamp as far ahead is a clock that's off: stale too
+  // 100 ms old is the most; past it, stale
   EXPECT_EQ(gate.check(request(1, kT0), kT0 + 100 * kMs), Verdict::kAccepted);
   EXPECT_EQ(gate.check(request(2, kT0), kT0 + 101 * kMs), Verdict::kStale);
-  EXPECT_EQ(gate.check(request(3, kT0 + 300 * kMs), kT0 + 101 * kMs), Verdict::kStale);
-  EXPECT_EQ(gate.stale(), 2u);
+  EXPECT_EQ(gate.stale(), 1u);
+}
+
+TEST(YawRequestGate, AStampFromTheFutureIsClockSkew) {
+  YawRequestGate gate;
+  // A little ahead (the two computers' clocks within PTP's error, or a stamp after the read) is fine
+  EXPECT_EQ(gate.check(request(1, kT0 + 20 * kMs), kT0), Verdict::kAccepted);
+  // Further: the clocks are apart. Counted as such, not as stale
+  EXPECT_EQ(gate.check(request(2, kT0 + 21 * kMs), kT0), Verdict::kClockSkew);
+  EXPECT_EQ(gate.check(request(3, kT0 + 90 * kMs), kT0), Verdict::kClockSkew);
+  EXPECT_EQ(gate.clock_skew(), 2u);
+  EXPECT_EQ(gate.stale(), 0u);
+  EXPECT_EQ(gate.rejected(), 2u);
 }
 
 TEST(YawRequestGate, ALateOrRepeatedRequestIsNotTaken) {

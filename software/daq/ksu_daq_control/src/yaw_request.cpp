@@ -5,9 +5,13 @@
 namespace ksu_daq::control {
 
 YawRequestGate::Verdict YawRequestGate::check(const Request& r, uint64_t now_ns) {
-  // Fresh: within max_age of now either way (a stamp far ahead is a clock that's wrong, not news)
-  const uint64_t age = now_ns >= r.stamp_ns ? now_ns - r.stamp_ns : r.stamp_ns - now_ns;
-  if (age > limits_.max_age_ns) {
+  // Fresh: no older than max_age. Stamped ahead of now by more than max_ahead is the two
+  // computers' clocks apart (no PTP), not news: counted apart, so it isn't a silent fallback
+  if (r.stamp_ns > now_ns + limits_.max_ahead_ns) {
+    ++clock_skew_;
+    return Verdict::kClockSkew;
+  }
+  if (now_ns > r.stamp_ns && now_ns - r.stamp_ns > limits_.max_age_ns) {
     ++stale_;
     return Verdict::kStale;
   }
@@ -40,6 +44,8 @@ const char* verdict_name(YawRequestGate::Verdict verdict) {
       return "cleared";
     case YawRequestGate::Verdict::kStale:
       return "stale";
+    case YawRequestGate::Verdict::kClockSkew:
+      return "stamped ahead (clock skew)";
     case YawRequestGate::Verdict::kOutOfOrder:
       return "out of order";
     case YawRequestGate::Verdict::kOutOfRange:
