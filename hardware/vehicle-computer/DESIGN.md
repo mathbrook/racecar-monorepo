@@ -20,9 +20,8 @@ digital inputs (`05_MCU_Analog`) and the safety outputs with the watchdog
 [The CM5 domain](#the-cm5-domain-08_cm5), [The Orin domain](#the-orin-domain-09_orin)), with
 the Orin's buck-boost but the CM5's hold-up controller still a placeholder, and the network
 and camera sheets (`10_Ethernet`, `11_GMSL2`, tq #518: [The network](#the-network-10_ethernet),
-[The camera](#the-camera-11_gmsl2)), each drawn around a part not yet placed: the switch's
-symbol is held by the pin-table check and the GMSL2 deserializer's datasheet could not be
-downloaded. The connector sheet (`12_Connectors`, tq #520) is drawn: every off-board net
+[The camera](#the-camera-11_gmsl2)), the switch placed (tq #522) and the deserializer drawn
+(tq #519; its footprint waits for Maxim's package outline). The connector sheet (`12_Connectors`, tq #520) is drawn: every off-board net
 ends on an Amphenol AT/ATM, M12 X-coded, FAKRA, USB-C or header pin ([Connectors](#connectors)). The KiCad sheets are the
 reference until the Altium sheets catch up, then they go.
 
@@ -136,6 +135,7 @@ The user (binding):
 | 2026-12-26 | `LV_IN` on two AT contacts, each with its own 10 A fuse in the harness (EV.7.6.3): 15.9 A worst case at 9 V | one pin "sized for ~13 A" |
 | 2026-12-26 | INV and DAQ pass through the board (FRONT-A to REAR-A); the dash joins the front INV run in the harness; DAQ for the bench at REAR-A | INV on FRONT, REAR and COCKPIT; DAQ on DEBUG |
 | 2026-12-26 | Telemetry USB VBUS: U1201 TPS1H200A-Q1 from `5V_CM5`, 0.5 A, DIAG_EN low (full protection, no diagnostics) | "the switch on 12_Connectors", no part |
+| 2026-12-26 | U1001 KSZ9477STXI placed (tq #522, Q20 closed): symbol built with the pin-table check off once at the user's OK; TQFP-128 EP footprint IPC-7351B N from DS00002392C Figure 8-2; straps held by 10k pull-ups (SPI management, start switch, normal link-up, auto-negotiation, SYNCLKO high); ports 5-7 unused with No ERC; `GPIO_1` (1588 event) stays on TP1003, `LIDAR_SYNC` stays the CM5 PHY's `SYNC_OUT` | U1001 unplaced, `SW_*` labels and a note; "straps at their defaults, no resistors" |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -863,11 +863,12 @@ domain (`EN_NET`/`PG_NET`, 02_Rails) except the MCU-side buffer U1007 and the pu
 
 | Block | Parts | Why |
 |---|---|---|
-| Switch | U1001 KSZ9477STXI, TQFP-128 EP, **not placed**: the pin-table check holds its symbol (the PDF's text layer prints pins 10, 22, 36 and 41 as "AV D D H/L"). Its pins are the `SW_*` labels; a note on the sheet holds the pin plan | Five integrated 1000BASE-T PHYs and a 1588v2 transparent clock in one part; ports 6 (RGMII) and 7 (SGMII) unused, `S_REXT` 191R, `ISET` 6.04k (pin table). θJA 14.4 °C/W on 4 layers, 11.3 on 6: 2.5 W is +36 °C, 121 °C at 85 °C ambient against 125 °C, so **use 6 layers or a heatsink pad** |
+| Switch | U1001 KSZ9477STXI, TQFP-128 EP, placed in four parts (tq #522): A ports 1-4, B port 5 (spare, No ERC), clock, bias, reset, management, PTP and port 7 (No ERC), C port 6 (No ERC) and the LED/strap pins, D power. Its symbol went in with the pin-table check off for that one build (Q20); footprint `QFP40P1600X1600X120-129N` (IPC-7351B N from Figure 8-2, C04-418B: lands 0.25 x 1.45 mm, span 15.3 mm, exposed-pad land 10.15 mm; audited against the drawing, no findings). Microchip's own pattern (Figure 8-3, C04-2418B) is 0.20 x 1.54 on 15.40 with a 10.50 mm pad and 0.33 mm thermal vias at 1.20 mm: same span within 0.1 mm; at layout, check the 0.15 mm gap between 0.25 mm lands against the fab's mask web and narrow them to Microchip's 0.20 if needed | Five integrated 1000BASE-T PHYs and a 1588v2 transparent clock in one part; ports 6 (RGMII) and 7 (SGMII) unused, `S_REXT` 191R, `ISET` 6.04k (pin table). θJA 14.4 °C/W on 4 layers, 11.3 on 6: 2.5 W is +36 °C, 121 °C at 85 °C ambient against 125 °C, so **use 6 layers or a heatsink pad** |
 | Ports | P1 CM5 (T1001, `ETH_CM5_TRD0-3`), P2 Orin (T1002, `ETH_ORIN_TRD0-3`), P3 OS1 (T1003, `ETH_LIDAR_TRD0-3`), P4 debug (T1004, `ETH_DEBUG_TRD0-3`), P5 spare | Pair A-D to TRD0-3; auto MDI-X and pair swap correction on every PHY. P5 open and powered down in software, kept for a second LiDAR or a radio |
 | Magnetics | T1001-T1004 HALO TG111-E001J24LF (J24, IPC-7351B lands from HALO's drawing) | DS 7.2: 1:1 transformer at every line interface, 350 µH OCL, 1500 Vrms; separate chip-side centre taps, each 100 nF to GND. On-board links: the module side's taps 100 nF to GND too. External links: Bob Smith 75R x 4 to 1 nF 2 kV to `CHASSIS` (the connector shells on 12) |
 | Clock | Y1001 25 MHz ABM8 (the MCU's part, ±20 ppm against the switch's ±50), 2 x 12 pF C0G | DS 4.9.1. `SYNCLKO` (25 MHz from the crystal) to TP1004 through 33R: measure the clock without loading the crystal |
-| Management | U1005, U1006 SN74LVC2G17-Q1 on `3V3_NET` (SCK, MOSI, CS in; 2A tied high), U1007 on `3V3_MCU` (SDO, `INTRP_N` out), 33R in each line; `SDI` 4.7k, `INTRP_N` 4.7k, `SDO` 100k, `PME_N` 10k to `3V3_NET`; `NET_SPI_CS` 10k to `3V3_MCU` | Straps at their defaults (SPI management, auto-negotiation, start switch, IBA off), so no strap resistors. Ioff on both sides: neither domain back-powers the other (P-10) |
+| Management | U1005, U1006 SN74LVC2G17-Q1 on `3V3_NET` (SCK, MOSI, CS in; 2A tied high), U1007 on `3V3_MCU` (SDO, `INTRP_N` out), 33R in each line; `SDI` 4.7k, `INTRP_N` 4.7k, `SDO` 100k, `PME_N` 10k to `3V3_NET`; `NET_SPI_CS` 10k to `3V3_MCU` | Ioff on both sides: neither domain back-powers the other (P-10) |
+| Straps | R1032-R1038 10k to `3V3_NET` on LED2_0, LED2_1, LED3_1, LED4_0, LED4_1, LED5_1 and SYNCLKO; IBA left to its internal pull-down; LED1_0/LED1_1 and RXD6_0-3 left at their internal defaults | DS 3.2.1, Table 3-3, sampled at `RESET_N`'s rising edge: [LED4_1, LED3_1] = 11 SPI management, LED5_1 = 1 switch forwards from reset, LED2_1 = 1 normal link-up, [LED4_0, LED2_0] = 11 auto-negotiation, SYNCLKO = 1 (SGMII "must be strapped high"; `INTRP_N`'s 4.7k does the same for its strap). These are the defaults, but the internal pulls are weak and these set how the network comes up with no MCU, so they are held by resistors. 10k is the DS's 1-10k for a strap high and leaves the LED outputs free |
 | Reset | 10k to `3V3_NET`, 10 µF, D1002 BAT54H (Figure 7-2); Q1002 2V7002L from `NET_RESET` (1k, 100k down); U1002 PGOOD | `RESET_N` stays low until `1V2_NET` is in regulation, then 100 ms (RC) against the 10 ms Table 6-12 asks; the MCU can reset the switch on its own |
 | PTP | `GPIO_1` (1588 event in/out) to TP1003 | The switch clock's pulse for bring-up (PTP offset measured against the CM5's `SYNC_OUT`) |
 | `1V2_NET` | U1002 LMR36015-Q1 from `LV_PROT`, EN `PG_NET`, 400 kHz, L1001 10 µH SRP6060FA, 4 x 22 µF, 100k/499k (1.200 V), CFF 20 pF; TP1001 | Table 6-1: DVDDL 750 + AVDDL 460 + VDDLS 15 mA = 1.23 A at full gigabit load, under 1.5 A. 34.2 V in: on-time 88 ns at 400 kHz against 83 ns max t(ON-MIN) (Eq. 2: no foldback below 36 V). Enabled by `3V3_NET`'s power good, so it comes up after 3.3 V and falls with it (Note 3: core down first or together) |
@@ -1272,8 +1273,8 @@ board's peak at 12 V. The LV battery's capacity and the GLV fuse need checking
 
 Drawn on `altium/12_Connectors` (tq #520). Every off-board net of sheets 01-11 ends on a
 connector pin here or is marked unused below; ERC's "net with only one pin" list went from 97
-to 39, and the 39 left are the switch's `SW_*` nets on 10, which wait for U1001 (Q20), not for
-a connector. Grouped by where the harness goes, for a board behind the firewall near the main
+to 39, and the 39 left were the switch's `SW_*` nets on 10, which waited for U1001 (Q20), not for
+a connector; with U1001 placed (tq #522) the list is empty. Grouped by where the harness goes, for a board behind the firewall near the main
 hoop (Q2). Sheet ports carry the other sheets' port names; nets that reach two connectors here
 (`CAN_INV_*`, `CAN_DAQ_*`, `BSPD_SENS_5V`, `USB_TELEMETRY_VBUS`) have one port at each, no
 net labels.
@@ -1657,7 +1658,11 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   legacy-module interlock, `POWER_EN` 4.7 V, `5V_ORIN` after `3V3_ORIN`, `CAM0_PWDN` unused) are
   in [The Orin domain](#the-orin-domain-09_orin). Left for bring-up: the 1.5 ms fall of
   `3V3_ORIN`.
-- **Q20. The switch's symbol and grade.** The KSZ9477S's symbol is correct against its pin
+- **Q20. The switch's symbol and grade.** Closed (tq #522): the user agreed to switch the
+  pin-table check off for the one build; U1001 is placed in four parts, wired to the `SW_*`
+  nets (the single-pin list is now empty), its TQFP-128 EP footprint built from Figure 8-2 and
+  audited, and the straps held by resistors ([The network](#the-network-10_ethernet)). Left:
+  the 6-layer stack-up or heatsink pad for the 121 °C junction, at layout. The history: the KSZ9477S's symbol is correct against its pin
   table, but the eda-agent check refuses it: the PDF's text layer prints AVDDL/AVDDH at pins
   10, 22, 36 and 41 letter-spaced ("AV D D L"). The part is industrial (-40 to +85 °C), not
   AEC-Q100. Recommend: switch "Symbol vs pin table" off for that one build (the pin list is
