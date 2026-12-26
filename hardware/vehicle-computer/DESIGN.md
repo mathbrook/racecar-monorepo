@@ -121,6 +121,7 @@ The user (binding):
 | 2026-12-26 | The Orin's control: `POWER_EN` = the LM5176's PGOOD AND not `SHUTDOWN_REQ*` (91k/47k from `VIN_ORIN`, two BAT54 to either low); the MCU's `ORIN_SYS_RESET` pulls `SYS_RESET*` through a 2V7002L, `ORIN_SHUTDOWN_REQ` presses `SLEEP/WAKE*` (the power key) through another; `FORCE_RECOVERY*` from a debug-connector button; heartbeat on `PCIE1_RST*` (3.3 V, used as a GPIO) | "power, reset" lines, no circuit |
 | 2026-12-26 | The Orin's carrier rails: `3V3_ORIN` (LM61460-Q1, NVMe and I/O, enabled by `SYS_RESET*` per DS-10712 2.6.1) and `5V_ORIN` (TPS7B8150-Q1, the CAN transceiver's VCC and the `SLEEP/WAKE*` pull-up); NVMe x4 on PCIe C4 with 220 nF on the TX lanes; its DAQ transceiver a TCAN1044AV-Q1 | `3V3_ORIN`, `3V3_NVME_ORIN`, `1V8_ORIN` |
 | 2026-12-26 | CM5 hold-up: D801 (NRVBS3100T3G, `LV_PROT` to `HOLDUP_CM5`) is a marked placeholder until the LTC3350's datasheet arrives; the bank stays 2 x 10 F 2.7 V in series | `HOLDUP_CM5` without a source |
+| 2026-12-26 | CM5 hold-up drawn (tq #519): LTC3350 (U806), 2 x 10 F to 5.00 V, backup floor 1.2 V a cell, 22 W (the CM5 domain plus `VIN_MCU`) for 1.97 s; charger input 0.74 A (10 + 33 mΩ, Figure 3), RSNSC 4 mΩ (IPEAK 14.5 A), 500 kHz, 4.7 µH, NVMFS6H836NL x 4, PFI 8.59 V, backup VOUT 7.0 V; status and I2C to the CM5 | D801 placeholder; 17.5 W, 1.0 V floor, ~1 A charge |
 | 2026-12-26 | Ethernet switch: Microchip KSZ9477STXI (five 10/100/1000BASE-T PHYs, IEEE 1588v2 E2E/P2P transparent clock, -40 to +85 °C, not AEC-Q100): every automotive switch (LAN937x, SJA1105/SJA1110, 88Q5xxx) has 100/1000BASE-T1 PHYs or bare xMII ports, and all four links here are 1000BASE-T (the OS1's standard port, the CM5's and the Orin's on-module PHYs), so they would need four external PHYs. P1 CM5, P2 Orin, P3 OS1, P4 debug, P5 spare | "Ethernet switch, PTP", `1V1_NET` |
 | 2026-12-26 | Every link through a HALO TG111-E001J24LF 1CT:1CT transformer (-40 to +85 °C), the on-board CM5 and Orin links too (both modules' pins say "connect to transformer"); chip-side centre taps 100 nF each to GND (voltage-mode PHY, DS00002392C 7.2), on-board line side the same; LiDAR and debug line side Bob Smith 4 x 75R + 1 nF 2 kV to `CHASSIS`; no TVS (the TPD4E05U06-Q1 is held by the pin-table check) | no magnetics or ESD named |
 | 2026-12-26 | The MCU manages the switch: SPI6 (PG13 SCK, PG14 MOSI, PG12 MISO, AF5), PG15 chip select, PG10 `NET_RESET` (Q1002 2V7002L on `RESET_N`), PG9 `NET_INT` (with `EN_LIDAR` PC13 and `PG_LIDAR` PF10, 7 MCU pins stay spare: PC14, PC15, PC0, PC1, PC4, PB0, PG1); MCU-to-switch lines through SN74LVC2G17-Q1 on `3V3_NET`, switch-to-MCU through one on `3V3_MCU` (Ioff, P-10). The switch forwards from reset with its strap defaults, so the network runs if the MCU never configures it; the MCU writes the PTP transparent-clock registers after each `EN_NET` | the CM5 or in-band management (IBA defaults to the unused port 7) |
@@ -769,7 +770,7 @@ p. 17-22, power 3, mechanical 4.1). Everything here is switched by the MCU (`EN_
 | DAQ CAN | U803 TCAN4550-Q1 on SPI0 (GPIO8-11, INT GPIO25 with 10k to `3V3_CM5`, RST GPIO24 with 10k down), Y801 40 MHz with 68R and 2 x 10 pF, VIO `3V3_CM5`; U804 TPS7B4253-Q1 makes its VSUP, 25.1 V (40.2k/10.0k, ADJ on `5V_CM5`) | The same controller and pre-regulator as 07's U704/U705 (one Linux driver, `tcan4x5x`), in the CM5's domain (P-11): with `5V_CM5` off, VSUP is 0 and the bus pins are high impedance. Its `CANH/CANL` join `CAN_DAQ_H/L` |
 | Ethernet and time | `Ethernet_Pair0-3` to `ETH_CM5_TRD0-3_P/N` (10_Ethernet); `Ethernet_SYNC_OUT` -> 33R -> `LIDAR_SYNC` (IF-48); `VN_UART2_TX/RX` on GPIO4/5 (UART2, 100R); `VN_SYNC_OUT` -> 1k -> GPIO6 (pps-gpio) | The CM5's own PHY (BCM54210PE, IEEE 1588) gives the switch an MDI port; its SYNC_OUT is the PTP-disciplined pulse for the OS1 (Q5) |
 | USB and debug | `USB_P/N` (USB 2.0, rpiboot) to `USB_CM5_BOOT_P/N`; `USB3-0-DP/DM` to `USB_TELEMETRY_P/N`, `VBUS_EN` to `USB_TELEMETRY_VBUS_EN` (the switch on 12_Connectors); `nRPIBOOT` -> 100R -> `CM5_NRPIBOOT` (a jumper on the debug connector); GPIO14/15 -> 100R -> `UART_CM5_CONSOLE_TX/RX` | R-36 |
-| Hold-up | D801 placeholder, TP803 ([The CM5's hold-up](#the-cm5s-hold-up-q13)) | |
+| Hold-up | U806 LTC3350, Q801-Q804, L802, C854/C855 2 x 10 F, TP803 ([The CM5's hold-up](#the-cm5s-hold-up-q13)) | Charger, balancer, ideal diodes and 7 V step-up backup in one controller |
 
 ## The Orin domain (09_Orin)
 
@@ -1104,7 +1105,7 @@ are the design maxima; thermals at 85 °C ambient.
 | network | `1V2_NET` | `LV_PROT` | LMR36015-Q1 (U1002), 400 kHz, 10 µH, 4 x 22 µF, 100k/499k | the switch's core (DVDDL, AVDDL, VDDLS) | 1.23 A at full load (Table 6-1); EN `PG_NET`, PGOOD holds the switch's `RESET_N` | 10 |
 | network | `2V5_NET` | `3V3_NET` | TLV76701 (U1003), 21.5k/10.0k | the PHYs (AVDDH, VDDHS) | 0.35 A, 0.28 W | 10 |
 | network | `LIDAR_PWR` | `LV_PROT` | LM5060-Q1 (U1004) + NVMFS6H836NL (Q1001) | the OS1 (IF-47) | 3 A at 9.5 V; trip 4.1 A min, latch-off; `EN_LIDAR`, `PG_LIDAR` on the MCU | 10 |
-| CM5 | `HOLDUP_CM5` | `LV_PROT` | hold-up controller, 2 x 10 F | `5V_CM5`'s buck, `3V3_NVME_CM5`'s buck, `CM5_DAQ_VSUP`, `VIN_MCU` | Q13; **placeholder**: D801 NRVBS3100T3G from `LV_PROT` until the LTC3350 is drawn (its datasheet is pending; [The CM5's hold-up](#the-cm5s-hold-up-q13)) | 08 |
+| CM5 | `HOLDUP_CM5` | `LV_PROT` | hold-up controller, 2 x 10 F | `5V_CM5`'s buck, `3V3_NVME_CM5`'s buck, `CM5_DAQ_VSUP`, `VIN_MCU` | Q13: LTC3350 (U806), 2 x 10 F to 5.0 V, charger input 0.74 A, backup 7.0 V below 8.59 V for ~2 s at 22 W ([The CM5's hold-up](#the-cm5s-hold-up-q13)) | 08 |
 | CM5 | `5V_CM5` | `HOLDUP_CM5` | LM61460-Q1, 400 kHz, 4.7 µH (SRP1265A), 6 x 22 µF | the CM5, its USB VBUS | 6 A; `EN_CM5` (100k pull-down), PGOOD to `PG_CM5`; 3.4 A peak | 02 |
 | CM5 | `3V3_NVME_CM5` | `HOLDUP_CM5` | LM61460-Q1 (U802), 400 kHz, 4.7 µH, 6 x 22 µF, 100k/43.2k | the logger's NVMe (J801) | `EN` from the CM5's `PCIE_PWR_EN` (100k pull-down); on the hold-up bus so the NVMe outlives an LV loss | 08 |
 | CM5 | `3V3_CM5` | the CM5 | CM5's own regulator (600 mA) | the TCAN4550's VIO, U805, pull-ups, `GPIO_VREF` | rises after `PMIC_Enable` | 08 |
@@ -1141,25 +1142,36 @@ the CM5 domain after the CM5 reports it has unmounted, or after 2 s; it can, bec
 `VIN_MCU` is fed from the hold-up bus too (D202), so the MCU outlives the LV loss. The Orin gets no
 hold-up: its root is on NVMe with a journalling filesystem, and recordings live on the CM5.
 
-What the LTC3350 (or its class) must do, for when its datasheet arrives (tq #517 left
-`HOLDUP_CM5` fed by D801, an NRVBS3100T3G from `LV_PROT`, inside a marked box on 08_CM5, so
-the board works without hold-up meanwhile):
+Drawn on `altium/08_CM5` (tq #519) from the LTC3350 data sheet (Rev. D): U806 LTC3350IUHF#W
+(AEC-Q100) replaces the D801 placeholder. The rail it makes is `HOLDUP_CM5`; `VIN_MCU`'s ORing
+(D201 from `LV_PROT`, D202 from `HOLDUP_CM5`, 02_Rails) is unchanged.
 
-- **Input ideal diode** from `LV_PROT` onto `HOLDUP_CM5` (9-32 V, 34.2 V clamp), with
-  reverse blocking so the stack never back-feeds `LV_PROT`; it replaces D801.
-- **Charger**: charge the two-cell stack to 5.0 V (2.5 V a cell, below the 2.7 V rating for
-  life at 85 °C) from `LV_PROT`, current limited to about 1 A (the stack fills in about 25 s;
-  the charge is the 5 W "hold-up charging" line in the budget, not a start-up peak).
-- **Cell balancing** of the two cells, and stack and cell overvoltage protection.
-- **Backup**: on a power-fail input (`LV_PROT` falling below about 8.5 V, under the 9 V
-  minimum and above U101's 8.0 V UVLO) run its synchronous converter as a boost from the stack
-  onto `HOLDUP_CM5`, at least 6.5 V out (the LM61460-Q1s and U804 run from it; the MCU's
-  `VIN_MCU` leg through D202 needs ~5.5 V), at 17.5 W, down to a 1.0 V stack: 17.5 W out of
-  1.0 V is 20.6 A in, so the controller's FETs and sense resistor are sized for that, or the
-  floor is raised (at 1.5 V the bank gives 0.5 x 5 x (25 - 2.25) = 57 J, about the same).
-- **Status to the MCU**: power-fail and charge-done (open drain, pulled up to `3V3_MCU`), and
-  if it has one, its I2C telemetry (capacitance and ESR measurement for end-of-life) to the
-  CM5.
+The backup load: the CM5 domain's 17.5 W peak plus the MCU domain through D202 (`5V_MCU`, ~0.8 A
+at 5 V through its buck, 4.4 W), **PBACKUP = 22 W**, step-up efficiency η = 0.9.
+
+| Item | Data sheet equation (LTC3350 Rev. D) | Value |
+|---|---|---|
+| Stack | n = 2 (CAP_SLCT1 low, CAP_SLCT0 to VCC2P5, Table 1; CAP3, CAP4 tied to CAP2) | 2 x 10 F (C854, C855), 5 F |
+| Charge voltage | VCAP = (1 + RFBC1/RFBC2) x 1.2 V (VCAP DAC full scale) | R834/R835 374k/118k: 5.00 V, 2.50 V a cell (under 2.7 V for life) |
+| Backup floor | VCELL(MIN) = 1.2 V (stack 2.4 V) | E = ½ x 5 F x (5.0² - 2.4²) = 48.1 J: 48.1 x 0.9 / 22 W = **1.97 s** new, 1.6 s at 80 % capacitance. The MCU cuts the domain after the CM5's unmount or 2 s |
+| Cell ESR | RSC ≤ η(1 - αB) n VCELL(MAX)² / (4 PBACKUP), αB = 1 - (1.2/2.5)² = 0.770 | **29 mΩ per cell, end of life**; check: VCELL(MIN) ≥ √(4 RSC PBACKUP / (n η)) = 1.19 V. The cells' part is open: 10 F, ≥ 2.7 V, ESR ≤ 29 mΩ at end of life, ≥ 11 A pulse |
+| Backup current | P / (η VCAP) at 2.4 V | 10.2 A; ripple 2.4 (1 - 2.4/7.0) / (4.7 µH x 500 kHz) = 0.67 A, peak 10.5 A |
+| Charge/backup sense RSNSC | ICHG(MAX) = 32 mV / RSNSC, IPEAK = 58 mV / RSNSC | R825 4 mΩ WSL2512: 8.0 A, IPEAK 14.5 A (38 % over 10.5 A); 10.2² x 4 mΩ = 0.42 W |
+| Input current limit | Figure 3: 32 mV = RSNSI1 ILOAD + (RSNSI1 + RSNSI2) IINCHG | R823 10 mΩ (load and charger) + R824 33 mΩ (charger only): charger input 32 mV / 43 mΩ = **0.74 A** with no load, zero once the load reaches 32 mV / 10 mΩ = 3.2 A (IINCHG = 0.74 - 0.23 ILOAD). 8.9 W of charging at 12 V: the stack fills in about 8 s. The backup current (22 W / 7 V = 3.1 A) also flows through R824: 0.33 W |
+| Frequency | fSW = 53.5 / RT(kΩ) MHz | RT R829 107k: 500 kHz; tON = VCAP / (VOUT fSW) = 5 / (34.2 x 0.5 MHz) = 292 ns, over the 85 ns minimum |
+| Inductor | L = (1 - VCAP/VIN(MAX)) VCAP / (0.25 ICHG(MAX) fSW) (VIN(MAX) ≥ 2 VCAP) | (1 - 5/34.2) x 5 / (0.25 x 8 A x 500 kHz) = 4.27 µH: L802 4.7 µH SRP1265A-4R7M, Isat 28 A over 1.8 x 8 A; ripple 1.82 A at 34.2 V |
+| Power-fail | VIN = (1 + RPF1/RPF2) x 1.17 V, + 30 mV hysteresis | R827/R828 634k/100k: backup below **8.59 V** falling, 8.81 V rising (under the 9 V minimum, over U101's 8.0 V UVLO) |
+| Backup output | VOUT = (1 + RFBO1/RFBO2) x 1.2 V; RFBO1 CFBO1 = 1 / (2π x 2 kHz) | R832/R833 442k/90.9k: **7.03 V**; C839 180 pF. 7 V keeps both LM61460-Q1s, U804 and `VIN_MCU` (through D202, ~6.5 V) in regulation |
+| Compensation | VC 8.2-10 nF when backing up below 8 V; 1k-3k in series at low VOUT | C838 10 nF + R831 1.00k; tune at bring-up |
+| CCAP | (1 / (8 CCAP fSW) + RESR) ≤ n RSC / 5 = 11.6 mΩ | ≥ 21.6 µF effective: C848-C851 4 x 22 µF 10 V X7R (~50 µF at 5 V) |
+| COUT | 100 µF of bulk per 2 A of backup current, plus ceramics | C843/C844 10 µF 50 V + C845 100 nF at the switch (`HU_VOUTSN`). **Bulk: ~150 µF polymer on `HOLDUP_CM5`, part TBD** (no capacitor data sheet in hand) |
+| Switches | VDSS over 34.2 V; PCOND = (VCAP/VOUT or 1 - VCAP/VOUT) I² RDS(ON)(1 + δΔT); PTRAN = ½ VOUT² I CRSS fSW | Q802 (top), Q803 (bottom) NVMFS6H836NL: 80 V, 7.8 mΩ max at 4.5 V, 11.7 mΩ hot, CRSS 11 pF, QG 16 nC. Backup at 2.4 V, 10.2 A: bottom 0.80 W, top 0.42 W; charging at 34.2 V: top 0.03 + 0.03 W, bottom 0.19 W |
+| Ideal diodes | 30 mV forward regulation; VDSS over 34.2 V | Q801 (input, `LV_PROT` to `HU_VOUTSP`), Q804 (output, stack to `HU_VOUTSN`): NVMFS6H836NL, 30 mV up to 3.8 A |
+| Gate drive and IC | PG = (QGTOP + QGBOT) fSW VOUT; TJ = TA + VOUT (IQ + IG) θJA | 32 nC x 500 kHz x 34.2 V = 0.55 W; 34.2 V x 20 mA x 34 °C/W: TJ 108 °C at 85 °C. VIN 34.2 V is inside the 35 V operating range (OV lockout 38.6 V) |
+| Bootstrap | CB ≥ 20 x CISS of the top FET; DB a fast PN diode, VR over VOUT + DRVCC | C847 100 nF (≥ 39 nF); D802 1N4148WQ (100 V, AEC-Q101); DRVCC = INTVCC with 4.7 µF + 100 nF |
+| Balancing | PSHUNT ≈ 3 VSHUNT² / (16 RSHUNT) | R841-R843 10R 1206: about 135 mA of shunt current, 0.14 W; VSHUNT stays at its 2.7 V default, over the 2.5 V cells, so the shunts only act on a mismatched cell |
+| Capacitance test | RTST ≥ 121 Ω | R830 121R |
+| Status | PFO, CAPGD, SMBALERT open drain; I2C | to the CM5: `HU_PFO_N` GPIO22, `HU_CAPGD` GPIO23, `HU_SMBALERT_N` GPIO27 (10k each to `3V3_CM5`), I2C on GPIO3/GPIO2 (4.7k): the logger sees the power fail at once and reads capacitance and ESR. The MCU still sees the LV loss on `LV_SENSE` and `LV_FAULT` |
 
 ### Sequencing
 
@@ -1199,7 +1211,7 @@ Each figure is marked **datasheet** (the vendor's published number) or **estimat
 | Ouster OS1 | network | 16 W | 28 W | datasheet: OS1 rev7, 14-20 W, 16 W nominal, 28 W peak at start-up at -40 °C |
 | CM5 | CM5 | 4.5 W | 12 W | datasheet: RP-008180-DS 3.3, ~900 mA typical operating at 5 V (400 mA idle); peak an estimate (the carrier supply is specified for 5 A) |
 | Logger NVMe | CM5 | 2 W | 5 W | estimate (an M.2 2242 Gen 2 x1 drive; through U802 at ~90 %) |
-| Hold-up charging | CM5 | 0 W | 5 W | estimate, at start-up only (charge current limited) |
+| Hold-up charging | CM5 | 0 W | 9 W | design: the LTC3350's charger input limit, 0.74 A (8.9 W at 12 V, 6.7 W at 9 V), for about 8 s after start-up |
 | Orin NX 16GB | Orin | 25 W | 40 W | datasheet power modes: 10, 15, 25 W, and 40 W MAXN Super on JetPack 6.2 (verify for the module bought) |
 | Orin NVMe | Orin | 3 W | 7 W | estimate (Gen 4 x4 2242; through U903) |
 | Orin buck-boost losses (U902, ~93 %) | Orin | 2.5 W | 4.5 W | design: FET, inductor and sense-resistor losses below ([The Orin domain](#the-orin-domain-09_orin)); part of the conversion line below |
