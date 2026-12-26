@@ -16,7 +16,7 @@ constexpr FaultInfo kFaults[] = {
     {"remote-stop", 1, false, 2, "DT.3.3: Stop opens the shutdown circuit, and the VCU's relay follows"},
     {"stack-silent", 2, false, 2, "sim/AUTONOMY.md: a silent stack while driving opens the circuit"},
     {"dsb-fault", 3, false, 2, "DT.3.1.3: the DSB is monitored, and its fault triggers the EBS"},
-    {"steering-fault", 4, false, 2, "DT.2.1.2: the steering acts only when ready to drive; a fault ends it"},
+    {"steering-fault", 4, false, 2, "DT.2.2.2: the steering acts only when ready to drive; a fault ends it"},
     {"dsms-off", 5, false, 2, "DO.1.1.2: the DSMS off with the circuit closed is the EBS's"},
     {"mission-changed", 6, false, 2, "DO.1.2.2: the mission can't change in a run"},
     {"brake-released", 7, true, 1, "DT.4: the relay stays closed only while the brakes hold pressure"},

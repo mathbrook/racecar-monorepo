@@ -202,7 +202,7 @@ TEST_CASE("[DD.3.2.2] ready to drive is asked for only by an accepted Go") {
   CHECK(b.out.ready_to_drive);
 }
 
-TEST_CASE("[DT.2.1.2] Driving, and the steering, wait for the VCU to be ready "
+TEST_CASE("[DT.2.2.2] Driving, and the steering, wait for the VCU to be ready "
           "to drive") {
   Bench b;
   b.stage(Mission::ACCELERATION);
@@ -238,7 +238,7 @@ TEST_CASE("[DD.3.2.2] Go taken, then the TS lost before ready to drive: Go "
   CHECK_FALSE(b.out.ready_to_drive);
 }
 
-TEST_CASE("[DT.2.1.2][DD.3.2.2] Driving, the VCU out of ready to drive: the "
+TEST_CASE("[DT.2.2.2][DD.3.2.2] Driving, the VCU out of ready to drive: the "
           "relay opens, and the old Go is gone") {
   Bench b;
   b.auto_vehicle = false;
@@ -282,7 +282,7 @@ TEST_CASE("[DD.3.2.2] Go taken, the buzzer playing, the car stops being "
   CHECK_FALSE(b.out.ready_to_drive);
 }
 
-TEST_CASE("[DT.2.1.2] the stack drives only when ready to drive") {
+TEST_CASE("[DT.2.2.2] the stack drives only when ready to drive") {
   Bench b;
   b.stage(Mission::SKIDPAD);
   for (int i = 0; i < 100; i++) {

@@ -1,5 +1,5 @@
 #pragma once
-// The Driverless System Status (FSAE Driverless Supplement 2026, DO.1.1) and
+// The Driverless System Status (FSAE Driverless Supplement 2027, DO.1.1) and
 // the VCU's half of a driverless run: when it closes the Driverless System
 // relay in the shutdown circuit, when the stack may drive, when a mission is
 // finished, and what the status lights and the alert sound show.
@@ -126,7 +126,7 @@ struct Outputs {
   // Go was accepted (DD.3.2.2): the VCU takes the car to ready to drive, as
   // the RTD button does in the driver's car. Held until the run ends
   bool ready_to_drive = false;
-  // The stack's commands go to the actuators (Driving only, DT.2.1.2)
+  // The stack's commands go to the actuators (Driving only, DT.2.2.2)
   bool stack_drives = false;
   // The VCU holds the DSB's pressure itself (Driverless Mode, not driving)
   bool hold_brakes = false;

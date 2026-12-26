@@ -274,7 +274,7 @@ TEST_CASE("[DD.3.2.2] Driverless Mode: ready to drive only from Go, with no "
     stack.run(car, 100);
     car.vcu.dv_hardware.go = false;
     CHECK(car.vcu.get_current_state() == TRACTIVE_SYSTEM_ENABLED);
-    // [DT.2.1.2] not driving, no steering, until it is
+    // [DT.2.2.2] not driving, no steering, until it is
     CHECK_FALSE(car.vcu.dv_out.stack_drives);
     CHECK_FALSE(actuators_steering_enabled());
     stack.run(car, RTD_BUZZER_DURATION_MS + 100);
@@ -296,8 +296,8 @@ TEST_CASE("[DD.3.2.2] Driverless Mode: ready to drive only from Go, with no "
 }
 
 // The supplement has no rule on switching modes with the TS active; this is
-// our reading of DD.3.2.2 (only Go gives ready to drive) and DT.2.1.2
-TEST_CASE("[DD.3.2.2][DT.2.1.2] the DSMS on while ready to drive from the "
+// our reading of DD.3.2.2 (only Go gives ready to drive) and DT.2.2.2
+TEST_CASE("[DD.3.2.2][DT.2.2.2] the DSMS on while ready to drive from the "
           "RTD button: back to not ready, until Go") {
   Car car;
   FakeStack stack;
@@ -358,7 +358,7 @@ void go_and_buzz(Car &car, FakeStack &stack) {
 }
 } // namespace
 
-TEST_CASE("[DD.3.2.2][DT.2.1.2] Driving, the TS lost and back: no ready to "
+TEST_CASE("[DD.3.2.2][DT.2.2.2] Driving, the TS lost and back: no ready to "
           "drive without a new Go, and no steering meanwhile") {
   Car car;
   FakeStack stack;
@@ -459,7 +459,7 @@ TEST_CASE("[DD.3.2.2] Go in the same pass the DSMS goes off: not ready to "
   CHECK(commanded_nm(car) == 0);
 }
 
-TEST_CASE("[DT.2.1.2] ready to drive by Go, then the DSMS off or the mission "
+TEST_CASE("[DT.2.2.2] ready to drive by Go, then the DSMS off or the mission "
           "changed while Driving: the pedal never takes over") {
   Car car;
   FakeStack stack;
@@ -551,7 +551,7 @@ Actuators actuators() {
 
 } // namespace
 
-TEST_CASE("[DT.2.1.2] vcu_dv_actuators: steering only in Driving, the "
+TEST_CASE("[DT.2.2.2] vcu_dv_actuators: steering only in Driving, the "
           "brakes held before it") {
   Car car;
   FakeStack stack;

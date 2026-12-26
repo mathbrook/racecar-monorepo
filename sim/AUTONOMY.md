@@ -33,16 +33,16 @@ work, we find a way to run it (a container, another machine over Zenoh's `tcp/`,
 packaging) or we pick another existing tool. We don't replace it with our own. The glue
 that's ours: the plant's pose going into the renderer, the Zenoh bridge, the scorer.
 
-## The rules: FSAE Driverless 2026
+## The rules: FSAE Driverless 2027
 
-The Formula SAE Driverless Supplement 2026 (V1.0, 29 Sept 2025) and SAE's Driverless
+The Formula SAE Driverless Supplement 2027 (V1.0, 7 Oct 2026, which supersedes the 2026 one) and SAE's Driverless
 Roadmap (30 Sept 2025). The class is optional and scored separately from Electric for
 2026-2029. In 2030, DV acceleration and skidpad count toward the 1000 points, and a
 Driverless Cup adds trackdrive. It runs on the team's current car (DA.2.1.2), so the same
 car carries a driver and the Driverless System. What the sim has to cover:
 
 - **Missions (DO.1.2.1):** inspection, manual driving, the EBS test, acceleration, skidpad
-  and autocross. Trackdrive is optional for 2026 and not run as an event (DD.4.6). The
+  and autocross. Trackdrive is optional (DO.1.2.1) and not run as an event (DD.4.6). The
   mission is picked on the car, never from an external device (DO.1.2.2), and the car
   shows it (DO.1.4).
   - Inspection: wheels off, spin the drivetrain slowly and sine-sweep the steering, then
@@ -61,6 +61,19 @@ car carries a driver and the Driverless System. What the sim has to cover:
   orange for entry and exit lanes, large orange around the start, finish and timing
   lines. Small cones are 228 x 228 x 325 mm, large 285 x 285 x 505 mm. There may be stray
   markings and spare cones nearby (DD.1.2.1).
+- **Mounting (DT.2.4):** every Driverless System Component (sensors, cameras and the like,
+  not antennas, DT.2.4.1) sits inside the volume of the chassis and tires' outside
+  surfaces, or where aero devices may go (DT.2.4.2, T.7.5-T.7.7). Checked in
+  `analysis/kmslap/chassis/rules.py`.
+- **Inspection (DI):** to run in Driverless Mode the car passes technical inspection,
+  Driverless inspection and the EBS test (DI.1.1). After approval only sensor
+  adjustment, actuator (de)coupling and approved sensor covers may change (DI.3.1);
+  removing or installing Driverless parts voids it (DI.3.2). Post inspection (DI.4): a
+  car that scored points in any Driverless Dynamic event must still complete the
+  inspection mission afterwards, or it is a DQ (DI.3.1 changes are allowed).
+- **Component summary (DS.1.2):** the team lists the components that are part of the
+  Driverless System and serve no other function on the car. They aren't judged at Cost
+  and may guide Design. Submission details are on the Event Website.
 - **The Driverless System Status (DO.1.1, its flowchart):**
   - If the EBS isn't activated (released, or the startup check not passed):
     - Ready to drive: Driving.
@@ -80,7 +93,16 @@ car carries a driver and the Driverless System. What the sim has to cover:
   - Ready to drive comes only from the remote stop's Go, after at least 5 s in Ready
     (DD.3.2.2).
   - The car has 1 min from staging to reach Ready (DD.3.1.5).
-  - Steering may actuate only when ready to drive (DT.2.1.2).
+  - Steering may actuate only when ready to drive (DT.2.2.2).
+  - DSMS on means nobody in the car; the DSO may activate the tractive system, but no
+    other manual step is done at the vehicle (DT.1.1.4). Nothing in the start may need a
+    person aboard or a switch flipped by hand.
+  - Sensor/actuator power: with the DSMS or the low-voltage master switch off, power to
+    every steering and brake actuator is removed (DT.2.1). The DSMS itself is direct
+    acting, not through a relay or logic (DT.1.1.1.b). A hardware requirement; the VCU
+    can't meet it in software alone.
+  - The car must not start moving until it has been in Driving for 3 s (DD.3.2.3), and a
+    run that hasn't started within 30 s of Go is a DNF (DD.3.2.4). Both are new in 2027.
 - **Braking:**
   - The DSB must pass a startup check (it builds pressure) before Ready, and is
     monitored after that (DT.3.1.3).

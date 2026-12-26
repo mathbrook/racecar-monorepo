@@ -129,7 +129,7 @@ the parts the firmware owns). "DV" is the FSAE Driverless Supplement 2026 as
 | R-13 | Read the DSMS. With it off the Driverless System can't steer, brake or drive; sensors and computers may keep running. | DV DT.1.1.3; `Inputs::dsms_on` |
 | R-14 | Read the remote stop: Go, and Stop having opened the circuit. | DV DT.3.3, DD.3.2.2; `Inputs::go`, `Inputs::remote_stop` |
 | R-15 | Read the EBS (armed, activated) and support its startup check. The EBS brakes on a DSB fault or a loss of power, decelerating within 200 ms of the circuit opening. | DV DT.3.1.3, DT.3.2; `Inputs::ebs` |
-| R-16 | Steering may actuate only when ready to drive: the MCU gates the steering actuator's enable. | DV DT.2.1.2; `vcu_dv_actuators` (0x0D0) |
+| R-16 | Steering may actuate only when ready to drive: the MCU gates the steering actuator's enable. | DV DT.2.2.2; `vcu_dv_actuators` (0x0D0) |
 | R-17 | ASSI lights (yellow, blue; steady and flashing) and the Emergency alert sound (1-5 Hz, 8-10 s). | DV DT.1.4, DT.1.4.2; `Outputs::light`, `Outputs::alert_sound` |
 | R-18 | The mission is chosen on the car, never from an external device, and shown on the car. | DV DO.1.2.2, DO.1.4; `sim/AUTONOMY.md` "Driving the car" (the dash sends it) |
 | R-19 | During a run only the remote stop may send to the car; telemetry off the car is one way. | DV DO.2.2 |

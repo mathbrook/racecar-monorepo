@@ -46,7 +46,7 @@ Status DriverlessSystem::decide(const Inputs &in) const {
   // Ready to drive holds until the run ends: once the relay opens, the
   // armed EBS activates within its delay and that answers the flowchart
   // The VCU gets there after Go (inverter, buzzer): the stack drives only
-  // once it has (DT.2.1.2)
+  // once it has (DT.2.2.2)
   if (ready_to_drive && (in.vehicle_ready || current == Status::DRIVING) &&
       (relay || in.ebs == Ebs::ARMED))
     return Status::DRIVING;

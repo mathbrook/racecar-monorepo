@@ -1,6 +1,6 @@
 # The Driverless System
 
-The VCU's half of a driverless run, to the FSAE Driverless Supplement 2026: the
+The VCU's half of a driverless run, to the FSAE Driverless Supplement 2027: the
 Driverless System Status, the Driverless System relay in the shutdown circuit, when the
 autonomy stack may drive, and how a mission finishes. The plan it belongs to is
 [sim/AUTONOMY.md](../../../sim/AUTONOMY.md). The code is `include/driverless.hpp` (the
@@ -103,7 +103,7 @@ stateDiagram-v2
     TRACTIVE_SYSTEM_ENABLED --> TRACTIVE_SYSTEM_ENERGIZED: Driverless Mode and no Go held,<br/>or Go took it there and the DSMS went off / the mission left Driverless
     READY_TO_DRIVE --> TRACTIVE_SYSTEM_ENERGIZED: the same, and when the run ends (Emergency, Finished),<br/>e.g. the DSMS switched on after the RTD button
     READY_TO_DRIVE --> TRACTIVE_SYSTEM_DISABLED: the TS lost (drop_out); Driving ends with the TS lost reason,<br/>and a new Go is needed
-    READY_TO_DRIVE --> [*]: the stack drives (Driving, DT.2.1.2)
+    READY_TO_DRIVE --> [*]: the stack drives (Driving, DT.2.2.2)
 ```
 
 - **TS active** is the TS activation button's, as in the driver's car: the ACU precharges,
@@ -116,11 +116,11 @@ stateDiagram-v2
   the RTD button does in the driver's car, and the brakes were already checked for Ready,
   so `MINIMUM_BRAKE_FOR_RTD` doesn't apply.
 - **Driving**, and the steering, wait until the VCU is in `READY_TO_DRIVE`, buzzer done
-  (DT.2.1.2). Go with the TS lost before that is forgotten: it has to be given again.
+  (DT.2.2.2). Go with the TS lost before that is forgotten: it has to be given again.
 - **Switching to Driverless Mode while in ready to drive** (the driver's RTD button first):
   the VCU goes back to `TRACTIVE_SYSTEM_ENERGIZED` the same pass, inverter off, no torque,
   and needs Go like any run. The supplement has no rule on this; it's our reading of
-  DD.3.2.2 and DT.2.1.2.
+  DD.3.2.2 and DT.2.2.2.
 - **Leaving Driverless Mode:** the DSMS off with the relay closed is an Emergency (above).
   Go is only held while Ready or Driving, so a Go given before is forgotten once the run
   is over or the TS is lost; the DSMS back on can't start a drive from it. In Manual Mode
@@ -229,7 +229,7 @@ unavailable. With the relay closed, that's an Emergency.
 ## Not done yet
 
 - **Mode switches with the TS active.** The supplement has no rule on them (checked); the
-  start sequence's handling is our reading of DD.3.2.2 and DT.2.1.2.
+  start sequence's handling is our reading of DD.3.2.2 and DT.2.2.2.
 - **The hardware's own signals.** The DSMS, the mission switch, the EBS, the DSB, the
   remote stop and the steering arrive through `VCU::dv_hardware`. In the big sim, the
   plant's stubs set it over `SIM_DV_INPUTS`. On the car, it'll be the board's pins and
