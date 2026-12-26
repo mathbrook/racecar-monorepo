@@ -1,7 +1,7 @@
 # Datasheets used for the vehicle computer's Altium libraries
 
 The PDFs live next to this file on the desktop working copy and stay out of Git
-(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD).
+(`.gitignore`); download them again from these URLs. Fetched 2026-12-25 (tq #507, #510) and 2026-12-26 (tq #514, the BSPD; tq #515, CAN). The 40 MHz ABM8 crystal (Y701) is from the Abracon_ABM8.pdf above.
 
 | File | Part / topic | Document, revision | URL |
 |---|---|---|---|
@@ -43,6 +43,14 @@ The PDFs live next to this file on the desktop working copy and stay out of Git
 | Omron_G5Q.pdf | G5Q-1A4 DC5 sealed SPST-NO relay, the BSPD's SDC contact (K301): coil 40 mA, contacts 5 A 30 VDC, release 5 ms; PCB mounting holes p. 4 | Omron G5Q catalogue (en-g5q) | https://omronfs.omron.com/en_US/ecb/products/pdf/en-g5q.pdf |
 | LEM_DHAB_S133.pdf | the BSPD's TS current sensor (off the board, IF-15): channel 1 ±75 A, 26.7 mV/A ratiometric, clamps 0.2-0.3 V / 4.7-4.8 V, error table p. 5 | LEM DHAB S/133 Version 4, 25 June 2026 | https://www.lem.com/sites/default/files/products_datasheets/dhab_s133_v4.pdf |
 | SN74LVC125A-Q1.pdf | considered for the BSPD state lines, not used: its datasheet gives no Ioff (the LVC3G34/1G34-Q1 of round 2 were dropped too: 10 ns/V input-edge limit) | TI SCAS762E, December 2024 | https://www.ti.com/lit/ds/symlink/sn74lvc125a-q1.pdf |
+| TCAN1044A-Q1.pdf | CAN FD transceiver TCAN1044AV-Q1 (U701-U703, 07_CAN): pin table p. 3, D0008A SOIC-8 land pattern p. 36 | TI SLLSFJ3D, October 2024 | https://www.ti.com/lit/ds/symlink/tcan1044a-q1.pdf |
+| TCAN4550-Q1.pdf | SPI CAN FD controller with transceiver (U704, the DAQ bus): pin table p. 4, supplies and pins 8.3, crystal 9.1.1, layout 11 | TI SLLSEZ5D, June 2022 | https://www.ti.com/lit/ds/symlink/tcan4550-q1.pdf |
+| TI_RGY0020A_4225320.pdf | VQFN-20 3.5 x 4.5 RGY0020A drawing and land pattern (p. 3) for the TCAN4550-Q1 (its datasheet lists VQFN RGY without the drawing; RGY0020D has the same land pattern) | TI 4225320/A, 09/2019 | https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/138/4225320.pdf |
+| TCAN455x_clock_SLLA549.pdf | TCAN455x crystal design: load capacitance, drive level, damping resistor (R709) | TI SLLA549, July 2021 | https://www.ti.com/lit/pdf/slla549 |
+| ESD2CANFD36-Q1.pdf | CAN FD ESD diode, 36 V, 2.6 pF (D701-D704): pin table p. 3, DBZ0003A SOT-23 land pattern p. 18 | TI SLVSH16B, June 2025 | https://www.ti.com/lit/ds/symlink/esd2canfd36-q1.pdf |
+| Coilcraft_1210CAN.pdf | CAN/CAN FD common mode choke 1210CAN-513 (L701, L702): ratings and recommended land pattern p. 1 | Coilcraft Document 1524-1, revised 03/22/24 | https://www.coilcraft.com/getmedia/eb20d553-4081-4a6e-98fb-8c044d2292b2/1210can.pdf |
+| CTS_219.pdf | 2-position SMD DIP switch 219-2MST, the bus terminators' switches (SW701-SW704): ratings p. 2, gull wing pad layout p. 4 | CTS Series 219, Rev. D, 2025-11-20 | https://www.ctscorp.com/wp-content/uploads/219.pdf |
 
+Not fetched: Microchip's MCP2518FD datasheet (HTTP 403 to scripts, here and from the desktop, 2026-12-26), so the DAQ controller is the TCAN4550-Q1; TDK's ACT45B choke datasheet (403 too), so the chokes are Coilcraft's.
 Not fetched: the LTC3350 (hold-up controller class named in DESIGN.md, Q13). analog.com timed out from
 here and from the desktop (2026-12-25); the hold-up block waits for its datasheet.

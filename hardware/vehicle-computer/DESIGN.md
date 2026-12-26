@@ -26,6 +26,7 @@ reference until the Altium sheets catch up, then they go.
 - [Block diagram](#block-diagram)
 - [The MCU](#the-mcu)
 - [The BSPD](#the-bspd)
+- [The CAN buses](#the-can-buses)
 - [The front node interface](#the-front-node-interface)
 - [Interfaces](#interfaces)
 - [Power](#power)
@@ -91,6 +92,7 @@ The user (binding):
 | 2026-12-25 | The MCU domain's input is `LV_PROT` OR the CM5 hold-up bus (two Schottkys), so the MCU outlives an LV loss long enough to sequence the CM5's shutdown | MCU from `LV_PROT` only (it would die first and drop `EN_CM5`) |
 | 2026-12-26 | BSPD in Altium (03_BSPD): LM2901B-Q1 comparators on `LV_PROT` (input range), sensor supply TPS7B4253-Q1 tracking `5V_BSPD`, persistence 0.31 s nominal / 0.455 s worst case, current trip 6.3 A nominal / 7.7 A worst case (DHAB S/133 ch1; 5 kW = 8.34 A at the 599 V full charge), brake 30 bar (Q18), SN74HCS74-Q1 latch cleared only at power-on, G5Q-1A4 relay (5 A 30 VDC), SN74LVC2G17-Q1 Schmitt Ioff state buffers | round 2: LM2901 on 5 V, 10 Ω sensor supply, CD4013, external reset button (IF-16), G5V-1 (1 A), 74LVC3G34/1G34, thresholds TBD |
 | 2026-12-26 | BSPD current threshold sized at the maximum pack voltage (599.2 V, COSMX 140s or P50B 142s at full charge): 5 kW = 8.34 A; `VTH_I` 16.5k/18.7k, 6.3 A nominal, 7.7 A worst case | 7.4 A nominal / 8.9 A worst case against 9.31 A at the nominal 537 V |
+| 2026-12-26 | CAN in Altium (07_CAN): TCAN1044AV-Q1 on FDCAN1-3 (one `CAN_STB`), TCAN4550-Q1 with a 40 MHz crystal for DAQ on SPI2 (VSUP from `LV_PROT`), split termination 2 x 60.4 Ω + 4.7 nF behind a 2-pole sealed DIP switch per bus, ESD2CANFD36-Q1 on every bus, 1210CAN-513 chokes on ACC and INV only | "MCP2518FD class" SPI controller, 120 Ω terminator on a DIP switch |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -497,6 +499,38 @@ and precharge relay coils (EV.8.1.2), which are inductive, so the ACU's coil cur
 GND against the current sensor's: the DHAB takes its supply and ground from this board,
 so its 15-20 mA return is the only ground offset (a few mV, toward an earlier trip).
 
+## The CAN buses
+
+Drawn on `altium/07_CAN` (tq #515). Only what the MCU domain owns is on this sheet (P-11):
+the three FDCAN transceivers, the DAQ bus's SPI controller, each bus's termination,
+protection and test points. The CM5's CAN controller and the Orin's transceiver join
+`CAN_DAQ_H/L` on their own sheets (08, 09), in their own domains.
+
+| Bus | MCU side | Bit rate | Choke | Leaves the sheet as |
+|---|---|---|---|---|
+| ACC | FDCAN1, U701 TCAN1044AV-Q1 | 500 kbit/s classic today; FD (500k/2M) once the ACU and BMS are FD | L701 | `CAN_ACC_H/L` (IF-42) |
+| INV | FDCAN2, U702 TCAN1044AV-Q1 | 500 kbit/s classic (four DTI inverters, the dash: vendor devices) | L702 | `CAN_INV_H/L` (IF-43) |
+| FRONT | FDCAN3, U703 TCAN1044AV-Q1 | FD 1 Mbit/s nominal, up to 5 Mbit/s data (the front node's E2E frames) | none | `CAN_FRONT_H/L` (IF-45) |
+| DAQ | SPI2, U704 TCAN4550-Q1 | 1 Mbit/s classic today; FD 1M/5M with the next car's nodes | none | `CAN_DAQ_H/L` (IF-44) |
+
+| Block | Parts | Why |
+|---|---|---|
+| Transceivers | U701-U703 TCAN1044AV-Q1 (SOIC-8), VCC `5V_MCU`, VIO `3V3_MCU`, 100 nF + 1 µF on VCC, 100 nF on VIO | AEC-Q100 Grade 1, CAN FD at 2, 5 and 8 Mbit/s, ±58 V bus fault protection, standby with wake, 3.3 V logic through VIO without a level shifter (SLLSFJ3D). One part for the three FDCAN buses; the DAQ bus's transceiver is inside U704 (below), so the board has two transceiver parts, not one. Unpowered, the bus pins are high impedance (no load on a running bus) |
+| Standby | `CAN_STB` (one MCU pin, 04_MCU) to all three STB pins | STB has an internal pull-up to VIO: with the MCU in reset or unprogrammed the transceivers sit in standby, receive-only for wake-up, and never drive a bus. TXD's internal pull-up and the dominant time-out (DTO) cover a stuck TXD |
+| DAQ controller | U704 TCAN4550-Q1 (VQFN-20 RGY), SPI2: `DAQ_CANFD_SCK/MOSI/MISO/CS/INT` | AEC-Q100 CAN FD controller (Bosch M_CAN) with its own transceiver, ±58 V bus fault, 5 Mbit/s data phase with a 40 MHz clock (SLLSEZ5D 9.1.1). Chosen over the MCP2518FD: Microchip's datasheet refuses scripted downloads (as analog.com did for the LTC3350), and the TCAN4550 needs no second transceiver part. The CM5's own controller (08_CM5) can be the same part, with the same Linux driver (`tcan4x5x`) |
+| DAQ supplies | VSUP `LV_PROT` with C713 100 nF 50 V + C714 4.7 µF 50 V; VIO `3V3_MCU` C715; VCCOUT C716 10 µF; FLTR C717 330 nF | VSUP takes the battery side (5.5-30 V operating, 42 V absolute): `LV_PROT`, upstream of every domain switch (P-1), so the DAQ controller is in the MCU domain. `VIN_MCU` (with the hold-up) would be better but is a local net on 02; the LV input clamps at 34.2 V, above the 30 V operating limit only during a surge. VCCOUT (its transceiver's 5 V) and FLTR are its own regulators' outputs |
+| DAQ pins | R707 10k pull-up on `DAQ_CANFD_INT` (open drain); `DAQ_RST` R708 10k to GND + TP707; WAKE to GND; INH, nWKRQ, GPIO1, GPO2 not connected | nCS, SCLK and SDI have internal pull-ups, so the controller stays deselected while the MCU is in reset; RST has a weak internal pull-down too, the TP lets the bench reset it. Unused WAKE tied to GND, INH left floating (SLLSEZ5D 8.3.5-8.3.6). Firmware: disable the sleep-on-inactivity timeout and use the device watchdog so a hung MCU drops it to standby |
+| DAQ clock | Y701 ABM8-40.000MHZ-8-D2X-T (CL 8 pF, ESR 35 Ω max), C718/C719 10 pF C0G, R709 68 Ω at OSC1 | 40 MHz for 5 Mbit/s; ESR under the 60 Ω limit; 10 pF x 2 with ~3 pF stray gives CL 8 pF; R709 damps the swing so the clock-input detector keeps the oscillator on (SLLA549 sections 10-11). Check drive level (100 µW max) and margin on the bench and retune R709/C718 there |
+| Termination | per bus: SW70x CTS 219-2MST (2 poles), R 2 x 60.4 Ω 1 % 1206, C 4.7 nF 100 V to GND at the split (`<bus>_SPLIT`) | Split termination (Q2: switchable on each bus). Pole 1 opens the CANH leg, pole 2 the CANL leg, so "off" leaves no half-network on the bus. A DIP switch, not an MCU-switched FET: termination is a harness setting, it must not depend on firmware or a GPIO, and a FET adds capacitance and leakage on the bus. Solder jumpers were rejected because the board's position on each bus is set at the car, not at assembly. The 219 is sealed, AEC-Q200, rated to 15 g vibration, 100 mA 50 V non-switching (the terminator carries ~17 mA dominant). A short of CANH to LV with the terminator on overheats the 1206 resistors (~4 W at 32 V); the transceivers survive it (±58 V) |
+| Common-mode chokes | L701 (ACC), L702 (INV) Coilcraft 1210CAN-513 (51 µH, AEC-Q200, rated for CAN FD) | ACC runs into the accumulator and INV past the four inverters: long runs next to HV switching, at classic (or 2 Mbit/s) rates where a choke costs no timing margin. FRONT and DAQ have none: they run at up to 5 Mbit/s data phase, where a choke's leakage inductance and its ringing with the bus capacitance eat into the bit timing, and FRONT is a short two-node run away from the HV. Fit a 1210CAN on FRONT/DAQ later only if EMC testing asks for it (layout keeps room) |
+| ESD | D701-D704 ESD2CANFD36-Q1 (SOT-23) at the connector side of each bus | CAN FD specific: 2.6 pF typical I/O capacitance, 36 V working voltage so a short to the 9-32 V LV doesn't conduct (a 24 V part would), ±18 kV IEC 61000-4-2, AEC-Q101 (SLVSH16B) |
+| Test points | TP701-TP706, TP708, TP709 on every `CAN_<bus>_H` and `_L` | a scope or a CAN probe on each bus at the board |
+
+Connector-side nets for 12_Connectors: `CAN_ACC_H/L`, `CAN_INV_H/L`, `CAN_FRONT_H/L`,
+`CAN_DAQ_H/L`. The transceiver-side nets of the choked buses are `ACC_CANH_XCVR` /
+`ACC_CANL_XCVR` and `INV_CANH_XCVR` / `INV_CANL_XCVR` (on this sheet only). No 04_MCU spare
+pin is used.
+
 ## The front node interface
 
 The front node's internals are tq #459. What this board gives it:
@@ -507,7 +541,7 @@ The front node's internals are tq #459. What this board gives it:
   bursts, so a babbling or busy module could delay pedal frames; on a private bus the load
   and the latency are fixed by the two nodes alone, and a module fault can't reach the
   pedals (P-9). The cost: the H723 has three FDCANs, so DAQ moves to an SPI CAN FD controller
-  (an MCP2518FD class part on SPI2, in the MCU domain). Which bus takes the SPI controller is
+  (a TCAN4550-Q1 on SPI2, in the MCU domain: [The CAN buses](#the-can-buses)). Which bus takes the SPI controller is
   still [Q11](#open-questions).
 - **Power: `FRONT_PWR`** (IF-64), LV through an eFuse in the MCU domain, on by default (the
   front node is tier 1 like the MCU), which the MCU can power-cycle (`EN_FRONT`) and watch
@@ -621,13 +655,14 @@ the interface's name.
 |---|---|---|---|---|---|---|
 | IF-42 | `CAN_ACC_H/L` | CAN FD transceiver, classic 500k today (FDCAN1) | bidir | MCU | ACC | `cars.toml` `buses.ACC` |
 | IF-43 | `CAN_INV_H/L` | CAN FD transceiver, classic 500k (vendor devices) (FDCAN2) | bidir | MCU | FRONT, REAR, COCKPIT (dash) | `cars.toml` `buses.INV` |
-| IF-44 | `CAN_DAQ_H/L` | CAN FD, 1M today; FD on the next car (SPI controller, Q11) | bidir | MCU, CM5, Orin | FRONT, REAR, DEBUG | `cars.toml` `buses.DAQ`; `protocols/DESIGN.md` |
+| IF-44 | `CAN_DAQ_H/L` | CAN FD, 1M today; FD on the next car (TCAN4550-Q1 on SPI2, Q11) | bidir | MCU, CM5, Orin | FRONT, REAR, DEBUG | `cars.toml` `buses.DAQ`; `protocols/DESIGN.md` |
 | IF-45 | `CAN_FRONT_H/L` | CAN FD, the front node's private bus (FDCAN3) | bidir | MCU | FRONT | front node (2026-12-25); was the spare fourth bus |
 | IF-64 | `FRONT_PWR` | LV out to the front node, eFuse, MCU-switchable, on by default | out | MCU | FRONT | **new**: front node |
 
-Each bus has a 120 Ω terminator on the board, switched by a DIP switch (no MCU pin: it's a
-harness setting). With the board near the main hoop (Q2) it ends ACC and FRONT and is a
-pass-through or an end on INV and DAQ depending on the harness.
+Each bus has a split 120 Ω terminator on the board (2 x 60.4 Ω and 4.7 nF), switched by a
+2-pole DIP switch (no MCU pin: it's a harness setting; [The CAN buses](#the-can-buses)). With
+the board near the main hoop (Q2) it ends ACC and FRONT and is a pass-through or an end on
+INV and DAQ depending on the harness.
 
 ### Ethernet and time
 
@@ -816,7 +851,7 @@ Each figure is marked **datasheet** (the vendor's published number) or **estimat
 | Load | Domain | Typical | Peak | Basis |
 |---|---|---|---|---|
 | MCU (STM32H723ZG, 550 MHz) | MCU | 0.7 W | 1.4 W | datasheet: DS13313 Rev 5 Table 20, 215 mA typ, 430 mA max at TJ 105 °C, at 3.3 V |
-| CAN transceivers x6 (MCU 4, CM5 1, Orin 1), DAQ SPI controller | MCU / modules | 0.6 W | 1.5 W | estimate (~50-70 mA each dominant at 5 V) |
+| CAN transceivers x6 (MCU 4, CM5 1, Orin 1), DAQ SPI controller | MCU / modules | 0.6 W | 1.5 W | estimate (~50-70 mA each dominant at 5 V; the TCAN4550 draws its transceiver's current from `LV_PROT`) |
 | IMU, watchdog, references | MCU | 0.1 W | 0.1 W | estimate |
 | BSPD (logic, relay coil, comparators, its two sensors) | BSPD | 0.9 W | 2.5 W | ~45 mA through U201 and ~32 mA through U306 and `VCMP`, from LV (12 V typical, 32 V peak) |
 | Pedal and pressure sensors (fallback group, via `SENS_5V_*`) | MCU | 0.3 W | 0.5 W | estimate (~10 mA a sensor); zero with the front node |
@@ -953,8 +988,8 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   frames (R-26: no firmware change, the HIL works unchanged) and route the CM5-MCU SPI
   link (SPI1, drawn) as a second, private path for later.
 - **Q11. The fourth CAN bus.** The H723 has three FDCANs, so a fourth bus needs an SPI CAN
-  FD controller such as an MCP2518FD. The front node makes a fourth bus (FRONT) likely.
-  Drawn: FRONT on FDCAN3, DAQ on the SPI controller (SPI2). Recommend: keep that split if
+  FD controller. The front node makes a fourth bus (FRONT) likely.
+  Drawn: FRONT on FDCAN3, DAQ on the SPI controller (SPI2, a TCAN4550-Q1, 07_CAN). Recommend: keep that split if
   the front node is used (the tier-1 bus on the native peripheral); without the front node,
   leave the SPI controller unfitted and put DAQ back on FDCAN3.
 - **Q12. The LV budget.** About 72 W typical and 131 W peak for this board and its
