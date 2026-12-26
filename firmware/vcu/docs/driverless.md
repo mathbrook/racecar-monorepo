@@ -126,6 +126,12 @@ stateDiagram-v2
   stack-alive check runs as in the rest of Driving. The inspection is exempt: it turns the
   wheels on stands, the car doesn't move. DD.3.2.4 (a run not started within 30 s of Go is a
   DNF) is the scorer's (`dv_score`): the VCU doesn't end a run that is slow to start.
+- **No manual step (DT.1.1.4).** With the DSMS on nobody is in the car, and the DSO only
+  presses the TS activation button, and Go on the remote stop. Nothing in the VCU's start
+  reads the brake pedal, the throttle or the RTD button (`try_ts_enabled`, above), and
+  `[DT.1.1.4]` in `test/test_driverless/test_vcu.cpp` runs a start with those untouched. The
+  big sim's plant used to send the VCU a held brake pedal until ready to drive, as a driver
+  would; in a driverless run it now sends none.
 - **Switching to Driverless Mode while in ready to drive** (the driver's RTD button first):
   the VCU goes back to `TRACTIVE_SYSTEM_ENERGIZED` the same pass, inverter off, no torque,
   and needs Go like any run. The supplement has no rule on this; it's our reading of

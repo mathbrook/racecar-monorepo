@@ -1300,7 +1300,8 @@ int main(int argc, char** argv) {
       }
       if (!ready) {
         throttle = 0;
-        brake = kRtdBrake;
+        // Nobody's in the car in a driverless run (DT.1.1.4): no brake pedal for the VCU to see
+        brake = dv_hw ? 0 : kRtdBrake;
         in[size_t(s->brake_torque)] = ever_ready ? max_brake : 0;
       }
       in[size_t(s->torque_cmd)] = vcu_torque;

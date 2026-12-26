@@ -852,3 +852,13 @@ the walk's ends.
   where the plant presses Go), and ends a run that is still standing 30 s after Go.
 - Every regression command passes with `--fast --private`: the five missions `--check`, mapped
   autocross, `remote-stop`, `stack-silent`, acceleration `--smoke`.
+
+### 2026-12-26: no manual step in the start (#513)
+
+- DT.1.1.4 (DSMS on: nobody in the car, the DSO may activate the TS, no other manual step):
+  the VCU's start was already compliant. In Driverless Mode `try_ts_enabled` returns only the
+  accepted Go, so the RTD button and the brake pedal do nothing. A new test starts a run with the
+  pedals untouched and the RTD button never pressed (`[DT.1.1.4]`, `test_vcu.cpp`).
+- The sim's plant was not: until ready to drive it sent the VCU a held brake pedal, a driver's
+  RTD step. A driverless run now sends none. The start sequence's diagrams
+  (`firmware/vcu/docs/driverless.md`) are as before: the TS button and Go are the only steps.

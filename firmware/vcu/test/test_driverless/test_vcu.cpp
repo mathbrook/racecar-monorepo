@@ -302,6 +302,33 @@ TEST_CASE("[DD.3.2.2] Driverless Mode: ready to drive only from Go, with no "
   }
 }
 
+// DT.1.1.4: with the DSMS on nobody is in the car, the DSO may activate the TS
+// (the TS button, hardware: stage() does it) and no other manual step is done
+// at the vehicle. So the whole start, TS active to the stack's torque, happens
+// with the brake pedal and the throttle untouched and the RTD button never
+// pressed: only the DSB, the remote stop's Go and the stack
+TEST_CASE("[DT.1.1.4] the start needs no manual step: no brake pedal, no RTD "
+          "button, from the TS active to the stack's torque") {
+  Car car;
+  FakeStack stack;
+  car.set_brake(0);
+  car.set_throttle(0);
+  stage(car, stack, dv::Mission::ACCELERATION);
+  REQUIRE(car.vcu.dv_out.status == dv::Status::READY);
+  stack.run(car, dv::READY_BEFORE_GO_MS);
+  press_go(car, stack);
+  REQUIRE(car.vcu.dv_out.status == dv::Status::DRIVING);
+  stack.run(car, dv::DRIVING_HOLD_MS);
+  car.vcu.dv_hardware.brakes_engaged = false;
+  stack.speed_ms = 5;
+  stack.torque_nm = 40;
+  stack.run(car, 300);
+  CHECK(car.vcu.get_current_state() == READY_TO_DRIVE);
+  CHECK(car.vcu.dv_out.stack_drives);
+  CHECK(request_nm() == doctest::Approx(40).epsilon(0.01));
+  CHECK(commanded_nm(car) > 0);
+}
+
 // The supplement has no rule on switching modes with the TS active; this is
 // our reading of DD.3.2.2 (only Go gives ready to drive) and DT.2.2.2
 TEST_CASE("[DD.3.2.2][DT.2.2.2] the DSMS on while ready to drive from the "
