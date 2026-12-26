@@ -122,6 +122,30 @@ TEST(DvScore, TheCarStandsForThreeSecondsInDrivingBeforeMoving_DD_3_2_3) {
   }
 }
 
+TEST(DvScore, StatusLagDoesntFailACleanHold_DD_3_2_3) {
+  // Seen 2.95 s after Driving: the status reached the scorer a little late
+  const Track t = load("dv_acceleration");
+  Drive lagged;
+  lagged.hold = 2.95;
+  const auto r = lagged.drive(t);
+  EXPECT_EQ(failures(r).find("(DD.3.2.3)"), std::string::npos) << failures(r);
+}
+
+TEST(DvScore, ARunThatEndedInEmergencyBeforeStartingIsNotAlsoADnf_DD_3_2_4) {
+  const Track t = load("dv_acceleration");
+  DvScore score(t);
+  score.go_pressed(5);
+  for (double time = 0; time < 100 && !score.done(); time += 0.01) {
+    const DvStatus s = time < 1 ? DvStatus::kOff : time < 7 ? DvStatus::kReady
+                       : time < 12                         ? DvStatus::kDriving
+                                                           : DvStatus::kEmergency;
+    score.step(time, t.x.front(), t.y.front(), t.heading.front(), 0, s);
+  }
+  const auto r = score.result();
+  EXPECT_EQ(r.final_status, DvStatus::kEmergency);
+  EXPECT_EQ(failures(r).find("(DD.3.2.4)"), std::string::npos) << failures(r);
+}
+
 TEST(DvScore, ARunNotStartedWithin30sOfGoIsADnf_DD_3_2_4) {
   for (const char* name : {"dv_acceleration", "dv_skidpad", "dv_autocross_1"}) {
     const Track t = load(name);

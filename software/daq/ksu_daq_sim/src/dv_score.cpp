@@ -212,7 +212,7 @@ DvScoreResult DvScore::result() const {
   if (timed_start()) {
     if (moving_t_ && driving_t_) {
       r.driving_to_moving_s = *moving_t_ - *driving_t_;
-      if (*r.driving_to_moving_s < kHoldS) {
+      if (*r.driving_to_moving_s < kHoldS - kStatusLagS) {
         fail(std::format("moved {:.1f} s into Driving, {:.0f} s of standing still required (DD.3.2.3)",
                          *r.driving_to_moving_s, kHoldS));
       }
@@ -224,7 +224,8 @@ DvScoreResult DvScore::result() const {
           fail(std::format("started {:.1f} s after Go, {:.0f} allowed: DNF (DD.3.2.4)", *r.go_to_moving_s,
                            kStartWithinS));
         }
-      } else if (t_ - *go > kStartWithinS) {
+      } else if (t_ - *go > kStartWithinS && r.final_status != DvStatus::kEmergency &&
+                 r.final_status != DvStatus::kFinished) {  // ended another way: not also a DNF
         fail(std::format("hadn't started {:.0f} s after Go: DNF (DD.3.2.4)", kStartWithinS));
       }
     }

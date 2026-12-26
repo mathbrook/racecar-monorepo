@@ -97,7 +97,10 @@ class DvScore {
   void go_pressed(double t);
 
   static constexpr double kReadyWithinS = 60;     // DD.3.1.5
-  static constexpr double kHoldS = 3;             // DD.3.2.3: no moving for this long in Driving
+  // The scorer sees Driving a status frame and a plant tick after the VCU's hold began, and it
+  // can't see the VCU's stack_drives edge, so a clean run can measure just under 3 s
+  static constexpr double kStatusLagS = 0.1;
+  static constexpr double kHoldS = 3;            // DD.3.2.3: no moving for this long in Driving
   static constexpr double kStartWithinS = 30;     // DD.3.2.4: moving this soon after Go
   static constexpr double kMovedM = 0.02;         // moved: this far from where Driving began
   static constexpr double kFinishedWithinS = 30;  // DD.2.1.3 b
