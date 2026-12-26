@@ -10,5 +10,5 @@ here=$(cd "$(dirname "$0")" && pwd)
 nix shell nixpkgs#rsync -c rsync -av --delete \
   --exclude 'History/' --exclude 'Project Logs for*/' --exclude '__Previews/' \
   --exclude 'Project Outputs for*/' --exclude '*.SchDocPreview' --exclude '*.PcbDocPreview' \
-  --exclude '*.~*' --exclude '*.$$$' --exclude '*.LOCK' --exclude 'sync.sh' --exclude 'README.md' \
+  --exclude '*.~*' --exclude '*.$$$' --exclude '*.LOCK' --exclude 'sync.sh' --exclude 'README.md' --exclude '.gitignore' --exclude '*.PrjPcbStructure' \
   -e 'ssh -F /dev/null -i ~/.ssh/id_ed25519' "$host:$src" "$here/"
