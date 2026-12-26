@@ -1379,6 +1379,13 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13 and Q14 ar
   in the sheet's note and `SW_*` labels), place U1001 and build its TQFP-128 EP footprint;
   keep the industrial part (no AEC-Q100 switch has 1000BASE-T PHYs; the modules are not
   automotive either) and lay it out on 6 layers for its 121 °C junction at 85 °C.
+  Tried again (tq #519, 2026-12-26) with the user's download `KSZ9477S_DS00002392C.pdf`: it
+  is byte-identical to the copy in hand (MD5 face5da3...), and the check, with the full
+  129-pin multi-part symbol (ports 1-4; port 5, port 7, clock, management; port 6 and LEDs;
+  power), finds 125 pins and still refuses the same four: 10 and 22 AVDDH, 36 and 41 AVDDL
+  (its rows read "10 AV D D H", "4 TXRX1P_B 36 AV D D L"). `pdftotext` reads those rows
+  cleanly; the check's own reader does not. U1001 stays unplaced and its footprint unbuilt
+  until the user switches the check off for this one part.
 - **Q21. The GMSL2 deserializer's documents.** analog.com refuses scripted downloads
   (here and from the desktop: HTTP/2 errors and time-outs), so the MAX9296A's datasheet and
   ADI's PoC filter guidance aren't in `altium/datasheets/`. Recommend: download the MAX9296A
