@@ -69,6 +69,15 @@ scored on their own terms:
   drives `plans/ac18_trackdrive_VEHICLE` (`kmslap export-trackdrive`: ac18's centreline, smoothed, as a loop
   at the conservative DV plans' limits), not autodrive's minimum-time racing line, and stops
   itself 15 m past the line after its laps. DD.4.6: no trackdrive event in 2027.
+- **endurance (#538):** trackdrive on the mission switch for about 22 km (D.12.2.1: 19 laps of ac18,
+  22.4 km; `--laps N` for fewer, CI runs two), the pack starting full (D.13.2.2), scored as trackdrive
+  and with the energy and the pack too (`ksu_daq/sim/endurance_score.hpp`): the pack's V x I as the
+  Energy Meter integrates it and each lap's share, its 80 kW (EV.3.3.1, EV.3.4.1's violations, 60 s
+  each), and the BMS sim's SOC, every cell's temperature and the lowest cell voltage from its CAN
+  frames. It fails if a cell reaches the lower of the datasheet's continuous discharge maximum and
+  60 C (EV.8.5.2: 45 C on the COSMX cells) or falls under its minimum voltage (EV.8.4.2), or the pack
+  runs flat, as well as for what fails trackdrive (a car stopped short of its laps). No driver change:
+  there is no driver (sim/AUTONOMY.md, "Endurance"). `kmslap endurance-trackdrive -d VEHICLE` predicts it.
 - **ebs-test (DI.2.2):** the plant presses Stop once the car is past 20 m at 40 km/h. It
   passes if the car reached 40 km/h within 20 m of where it was staged, stopped within 8.5 m
   of where Stop was pressed, and the VCU ended in Emergency: the remote stop opening the
@@ -136,6 +145,7 @@ Each mission runs on its event's track, built to the rules by kmslap (`kmslap ex
 | skidpad | `dv_skidpad`: the figure of eight, 17 cones inside each inner circle | two laps right and two left at about 10 m/s, out the way it came in, stopped 12 m past the line |
 | autocross | `dv_autocross_1` (and `_2`, `_3`): generated, 200-500 m, no turn under a 9 m diameter | a lap in about 35 s within 0.35 m of the line, stopped on the track |
 | trackdrive | `ac18`: the Assetto Corsa Michigan coned course, 1177 m a lap on the smoothed line | 10 laps of 80-86 s, 0 cones, stopped 14.5 m past the line |
+| endurance | `ac18`, 19 laps (22.4 km) | the pack flat at 5 % SOC after 15 laps (ng_4wd_dti) or 16 (rwd_emrax), about 0.4 kWh a lap, the hottest cell 39 C: a DNF (sim/AUTONOMY.md) |
 
 ```mermaid
 flowchart LR
@@ -153,6 +163,8 @@ flowchart LR
     vcu -- vcu_dv_status --> plant
     vcu -- "LOAD split: DTI SetAcCurrent x4<br/>(rwd: Cascadia M192)" --> plant
     plant -- "--check: scored<br/>(dv_score.hpp)" --> verdict["pass or fail"]
+    bms["ksu_daq_bms_sim<br/>(every cell: SOC, heat, spread)"] -- "Orion 0x6B1-0x6B3,<br/>bms_cell_temps (CAN)" --> plant
+    plant -- "endurance: V x I, laps,<br/>cells (endurance_score.hpp)" --> verdict
 ```
 
 With `--mission` the plant also runs two cone sensors (the ZED 2i and the OS1), a filter
