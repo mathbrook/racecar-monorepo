@@ -1690,7 +1690,13 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 | `08_2_CM5_NVMe_CAN` | B | J801 M.2 NVMe with the 3V3_NVME buck (U802), U803 TCAN4550 DAQ CAN controller |
 | `08_3_CM5_Holdup` | B | U806 LTC3350 hold-up power stage, its dividers and timing, the step-up enable (Q805) |
 | `08_4_CM5_VN_DAQ_Supply` | B | U807 VN UART2/SYNC_OUT buffers, U804 DAQ_VSUP LDO |
-| `09_Orin` ... `12_Connectors` | D (re-flow pending) | |
+| `09_Orin` | B | block sheet: five pages; harnesses `ORIN_BB` (buck-boost enable and PGOOD between 09_1 and 09_2) and `ORIN_CAN_IO` (CAN TXD/RXD between 09_5 and 09_3), single links `ORIN_SYS_RST_N` (09_2 to 09_3, enables U903) and `ORIN_HB` (09_2 to 09_4); the block's 42 ports to `00_Top` |
+| `09_1_Orin_BuckBoost` | B | U902 LM5176-Q1 `VIN_ORIN` buck-boost: power stage Q901-Q904, L901, R912, its timing and compensation, TP901, TP902 |
+| `09_2_Orin_Module` | B | U901A power and control (`POWER_EN` diode AND, `MODULE_ID`), U901B ground, reset and sleep (Q905, Q906), force recovery, heartbeat |
+| `09_3_Orin_Rails_CAN` | B | U903 `3V3_ORIN` buck, U904 `5V_ORIN` LDO, U905 DAQ CAN transceiver |
+| `09_4_Orin_PCIe_NVMe` | B | U901C PCIe, Ethernet, USB with the PCIe TX AC caps; J902 M.2 NVMe |
+| `09_5_Orin_IO_Cameras` | B | U901D GPIO, UART, I2C, CAN pins (room for #581's UART link); U901E CSI-2 and the unused display pins |
+| `10_Ethernet` ... `12_Connectors` | D (re-flow pending) | |
 
 ## Layout setup
 
