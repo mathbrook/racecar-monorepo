@@ -1596,7 +1596,7 @@ bus stays their backup (and the sensor and telemetry bus): `firmware/vcu/docs/on
   clock like a bus (`link_cm5=N`, `link_orin=N`); `--no-links` is the old CAN-only path. The stack
   and the controller send on the link and mirror every frame on CAN.
 - Results (`--fast --check`): the same as CAN only, to the printed digit. rwd_emrax autocross
-  31.22 s, trackdrive 822.36 s, ebs-test stopped 4.50 m after Stop; ng_4wd_dti autocross 30.71 s,
+  31.21 s, trackdrive 821.46 s (with #580's review fixes), ebs-test stopped 4.50 m after Stop; ng_4wd_dti autocross 30.71 s,
   trackdrive 806.57 s, ebs-test 4.50 m. Faults on autocross: `link-dead` and `link-garbage` switch
   to CAN at 11.441 s (the stack's fault at 11.43 s, inside the 25 ms bound) and pass as before; `can-dead` stays on the link
   and passes; `links-dead` is Emergency 70 ms after, the brakes at once, as `stack-silent`.
