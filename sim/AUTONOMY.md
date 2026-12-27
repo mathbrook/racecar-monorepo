@@ -287,7 +287,8 @@ flowchart LR
     subgraph driver["driver (@alive/driver)"]
         watch["NodeWatch<br/>perception tokens"] --> sup
         msgs["cone messages<br/>(age)"] --> sup["Supervisor<br/>nominal / creep / stopped"]
-        line["PlanFollower: off the line,<br/>heading from it (any line,<br/>mapped or given)"] -- "3 m or 60 deg for 0.1 s:<br/>stopped for good" --> sup
+        line["given line: PlanFollower's<br/>errors, its place jumping"] -- "3 m or 60 deg for 0.1 s,<br/>or a jump: stopped for good" --> sup
+        corr["--map: the mapped cones'<br/>corridor (not the line)"] -- "1.5 m past the cones or<br/>60 deg for 0.1 s: stopped for good" --> sup
         sup -- "limit(): torque cut,<br/>brakes above the creep speed" --> cmd["dv_drive_command<br/>100 Hz, always"]
     end
     sup -- "supervisor/status<br/>SupervisorStatus" --> rec["recorder, plant, Foxglove"]
@@ -309,11 +310,24 @@ Before the first message there is nothing to supervise (no map, no line, the car
 | creep | perception lost | the speed held to `--creep-mps` (2 m/s): torque cut above it and faded under it, brakes above it (8 bar per m/s over, at most 40); steering as the line asks |
 | stopped | in creep for `--creep-budget-s` (4 s) or `--creep-budget-m` (30 m, braking from speed counts), whichever first | brakes held at 50 bar (a finished mission's), no torque |
 
-**The line lost (#537)**, on every line the driver drives, given (trackdrive, autocross) or mapped:
-the follower's lateral error past 3 m (the car's centre past the edge of any course: DD.4.4.1's
-narrowest is 3 m) or its heading error past 60 deg (a spin; ac18's sliding lap peaks at 14 deg of
-body slip), for 0.1 s, is stopped, for good: no torque, 50 bar, and nothing brings it back to
-nominal (`Supervisor::on_line`). Without it both cars spun on trackdrive and circled off the course
+**The line lost (#537)**, on every run that drives a line, for 0.1 s, is stopped, for good: no
+torque, 50 bar, the steering from where it was to straight at 20 deg/s (not the follower's full lock,
+which while braking sweeps a full-lock circle), and nothing brings it back to nominal. On a given line
+(trackdrive, autocross; `Supervisor::on_line`): the follower's lateral error past 3 m (the car's
+centre past the edge of any course: DD.4.4.1's narrowest is 3 m), its heading error past 60 deg (a
+spin; ac18's sliding lap peaks at 14 deg of body slip), or its nearest point jumping along the line
+further than the car could have gone (`PlanFollower::continuity_lost`: the forward search snapped to
+a section that comes back near). With `--map` (`Supervisor::on_corridor`) the line can't judge: it
+is laid again every 0.1 s from the car's pose, so a drift moves it with the car and a replan can
+jump it. There the car is judged by the corridor its mapped cones make: the nearest blue and yellow
+within 10 m as a gate, the way through along their cone lines (each cone to the next of its colour),
+off it 1.5 m past either cone line or 60 deg from the way through. Where the map has no gate (its
+start, one side's cones missing, a pair whose lines don't run together within 30 deg or that isn't
+square to them within 30 deg: cones from different parts of the course) there is no verdict and the
+state holds; once
+a corridor has been seen, no mapped blue or yellow cone within 10 m is off. A step the line isn't
+checked (not driving, the mission over) forgets an excursion being timed; a pose that isn't a
+number gives no verdict. Without it both cars spun on trackdrive and circled off the course
 at full lock, the hub car at 27.6 m/s until its pack was empty: the follower's LQR, 8-170 m off the
 line, saturates the steering, and its speed PI holds the plan's speed. The VCU can't see this (it has
 no track), and the stack has no way yet to ask it for Emergency: the car stands in Driving, braked,
@@ -993,3 +1007,13 @@ the walk's ends.
   check never tripped on them.
 - Left (#539): the stack, having stopped the car for a lost line, can't ask the VCU for Emergency
   (`dv_drive_command` has no abort): the car stands in Driving, braked by the DSB.
+- Accepted as is: the last lap is slower (80.1 against 79.4 s on the 4WD), the stop's braking
+  starting before the line (6 m/s^2 to 15 m past it).
+- Review fixes: with `--map` the line check judges the mapped cones' corridor, not the re-laid line
+  (Supervision, "The line lost"); an excursion is forgotten on a step not checked, and a pose that
+  isn't a number holds the state; stopped for a lost line the steering ramps to straight; the
+  follower's place jumping further than the car could go is the line lost; the scorer's standing
+  rule starts only once the car has moved; export-trackdrive refuses a line under R_MIN (4.0 m: the
+  car's 3.1 m full lock with margin; ac18's edges allow 4.2, short of DD.4.4.1's 4.5). The same
+  results again: trackdrive 803.47 / 821.15 s, mapped 43.48 / 40.06 / 35.76 s, skidpad 5.76 s,
+  perception-lost and -long, determinism; the racing plan still stops at its first spin.

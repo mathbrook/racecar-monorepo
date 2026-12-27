@@ -281,8 +281,114 @@ TEST(Supervisor, ASpinIsTheLineLostAndABriefExcursionIsNot) {
   EXPECT_FALSE(brief.on_line(0.06, 1.0, 0));
   EXPECT_FALSE(brief.on_line(0.2, 3.2, 0));  // the time starts again
   EXPECT_EQ(brief.mode(), SupervisorMode::kNominal);
-  // Not a number: lost
+  // Not a number: no verdict, the state holds (neither latches nor clears an excursion)
   Supervisor nan;
-  nan.on_line(0, std::nan(""), 0);
-  EXPECT_TRUE(nan.on_line(0.1, std::nan(""), 0));
+  EXPECT_FALSE(nan.on_line(0, std::nan(""), 0));
+  EXPECT_FALSE(nan.on_line(0.2, std::nan(""), 0));
+  EXPECT_EQ(nan.mode(), SupervisorMode::kNominal);
+  EXPECT_FALSE(nan.on_line(0.3, 3.5, 0));
+  EXPECT_FALSE(nan.on_line(0.35, 0, std::nan("")));
+  EXPECT_TRUE(nan.on_line(0.4, 3.5, 0));  // the excursion from 0.3 s, held through the NaN
+}
+
+// An excursion is only timed while the line is checked: a step not checked (the VCU not letting the
+// stack drive, the mission over) forgets it
+TEST(Supervisor, AStepNotCheckedForgetsTheExcursion) {
+  Supervisor sup;
+  EXPECT_FALSE(sup.on_line(0, 3.5, 0));
+  sup.line_unchecked();
+  EXPECT_FALSE(sup.on_line(0.2, 3.5, 0));  // the time starts again
+  EXPECT_EQ(sup.mode(), SupervisorMode::kNominal);
+  EXPECT_TRUE(sup.on_line(0.3, 3.5, 0));
+}
+
+// The follower's place on its line jumping further than the car could go is the line lost at once
+TEST(Supervisor, TheFollowersPlaceJumpingIsTheLineLostAtOnce) {
+  Supervisor sup;
+  EXPECT_TRUE(sup.on_line(0, 0.1, 0.05, false));
+  EXPECT_EQ(sup.mode(), SupervisorMode::kStopped);
+  EXPECT_NE(sup.status().reason.find("jumped"), std::string::npos) << sup.status().reason;
+}
+
+// Stopped for a lost line, the steering goes from where it was to straight, at its rate, rather
+// than the follower's full lock
+TEST(Supervisor, StoppedForALostLineTheSteeringGoesStraight) {
+  Supervisor sup;
+  sup.on_line(1.0, 3.5, 0);
+  ASSERT_TRUE(sup.on_line(1.1, 3.5, 0));
+  DriveCommand cmd;
+  cmd.steer_deg = -12;  // what the follower asked for when it was lost
+  EXPECT_DOUBLE_EQ(sup.limit(cmd, 15, 1.1).steer_deg, -12);
+  cmd.steer_deg = -26.7;  // the follower at full lock after
+  const double rate = sup.config().stop_steer_rate_deg_s;
+  EXPECT_NEAR(sup.limit(cmd, 12, 1.1 + 0.3).steer_deg, -12 + 0.3 * rate, 1e-9);
+  EXPECT_EQ(sup.limit(cmd, 0, 1.1 + 1.0).steer_deg, 0);
+  EXPECT_EQ(sup.limit(cmd, 0).steer_deg, -12);  // without the time: held
+}
+
+namespace {
+
+// A straight corridor along +x, 4 m wide: blue cones on the left (y 2), yellow on the right (y -2),
+// every 5 m from x 0 to `to`
+std::vector<MapCone> corridor_cones(double to) {
+  std::vector<MapCone> cones;
+  for (double x = 0; x <= to; x += 5) {
+    cones.push_back({x, 2, Colour::kBlue});
+    cones.push_back({x, -2, Colour::kYellow});
+  }
+  return cones;
+}
+
+}  // namespace
+
+TEST(Supervisor, TheCorridorTheMappedConesMake) {
+  Supervisor sup;
+  const auto cones = corridor_cones(100);
+  using S = CorridorVerdict::State;
+  EXPECT_EQ(sup.corridor(cones, 50, 0, 0).state, S::kInside);
+  EXPECT_EQ(sup.corridor(cones, 50, 1.9, 0.5).state, S::kInside);  // near the blue, turned 29 deg
+  EXPECT_EQ(sup.corridor(cones, 50, 3.4, 0).state, S::kInside);    // 1.4 m past the blue: in the margin
+  EXPECT_EQ(sup.corridor(cones, 50, 3.6, 0).state, S::kOff);       // 1.6 m past it
+  EXPECT_EQ(sup.corridor(cones, 50, -3.6, 0).state, S::kOff);      // past the yellow
+  EXPECT_EQ(sup.corridor(cones, 50, 0, 1.2).state, S::kOff);       // 69 deg from the way through
+  EXPECT_EQ(sup.corridor(cones, 50, 0, 3.1).state, S::kOff);       // the wrong way
+  // No map yet, or one side only: no verdict
+  EXPECT_EQ(sup.corridor({}, 50, 0, 0).state, S::kUnknown);
+  std::vector<MapCone> blue_only;
+  for (const auto& c : cones) {
+    if (c.colour == Colour::kBlue) {
+      blue_only.push_back(c);
+    }
+  }
+  EXPECT_EQ(sup.corridor(blue_only, 50, 0, 0).state, S::kUnknown);
+}
+
+TEST(Supervisor, OffTheMappedCorridorStopsTheCarAndNoMapIsNoVerdict) {
+  Supervisor sup;
+  const auto cones = corridor_cones(100);
+  // No cones yet (the map's start): nothing, however the car is turned
+  for (double t = 0; t < 1; t += 0.01) {
+    EXPECT_FALSE(sup.on_corridor(t, {}, 0, 0, 2.0));
+  }
+  // In the corridor, then drifting out past the blue cones
+  double t = 1;
+  for (double y = 0; y < 3.4; y += 0.02, t += 0.01) {
+    EXPECT_FALSE(sup.on_corridor(t, cones, 50, y, 0)) << y;
+  }
+  bool stopped = false;
+  for (double y = 3.4; y < 6 && !stopped; y += 0.02, t += 0.01) {
+    stopped = sup.on_corridor(t, cones, 50, y, 0);
+  }
+  EXPECT_TRUE(stopped);
+  EXPECT_EQ(sup.mode(), SupervisorMode::kStopped);
+  EXPECT_NE(sup.status().reason.find("past the blue cones"), std::string::npos) << sup.status().reason;
+}
+
+TEST(Supervisor, LeavingEverythingMappedIsOffTheCorridor) {
+  Supervisor sup;
+  const auto cones = corridor_cones(20);
+  sup.on_corridor(0, cones, 10, 0, 0);  // a corridor seen
+  sup.on_corridor(0.1, cones, 60, 30, 0);
+  EXPECT_TRUE(sup.on_corridor(0.2, cones, 60, 30, 0));
+  EXPECT_NE(sup.status().reason.find("no mapped blue or yellow cone"), std::string::npos);
 }

@@ -27,7 +27,7 @@
 // autocross's 30 m, DD.4.5) and Finished within 30 s of it. DD.4.6: no trackdrive event in 2027,
 // so this is the FS Germany shape (ten laps) on our own track.
 //
-// Any run ends, and fails, if the car stands in Driving for longer than Finished may take
+// Any run ends, and fails, if the car, having moved off, stands in Driving for longer than Finished may take
 // (DD.2.1.3 b: stopped off the course, a supervisor's stop), or trackdrive runs past
 // kTrackdriveLapMaxS a lap.
 //
@@ -124,6 +124,7 @@ class DvScore {
   std::optional<double> start_t_;
   std::vector<double> lap_t_;  // each crossing
   std::optional<double> standing_t_;  // standing in Driving since, not past the finish
+  bool moved_ = false;                // the car has moved off in Driving
   void cross_lines(double t, double s_after);
 
   const Track& track_;

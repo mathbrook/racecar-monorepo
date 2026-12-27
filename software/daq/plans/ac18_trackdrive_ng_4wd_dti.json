@@ -2,7 +2,7 @@
  "schema": 1,
  "track": "ac18",
  "drivetrain": "ng_4wd_dti",
- "generated_by": "kmslap export-plan, python-data-analysis c204eaa-dirty",
+ "generated_by": "kmslap export-plan, python-data-analysis 6602701-dirty",
  "plan": {
   "grip": 0.7,
   "regen": false,

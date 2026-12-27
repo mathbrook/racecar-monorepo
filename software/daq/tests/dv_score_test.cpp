@@ -46,6 +46,7 @@ struct Drive {
   double ready_at = 1;
   double finished_after_stop = 0.5;
   DvStatus final_status = DvStatus::kFinished;
+  double wait = 0;  // s standing in Driving before moving off (a mapping stack waiting for its map)
   std::function<double(double)> lateral = [](double) { return 0.0; };
 
   DvScoreResult drive(const Track& t) const {
@@ -59,7 +60,9 @@ struct Drive {
       double v = 0;
       if (time >= go && ready_at < go) {
         status = DvStatus::kDriving;
-        if (s < s_end) {
+        if (time < go + wait) {
+          v = 0;
+        } else if (s < s_end) {
           v = speed;
           s = std::min(s + v * dt, s_end);
         } else if (stopped_at < 0) {
@@ -471,6 +474,15 @@ TEST(DvScore, StandingInDrivingShortOfTheFinishEndsTheRunAndFails_DD_2_1_3_b) {
   EXPECT_NE(failures(r).find("never Finished"), std::string::npos) << failures(r);
   EXPECT_NE(failures(r).find("0 of the 2 laps"), std::string::npos) << failures(r);
   EXPECT_EQ(failures(r).find("hadn't ended"), std::string::npos) << failures(r);
+}
+
+TEST(DvScore, StandingInDrivingBeforeFirstMovingOffIsNotAnUnsafeStop) {
+  const Track t = load("dv_autocross_1");
+  Drive run;
+  run.wait = 40;  // more than the 31 s, before the car has moved at all
+  const auto r = run.drive(t);
+  EXPECT_FALSE(r.standing_since_s);
+  EXPECT_TRUE(r.passed()) << failures(r);
 }
 
 TEST(DvScore, StandingInDrivingOnAnOpenTrackEndsTheRunToo) {

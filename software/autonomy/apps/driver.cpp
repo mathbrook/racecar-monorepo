@@ -67,9 +67,10 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track
 
 With --map, the supervisor (supervisor.hpp) holds the driver to a creep when perception is gone:
 its nodes' liveliness tokens (ksu/RUN/@alive/perception/...) or no cones for --lost-after, then a
-stop once the budget is spent; it reports on supervisor/status. On any line, mapped or given, it
-stops the car for good once the line is lost: 3 m off it or 60 deg from its heading for 0.1 s (a
-spin, off the course).
+stop once the budget is spent; it reports on supervisor/status. On any run it stops the car for
+good once the line is lost for 0.1 s (a spin, off the course): on a given line, 3 m off it, 60 deg
+from its heading, or the follower's place on it jumping; with --map, 1.5 m past the mapped blue or
+yellow cones or 60 deg from the way through them (not judged where the map has no gate).
   --creep-mps V       the speed held to without perception (default 2)
   --lost-after SEC    no cones for this long is perception lost (default 0.5)
   --creep-budget-s SEC, --creep-budget-m M
@@ -405,14 +406,24 @@ int main(int argc, char** argv) {
   // The supervisor's say on what the driver asks, every step it drives a line: the line lost, the
   // mode's limit. dv_drive_command goes out as always, so the VCU's stack-alive check (DD.3.2.2)
   // hears the same stack in every mode
-  const auto supervise = [&](double t, bool drives, const ksu_daq::sim::PlanFollower& follower, double vx,
-                             DriveCommand cmd) {
-    if (drives && !cmd.mission_finished && !follower.plan().s.empty() &&
-        supervisor->on_line(t, follower.lateral_error(), follower.heading_error())) {
+  // A given line is judged by the follower's errors on it; a mapped one by the cones' corridor (the
+  // line is laid again from the car's pose every 0.1 s: a drift moves it with the car)
+  const auto supervise = [&](double t, bool drives, const ksu_daq::sim::PlanFollower& follower,
+                             const ksu_daq::sim::DriverObs& obs, const ConeMapper* map, DriveCommand cmd) {
+    bool changed = false;
+    if (!drives || cmd.mission_finished || follower.plan().s.empty()) {
+      supervisor->line_unchecked();
+    } else if (map != nullptr) {
+      changed = supervisor->on_corridor(t, map->cones(), obs.X, obs.Y, obs.psi);
+    } else {
+      changed = supervisor->on_line(t, follower.lateral_error(), follower.heading_error(),
+                                    !follower.continuity_lost());
+    }
+    if (changed) {
       spdlog::warn("t {:.2f} s: supervisor: {}: {}", t, mode_name(supervisor->mode()),
                    supervisor->status().reason);
     }
-    return drives ? supervisor->limit(cmd, vx) : cmd;
+    return drives ? supervisor->limit(cmd, obs.vx, t) : cmd;
   };
   uint32_t supervisor_seq = 0;
   SupervisorMode last_supervisor_mode = SupervisorMode::kNominal;
@@ -536,7 +547,7 @@ int main(int argc, char** argv) {
           spdlog::warn("t {:.2f} s: supervisor: {}: {}", t, mode_name(s.mode), s.reason);
         }
       }
-      cmd = supervise(t, drives, mapped->follower(), obs.vx, cmd);
+      cmd = supervise(t, drives, mapped->follower(), obs, &mapped->mapper(), cmd);
       if (supervisor->mode() != last_supervisor_mode || now >= next_supervisor_at) {
         last_supervisor_mode = supervisor->mode();
         next_supervisor_at = now + std::chrono::seconds(1);
@@ -571,7 +582,7 @@ int main(int argc, char** argv) {
       }
       cmd = driver->step(t, drives, obs);
       supervisor->update(t, 0, obs.vx);  // no perception to watch: the line only
-      cmd = supervise(t, drives, driver->follower(), obs.vx, cmd);
+      cmd = supervise(t, drives, driver->follower(), obs, nullptr, cmd);
       if (supervisor->mode() != last_supervisor_mode || now >= next_supervisor_at) {
         last_supervisor_mode = supervisor->mode();
         next_supervisor_at = now + std::chrono::seconds(1);

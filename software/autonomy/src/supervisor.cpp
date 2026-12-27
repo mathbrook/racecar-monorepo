@@ -114,13 +114,10 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
   return status_.mode != before;
 }
 
-bool Supervisor::on_line(double t, double lateral_error_m, double heading_error_rad) {
+bool Supervisor::off_line(double t, bool off, const std::string& why, bool at_once) {
   if (line_lost_) {
     return false;
   }
-  const bool off = std::abs(lateral_error_m) > config_.line_lost_m ||
-                   std::abs(heading_error_rad) > config_.line_lost_heading_rad ||
-                   !std::isfinite(lateral_error_m) || !std::isfinite(heading_error_rad);
   if (!off) {
     off_line_since_ = -1;
     return false;
@@ -128,7 +125,7 @@ bool Supervisor::on_line(double t, double lateral_error_m, double heading_error_
   if (off_line_since_ < 0) {
     off_line_since_ = t;
   }
-  if (t - off_line_since_ < config_.line_lost_after_s - 1e-9) {
+  if (!at_once && t - off_line_since_ < config_.line_lost_after_s - 1e-9) {
     return false;
   }
   line_lost_ = true;
@@ -136,15 +133,130 @@ bool Supervisor::on_line(double t, double lateral_error_m, double heading_error_
   status_.mode = SupervisorMode::kStopped;
   status_.degraded_s = 0;
   status_.speed_limit_mps = 0;
-  status_.reason = fmt::format(
-      "the line is lost: {:.2f} m off it, heading {:.0f} deg from it (past {:.1f} m or {:.0f} deg): stopping "
-      "for good",
-      lateral_error_m, heading_error_rad * 180 / 3.141592653589793, config_.line_lost_m,
-      config_.line_lost_heading_rad * 180 / 3.141592653589793);
+  status_.reason = "the line is lost: " + why + ": stopping for good";
   return true;  // stopped now, or stopped for another reason before (a new one: for good)
 }
 
-DriveCommand Supervisor::limit(DriveCommand cmd, double speed_mps) const {
+bool Supervisor::on_line(double t, double lateral_error_m, double heading_error_rad, bool continuous) {
+  constexpr double kDeg = 180 / 3.141592653589793;
+  if (!continuous) {
+    // The follower snapped to another part of the course: where it thinks the car is means nothing
+    return off_line(t, true, "the follower's nearest point jumped further than the car could have gone",
+                    true);
+  }
+  if (!std::isfinite(lateral_error_m) || !std::isfinite(heading_error_rad)) {
+    return false;  // no verdict: the state holds
+  }
+  const bool off = std::abs(lateral_error_m) > config_.line_lost_m ||
+                   std::abs(heading_error_rad) > config_.line_lost_heading_rad;
+  return off_line(
+      t, off,
+      off ? fmt::format("{:.2f} m off it, heading {:.0f} deg from it (past {:.1f} m or {:.0f} deg)",
+                        lateral_error_m, heading_error_rad * kDeg, config_.line_lost_m,
+                        config_.line_lost_heading_rad * kDeg)
+          : std::string());
+}
+
+CorridorVerdict Supervisor::corridor(const std::vector<MapCone>& cones, double x, double y,
+                                     double psi) const {
+  constexpr double kDeg = 180 / 3.141592653589793;
+  CorridorVerdict v;
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(psi)) {
+    return v;
+  }
+  // The nearest blue (left) and yellow (right) within reach
+  const MapCone* nearest[2] = {nullptr, nullptr};
+  double best[2] = {config_.corridor_radius_m, config_.corridor_radius_m};
+  for (const auto& c : cones) {
+    const int side = c.colour == Colour::kBlue ? 0 : c.colour == Colour::kYellow ? 1 : -1;
+    if (side < 0) {
+      continue;
+    }
+    const double d = std::hypot(c.x - x, c.y - y);
+    if (d < best[side]) {
+      best[side] = d;
+      nearest[side] = &c;
+    }
+  }
+  if (nearest[0] == nullptr && nearest[1] == nullptr) {
+    if (seen_corridor_) {
+      v.state = CorridorVerdict::State::kOff;
+      v.why = fmt::format("no mapped blue or yellow cone within {:.0f} m", config_.corridor_radius_m);
+    }
+    return v;
+  }
+  if (nearest[0] == nullptr || nearest[1] == nullptr) {
+    return v;  // one side's cones missing here: no gate to judge by
+  }
+  // The gate from the yellow cone to the blue: the car's offset across it, and the way through
+  // (the gate turned a quarter clockwise: forward with blue on the left)
+  const double gx = nearest[0]->x - nearest[1]->x, gy = nearest[0]->y - nearest[1]->y;
+  const double w = std::hypot(gx, gy);
+  if (w < 1e-3 || w > config_.corridor_max_width_m) {
+    return v;  // not a gate: the nearest of each are from different parts of the course
+  }
+  // The way through along the cone lines: each cone to the next of its colour (within
+  // corridor_radius_m), turned to go the gate's way. Both lines must be there and run together
+  // (within 30 deg), and the gate square to them (within 30 deg): otherwise the nearest cones are
+  // from different parts of the course (one side's cones missing nearby), and no verdict
+  const double fx = gy / w, fy = -gx / w;
+  double dx = 0, dy = 0;
+  double ux_side[2] = {0, 0}, uy_side[2] = {0, 0};
+  for (int side = 0; side < 2; ++side) {
+    const MapCone* next = nullptr;
+    double gap = config_.corridor_radius_m;
+    for (const auto& c : cones) {
+      const double d = std::hypot(c.x - nearest[side]->x, c.y - nearest[side]->y);
+      if (c.colour == nearest[side]->colour && d > 0.5 && d < gap) {
+        gap = d;
+        next = &c;
+      }
+    }
+    if (next == nullptr) {
+      return v;
+    }
+    const double ux = (next->x - nearest[side]->x) / gap, uy = (next->y - nearest[side]->y) / gap;
+    const double sign = ux * fx + uy * fy < 0 ? -1.0 : 1.0;
+    ux_side[side] = sign * ux;
+    uy_side[side] = sign * uy;
+    dx += ux_side[side];
+    dy += uy_side[side];
+  }
+  const double dn = std::hypot(dx, dy);
+  if (ux_side[0] * ux_side[1] + uy_side[0] * uy_side[1] < 0.866 || dn < 1e-6 ||
+      std::abs((gx * dx + gy * dy) / (w * dn)) > 0.5) {
+    return v;
+  }
+  const double across = ((x - nearest[1]->x) * gx + (y - nearest[1]->y) * gy) / w;  // m from the yellow line
+  const double way = std::atan2(dy, dx);
+  const double heading = std::remainder(psi - way, 2 * 3.141592653589793);
+  const double m = config_.corridor_margin_m;
+  if (across < -m || across > w + m) {
+    v.state = CorridorVerdict::State::kOff;
+    v.why = fmt::format("{:.2f} m past the {} cones (past {:.1f} m)", across < 0 ? -across : across - w,
+                        across < 0 ? "yellow" : "blue", m);
+  } else if (std::abs(heading) > config_.line_lost_heading_rad) {
+    v.state = CorridorVerdict::State::kOff;
+    v.why = fmt::format("heading {:.0f} deg from the way through the cones (past {:.0f} deg)", heading * kDeg,
+                        config_.line_lost_heading_rad * kDeg);
+  } else {
+    v.state = CorridorVerdict::State::kInside;
+  }
+  return v;
+}
+
+bool Supervisor::on_corridor(double t, const std::vector<MapCone>& cones, double x, double y, double psi) {
+  const CorridorVerdict v = corridor(cones, x, y, psi);
+  if (v.state == CorridorVerdict::State::kUnknown) {
+    return false;  // no verdict: the state holds
+  }
+  if (v.state == CorridorVerdict::State::kInside) {
+    seen_corridor_ = true;
+  }
+  return off_line(t, v.state == CorridorVerdict::State::kOff, v.why);
+}
+
+DriveCommand Supervisor::limit(DriveCommand cmd, double speed_mps, double t) const {
   switch (status_.mode) {
     case SupervisorMode::kNominal:
       break;
@@ -162,6 +274,18 @@ DriveCommand Supervisor::limit(DriveCommand cmd, double speed_mps) const {
     case SupervisorMode::kStopped:
       cmd.torque_nm = 0;
       cmd.brake_bar = std::max(cmd.brake_bar, config_.stop_brake_bar);
+      if (line_lost_) {
+        // The steering from where it was when the line was lost, to straight
+        if (!stop_steer_deg_) {
+          stop_steer_deg_ = cmd.steer_deg;
+        }
+        const double held = *stop_steer_deg_;
+        const double left =
+            std::isfinite(t)
+                ? std::max(std::abs(held) - config_.stop_steer_rate_deg_s * std::max(t - lost_t_, 0.0), 0.0)
+                : std::abs(held);
+        cmd.steer_deg = std::copysign(left, held);
+      }
       break;
   }
   return cmd;

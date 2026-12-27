@@ -161,8 +161,10 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
   // Standing in Driving short of the finish (stopped off the course, or by the stack's
   // supervisor): Finished can't come, and the run ends once it would have been due (DD.2.1.3 b).
   // The start's 3 s (DD.3.2.3) and the inspection's stands are not that
+  // Only once the car has first moved: a stack waiting for its map, or the start's wait, isn't it
+  moved_ = moved_ || (status == DvStatus::kDriving && std::abs(speed) >= kStoppedBelow);
   const bool standing = status == DvStatus::kDriving && std::abs(speed) < kStoppedBelow && !can_stop &&
-                        track_.kind != "inspection" && (laps_ == 0 || start_t_);
+                        track_.kind != "inspection" && moved_;
   if (standing && !standing_t_) {
     standing_t_ = t;
   } else if (!standing) {
