@@ -1720,7 +1720,11 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 | `09_3_Orin_Rails_CAN` | B | U903 `3V3_ORIN` buck, U904 `5V_ORIN` LDO, U905 DAQ CAN transceiver |
 | `09_4_Orin_PCIe_NVMe` | B | U901C PCIe, Ethernet, USB with the PCIe TX AC caps; J902 M.2 NVMe |
 | `09_5_Orin_IO_Cameras` | B | U901D GPIO, UART, I2C, CAN pins (room for #581's UART link); U901E CSI-2 and the unused display pins |
-| `10_Ethernet`, `11_GMSL2` | D (re-flow pending) | |
+| `10_Ethernet` | D (re-flow pending) | |
+| `11_GMSL2` | B | block: three page symbols, no page-to-page links (every crossing net is a rail, a power port) |
+| `11_1_GMSL2_Deserializer` | B | MAX9296A U1103, crystal, straps, link coupling and termination |
+| `11_2_GMSL2_Decoupling_PoC` | B | deserializer decoupling; camera power-over-coax high sides U1101/U1102 |
+| `11_3_GMSL2_Supplies` | B | `1V2_GMSL` buck U1104, `1V8_GMSL` LDO U1105 |
 | `12_Connectors` | B | block sheet: five pages; `BSPD_SENS_5V` (12_1 and 12_2) and the telemetry USB pair (12_3 and 12_5) joined here, `USB_TELEMETRY_VBUS` and `LIDAR_SYNC_OS1` linked 12_3 to 12_5; the block's 94 ports to `00_Top` |
 | `12_1_Conn_Power_ACC` | B | J1201 PWR, J1202 SDC, J1207 ACT, J1208 ACC |
 | `12_2_Conn_Front_Rear` | B | J1203 FRONT-A, J1204 FRONT-B, J1205 REAR-A, J1206 REAR-B |

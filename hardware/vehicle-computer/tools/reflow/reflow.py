@@ -127,6 +127,11 @@ def place(docpath, tool, items, extra=None):
 def page(key, new, src):
     ops = json.load(open(w("ops.json")))[key]
     nd = doc(new)
+    if os.path.exists(nd):  # a half-made page from an earlier run: Altium would keep the open copy
+        try: call("app_close_document", {"file_path": nd, "discard_changes": True})
+        except Exception as e: print("close", e)
+        call("proj_remove_document", {"document_path": nd})
+        os.remove(nd); print("removed old", new)
     print(call("sch_save_copy_as", {"source_path": doc(src), "target_path": nd, "add_to_project": P}).get("written"))
     call("obj_run_process", {"process_name": "WorkspaceManager:OpenObject", "parameters": "ObjectKind=Document|FileName=" + nd})
     print(call("sch_sheet_template", {"action": "set", "file_path": nd, "template_file": D + r"\KSU_Sheet_B.SchDot"}).get("applied"))
@@ -149,6 +154,10 @@ def page(key, new, src):
                 sys.exit(f"{tool}: no reply for batch {i}")
             res = r.get("results") or r.get("items") or []
             miss = [x for x, y in zip(b, res) if not (y.get(key) or y.get("matched") or y.get("deleted"))]
+            # a part's body graphics go with the part earlier in the same delete batch
+            gone = [x for x in miss if x["object_type"] == "eRectangle"]
+            if gone: print(tool, len(gone), "rectangles already gone or moved with their parts")
+            miss = [x for x in miss if x not in gone]
             print(tool, r.get("operations_processed"), r.get(key), "unmatched", len(miss))
             if miss:
                 json.dump(miss, open(w(f"unmatched_{key}.json"), "w"), indent=1)

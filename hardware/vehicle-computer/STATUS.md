@@ -11,7 +11,7 @@ Running log; HANDOFF.md has the method and the laptop session's state.
 | 06_Safety_Outputs | done: 6 pages + block | e3aa23b |
 | 07_CAN | done: 4 pages + block (DAQ_VSUP ports set unspecified: power pins) | 65dffd5 |
 | 10_Ethernet | first run failed the netlist check (reflow.py page carried on past batches with no reply); live project restored to 65dffd5, bad pages in scratchpad/bad10. Redo with the new rules | |
-| 11_GMSL2 | planned: work/11 (power-port stubs for 1V8/1V2_GMSL) | |
+| 11_GMSL2 | done: 3 pages + block | see git log |
 | 00_Top | next: block single ports -> interface harnesses | |
 
 Every block: `nl` partition diffs 0 0 renamed 0, ERC 0 errors, no duplicate nets.
@@ -20,6 +20,19 @@ Tools (Windows, local eda-agent HTTP, no WSL): `tools/reflow/reflow.py` (objs, p
 nl, erc, titles, number, png, sync), `pack.py` (plan + split + frames for cut groups), `block.py`
 (page links and block sheet from plans/block_NN.json), `run_block.py NN SHEET`, `artifact.py`.
 Work files per block in `work/NN` (`WORK=` env).
+
+## Power-net sweep: done 1bad06c (merged 9703316)
+
+sweep.py: 10 power nets became power ports (leaf) and lost their block ports/entries/00_Top wires.
+Gotchas: obj_delete cannot remove sheet entries (select + Sch:Clear works); Altium re-splits a wire
+after its neighbour goes (re-match by end points).
+
+Cleanup pass also: rail net labels at pins -> power ports at the pins, and drop block.py's
+label+wire+power-port rail stubs at the page edge (11, 07).
+
+Order now (user: hurry to the PCB): 11, 10 (stub columns, proven), 00_Top, then one pass moving
+harness connectors to their circuits on 03-07 and 10. Step-4 circuit specs being written by a
+background agent into docs/step4_circuits.md (no Altium).
 
 ## Step 3: layout prep (#587, #585)
 

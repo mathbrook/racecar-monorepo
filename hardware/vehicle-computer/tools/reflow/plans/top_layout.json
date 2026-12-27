@@ -1,0 +1,79 @@
+{
+ "symbols": {
+  "Power_Input": {
+   "file": "01_Power_Input.SchDoc",
+   "col": 0,
+   "io": {
+    "ACT_IN": "input",
+    "FRONT_PWR": "unspecified",
+    "LV_IN": "input",
+    "VN_PWR": "unspecified"
+   }
+  },
+  "Rails": {
+   "file": "02_Rails.SchDoc",
+   "col": 0,
+   "io": {}
+  },
+  "BSPD": {
+   "file": "03_BSPD.SchDoc",
+   "col": 0,
+   "io": {}
+  },
+  "MCU": {
+   "file": "04_MCU.SchDoc",
+   "col": 0,
+   "io": {
+    "WDT_CLR_N": "bidirectional"
+   }
+  },
+  "MCU_Analog": {
+   "file": "05_MCU_Analog.SchDoc",
+   "col": 0,
+   "io": {}
+  },
+  "Safety_Outputs": {
+   "file": "06_Safety_Outputs.SchDoc",
+   "col": 0,
+   "io": {
+    "WDT_CLR_N": "bidirectional"
+   }
+  },
+  "CAN": {
+   "file": "07_CAN.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "CM5": {
+   "file": "08_CM5.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "Orin": {
+   "file": "09_Orin.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "Ethernet": {
+   "file": "10_Ethernet.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "GMSL2": {
+   "file": "11_GMSL2.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "Connectors": {
+   "file": "12_Connectors.SchDoc",
+   "col": 1,
+   "io": {
+    "ACT_IN": "output",
+    "FRONT_PWR": "unspecified",
+    "LV_IN": "output",
+    "VN_PWR": "unspecified"
+   }
+  }
+ },
+ "stubs": {}
+}
