@@ -266,6 +266,18 @@ top of the friction brakes (from the front/rear pressure sensors), capped by
 The C++ controller only handles drive torque so far: regen commands go straight to the
 inverter.
 
+On the hub motor cars `RegenPolicy(blend="first")` is the driverless car's braking (#557,
+big-sim's stack and VCU, `firmware/vcu/docs/regen.md` "Driverless"): the brake asked for
+(brake x `max_brake_torque`) goes to all four hub motors first, each axle its hydraulic
+bias's share; `policies.hub_regen` bounds it as the VCU does (each motor's torque curve at
+its speed, the 5-8 km/h fade, the BMS's continuous charge limit at the VCU's 0.90
+efficiency estimate, the fade to 595 V, the rear no more than the bias's share); and
+`hydraulic_after` gives the hydraulics the rest, less what the motors delivered. The hub
+motors' and inverters' losses generating are the model's own map (DTI's F-MOT iron and
+copper losses, `HubMotor.efficiency`, both ways). The EMRAX's Cascadia never regenerates, so
+on rwd_emrax it's the hydraulics alone. `kmslap endurance-trackdrive -d CAR` uses it by
+default (`--no-regen`: #538's hydraulics only) and prints each lap's regen.
+
 **Strategy tuning:** `kmslap strategy [--regen]` (into `out/strategy/`) searches pace
 (fraction of the grip envelope), lift-and-coast, DRS policy parameters and (with
 `--regen`) regen strategies for the fastest event that still finishes with a 10% SOC

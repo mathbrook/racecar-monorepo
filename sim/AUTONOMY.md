@@ -153,12 +153,13 @@ flowchart LR
         sup["supervisor"] --> abort["dv_abort + reason"]
     end
     subgraph vcu["the VCU executes (MCU)"]
-        bounds["hard bounds: torque, ±30 deg,<br/>20 bar held before Driving"]
+        bounds["hard bounds: torque, ±30 deg,<br/>20 bar held before Driving;<br/>regen: fade, BMS, each motor, bias"]
         accept["Finished accepted: Driving, past the 3 s hold,<br/>at a standstill (DO.1.1.1); the brake floor till then;<br/>the inspection's 29.5 s backstop (DO.1.3.2)"]
         react["safety reactions, whatever the stack says:<br/>remote stop, DSMS, mission switch, EBS/DSB,<br/>TS lost, the stack silent; 5 s Go, 3 s hold"]
         relay["DV relay / shutdown circuit"]
     end
-    drive -- "dv_drive_command" --> bounds --> act["steering, DSB, inverters"]
+    drive -- "dv_drive_command<br/>dv_regen_command (#557)" --> bounds --> act["steering, DSB, inverters"]
+    bounds -- "vcu_motor_torque_commands:<br/>the regen given" --> drive
     fin -- "dv_mission_finished" --> accept -- "open" --> relay
     abort -- "dv_abort" --> react -- "open" --> relay
     relay --> ebs["EBS: Finished or Emergency"]
@@ -447,7 +448,10 @@ the buses the car has today, until the CAN FD car changes them:
 
 - **The stack -> the VCU (DAQ bus):** `dv_drive_command` at 100 Hz: a torque request, a
   steering angle, a brake pressure, a rolling counter and a CRC, as `pi_torque_command`
-  has.
+  has. On the hub cars `dv_regen_command` beside it (#557): each hub motor's regen, its
+  braking regen first; the VCU bounds it and reports what it gives on
+  `vcu_motor_torque_commands`, and the brake pressure is the rest
+  (`firmware/vcu/docs/regen.md`, "Driverless").
 - **The VCU -> the stack:** `dv_status`: the Driverless System Status, the selected
   mission, why it last went to Emergency, and the actuators' state.
 - **The VCU -> the actuators (INV bus, the VCU's own):** commands only while the status
@@ -675,22 +679,32 @@ FSAE 2027's D.12 and D.13 on the driverless car:
   the conservative reading), a cell falls under its datasheet minimum (EV.8.4.2, 3.0 V), the pack
   runs flat, or the car doesn't finish its laps (trackdrive's rules: a car standing short of them
   ends the run).
+- **Regen (#557):** the stack brakes regen first on the hub motors (`dv_regen_command`), the VCU
+  bounds it, the hydraulics take the rest (`firmware/vcu/docs/regen.md`, "Driverless"). The plant's
+  hub motors generate through the F-MOT's loss map (kmslap `HubMotor.efficiency`, from DTI's iron and
+  copper losses) and the inverter; the BMS sim's cells charge (coulombic 0.99, the voltage up by I R,
+  I^2 R heat) and its CCL (0x1806E5F4) is the cells' continuous charge rating held to keep the
+  highest cell under its maximum voltage. 0x6B1's Pack_Current is the Orion's sign, + discharging.
+  The scorer's energy is the Energy Meter's signed integral, so net: D.13.4.2 gives regen full
+  credit; each lap's regen is reported apart. rwd_emrax's Cascadia never regenerates (the firmware's
+  decision): it brakes on its hydraulics alone.
 - **Not modelled:** the motors' and inverters' temperatures and derating (neither the plant nor the
-  VCU has them), and regen: the plant can (the hub cars' `regen_enabled`), but the stack asks the VCU
-  for torque of 0 or more and hydraulic brake pressure (`dv_torque_request` has no negative range), so
-  a driverless car brakes on its hydraulics alone. Both are gaps on the energy side, not the stack's.
+  VCU has them).
 - **The prediction:** `kmslap endurance-trackdrive -d VEHICLE` drives the same plan in kmslap's
   double-track model (`trackdrive_endurance`: the same line and speeds, one stint, the load split, no
-  regen, the lumped pack with no cell spread).
+  regen first on the hub motors as the stack and VCU do, `RegenPolicy(blend="first")`, #557; `--no-regen`
+  for #538's hydraulics only; the lumped pack with no cell spread).
 
 ```mermaid
 flowchart LR
-    stack["ksu_autonomy_driver<br/>trackdrive's plan, 19 laps"] -- "dv_drive_command<br/>(torque >= 0, brake bar)" --> vcu[VCU]
+    stack["ksu_autonomy_driver<br/>trackdrive's plan, 19 laps"] -- "dv_drive_command<br/>(torque >= 0, brake bar)<br/>dv_regen_command (regen first)" --> vcu[VCU]
+    vcu -- "vcu_motor_torque_commands<br/>(the regen given)" --> stack
+    bms -- "0x1806E5F4<br/>CCL, max pack V" --> vcu
     vcu -- "inverter commands" --> plant["ksu_daq_plant<br/>(the car)"]
     plant -- "the inverters' DC current" --> bms["ksu_daq_bms_sim<br/>(every cell: SOC, heat)"]
     bms -- "0x6B1 pack V, I<br/>0x6B2 lowest cell<br/>0x6B3 SOC<br/>bms_cell_temps" --> plant
     plant --> dv["dv_score.hpp<br/>laps, time, cones, stop"]
-    plant -- "V x I each ms,<br/>each lap's end,<br/>the BMS's cells" --> en["endurance_score.hpp<br/>kWh, 80 kW, SOC,<br/>hottest cell, lowest cell"]
+    plant -- "V x I each ms,<br/>each lap's end,<br/>the BMS's cells" --> en["endurance_score.hpp<br/>kWh net and regen, 80 kW, SOC,<br/>hottest cell, lowest cell"]
     dv --> verdict["PASS: endurance,<br/>or FAIL and why"]
     en --> verdict
 ```

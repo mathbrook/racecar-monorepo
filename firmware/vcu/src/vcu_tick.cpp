@@ -19,6 +19,7 @@ void VCU::begin() {
   hal::pin_mode(BUZZER, hal::PIN_OUTPUT);
 
   drivetrain->set_power_limit_kw(POWER_LIMIT_KW);
+  drivetrain->set_brake_bias(vehicle::THIS.brake_bias_front);
   pedals->set_regen_travel(vehicle::THIS.regen_brake_travel);
   // The most a Pi ceiling can be: full pedal, standing still
   pi.set_full_scale(drivetrain->full_scale());
@@ -144,7 +145,22 @@ void VCU::tick(uint32_t now) {
   const double speed = vn_fresh ? vn_speed : 0;
   const double fade = (speed - REGEN_MIN_SPEED_MS) /
                       (REGEN_FULL_SPEED_MS - REGEN_MIN_SPEED_MS);
-  regen_share = brake_regen * (fade < 0 ? 0 : (fade > 1 ? 1 : fade));
+  regen_fade = fade < 0 ? 0 : (fade > 1 ? 1 : fade);
+  regen_share = brake_regen * regen_fade;
+  // Driverless (docs/regen.md, "Driverless"): the stack's regen, each motor
+  // its own, while the Driverless System lets it drive and its frame is
+  // valid; never otherwise (Emergency, Finished, the hold: the EBS and the
+  // DSB are hydraulic). Its braking overrides its torque, as the pedal's
+  dv_regen_on = false;
+  for (size_t i = 0; i < Drivetrain::MAX_DRIVES; i++) {
+    const bool take = i < drivetrain->count() &&
+                      current_state == READY_TO_DRIVE &&
+                      dv_out.stack_drives && in.dv_regen.valid(now);
+    dv_regen_nm[i] = take ? dv_regen_request(i) : 0;
+    dv_regen_on |= dv_regen_nm[i] > 0;
+  }
+  if (dv_regen_on)
+    driver_nm = 0;
   // ...and the pack's limits on it: the BMS's charge current, only while
   // it's being heard, and its maximum pack voltage
   drivetrain->set_regen_limits(
@@ -308,7 +324,11 @@ void VCU::tick(uint32_t now) {
     if (ts_safe()) {
       drivetrain->regulate_power(now);
       if (timer_200hz.check(now)) {
-        if (pi.per_motor() && !(regen_share > 0) && drivetrain->count() > 1) {
+        if (dv_regen_on) {
+          drivetrain->command_regen(dv_regen_nm, regen_fade, now);
+          torque_nm = drivetrain->total_wheel_torque();
+        } else if (pi.per_motor() && !(regen_share > 0) &&
+                   drivetrain->count() > 1) {
           // The Pi's torque for each drive, by its position
           double motor[Drivetrain::MAX_DRIVES] = {};
           for (size_t i = 0; i < drivetrain->count(); i++)

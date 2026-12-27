@@ -21,6 +21,7 @@ the run itself (`dv_abort`, #539): off its course, its perception gone for good,
 |---|---|---|
 | The mission: the line, the laps, where to stop, how long the inspection runs | the stack | driving; the VCU has no track. The inspection's 26 s drive moved to the stack's `InspectionDriver` (#543) |
 | Torque, steering, braking while Driving, braking to the stop | the stack | driving. Until #543 the VCU took over the brakes (20 bar) when the stack said it was done; now the stack stops the car itself |
+| Braking regen first: how much each hub motor regenerates, the hydraulics the rest | the stack asks (`dv_regen_command`, #557) | braking is driving; the VCU bounds it (speed fade, BMS limits, each motor, the rear no more than the hydraulic bias) and reports what it gives (`docs/regen.md`, "Driverless"). Never the safety brake: the EBS, remote stop and abort are hydraulic |
 | When the run is done | the stack asks (`dv_mission_finished`) | it knows the mission; the VCU accepts only on DO.1.1.1's conditions (below) |
 | Ending a run it can't go on with | the stack asks (`dv_abort`, #539) | it knows the track; the VCU takes it as a fault |
 | Accepting Finished: in Driving past the 3 s hold, the relay closed, a standstill that lasts (0.2 s under 0.1 m/s) | the VCU | DO.1.1.1: Finished is the mission finished *and* the car at a standstill; the status is the Driverless System's to show (DO.1.1.3) |

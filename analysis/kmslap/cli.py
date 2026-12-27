@@ -185,19 +185,21 @@ def endurance(laps: int = 18, margin: Annotated[float, typer.Option(help="fracti
 def endurance_trackdrive(drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
                          laps: Annotated[Optional[int], typer.Option(help="default: about 22 km of ac18 (19)")] = None,
                          soc: Annotated[float, typer.Option(help="the pack's charge at the start (D.13.2.2: full)")] = 1.0,
+                         regen: Annotated[bool, typer.Option(help="the stack's braking, regen first on the hub "
+                                                                  "motors (#557); --no-regen: hydraulics only")] = True,
                          out: Out = None):
     """big-sim's driverless endurance mission predicted: the trackdrive plan for ~22 km, one stint
     (no driver change), energy, SOC, pack temperature and each lap (endurance_trackdrive.json)."""
     import json
     from pathlib import Path
     from kmslap.events.endurance import trackdrive_endurance
-    res = trackdrive_endurance(drivetrain.value, laps, soc)
+    res = trackdrive_endurance(drivetrain.value, laps, soc, regen=regen)
     s = res.summary
     for k, v in s.items():
         if not isinstance(v, list):
             print(f"  {k}: {v:.4g}" if isinstance(v, float) else f"  {k}: {v}")
-    for n, (t, e) in enumerate(zip(s["lap_times_s"], s["lap_energy_kwh"]), 1):
-        print(f"  lap {n}: {t:.2f} s, {e:.4f} kWh")
+    for n, (t, e, r) in enumerate(zip(s["lap_times_s"], s["lap_energy_kwh"], s["lap_regen_kwh"]), 1):
+        print(f"  lap {n}: {t:.2f} s, {e:.4f} kWh net, {r:.4f} kWh back by regen")
     path = Path(_into(dirs.out("endurance-trackdrive", out))) / f"endurance_trackdrive_{drivetrain.value}.json"
     path.write_text(json.dumps(s, indent=1))
     print(f"  {path}")

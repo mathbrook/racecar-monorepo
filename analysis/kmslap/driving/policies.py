@@ -66,6 +66,19 @@ class RegenPolicy:
                             against the VectorNav's), filtered by slip_tau
     Below Car.regen_min_speed there's no regen, fading in up to regen_fade_speed (in
     the vehicle model).
+
+    blend="first": the driverless car's braking (#557, big-sim's stack and VCU,
+    firmware/vcu/docs/regen.md "Driverless"), on the hub cars. The brake asked for
+    (brake x max_brake_torque at the wheels) goes to the hub motors first, each axle its
+    hydraulic bias's share; the VCU's bounds (hub_regen): each motor its torque curve at
+    its speed, the speed fade, the BMS's continuous charge limit (the cells'
+    continuous rating, and no more than holds them at v_cell_max) at the VCU's 0.90
+    regen efficiency, the fade to 595 V (EV.3.3.2), the rear no more than the bias's
+    share; and the hydraulics the rest of the brake, less what the motors gave last
+    step (hydraulic_after). The motors' and inverters' losses generating are the
+    model's (the hub motor's efficiency map, from DTI's F-MOT data, both ways). The
+    EMRAX's Cascadia never regenerates, so a car without hub motors brakes on its
+    hydraulics alone, as big-sim's rwd_emrax does.
     """
     lift_torque: float = 0.0
     brake_fraction: float = 0.0
@@ -76,6 +89,11 @@ class RegenPolicy:
     slip_target: float = 0.08
     slip_band: float = 0.06
     slip_tau: float = 0.02
+    blend: str = "add"
+    # the VCU's regen bounds (firmware/vcu include/parameters.hpp): its regen efficiency
+    # estimate, and the DC bus voltage regen fades out over (EV.3.3.2)
+    vcu_regen_eff: float = 0.90
+    bus_v_fade: tuple = (585.0, 595.0)
     _k: float = field(default=1.0, init=False, repr=False)
 
     def slip_scale(self, slip: float, dt: float) -> float:
@@ -111,3 +129,50 @@ class RegenPolicy:
             blend = min(blend, max(0.0, (s * friction - rear) / (1 - s)))
         # wheel torque -> motor torque through the final drive (regen side of the chain)
         return blend * car.driveline_eff / car.final_drive + self.travel_fraction(brake) * self.max_torque
+
+
+WHEEL_ORDER = ("fl", "fr", "rl", "rr")
+
+
+def hub_regen(policy: RegenPolicy, brake: float, car: Car, hub, wheel_rads, vx: float,
+              v_oc: float, r_pack: float, bus_v: float, pack) -> tuple:
+    """blend="first" (#557): each hub motor's regen (N m at the motor, <= 0; fl fr rl rr) for
+    brake pedal 0..1, the stack's ask bounded as the VCU bounds it. hub: kmslap's HubMotor;
+    wheel_rads: each wheel's speed; v_oc, r_pack, bus_v: the pack's now; pack: its limits."""
+    has = (car.hub_front, car.hub_front, car.hub_rear, car.hub_rear)
+    if brake <= 0 or not any(has):
+        return (0.0, 0.0, 0.0, 0.0)
+    asked = brake * car.max_brake_torque
+    axle = (asked * car.brake_bias_front, asked * (1 - car.brake_bias_front))
+    fade = min(max((vx - car.regen_min_speed) / max(car.regen_fade_speed - car.regen_min_speed, 1e-6), 0.0), 1.0)
+    rpm = [abs(w) * car.hub_ratio * 60 / (2 * math.pi) for w in wheel_rads]
+    m = [0.0] * 4
+    for i in range(4):
+        if has[i]:
+            ask = axle[i // 2] / 2 * car.hub_gear_eff / car.hub_ratio * fade
+            m[i] = min(ask, float(hub.max_torque(rpm[i])))
+    # the BMS's continuous charge limit, into the pack at the VCU's efficiency estimate
+    ccl = min(pack.max_charge_current, max((pack.series * pack.v_cell_max - v_oc) / max(r_pack, 1e-9), 0.0))
+    elec = sum(m[i] * rpm[i] * 2 * math.pi / 60 for i in range(4)) * policy.vcu_regen_eff
+    scale = min(1.0, ccl * v_oc / elec) if elec > 0 else 1.0
+    lo, hi = policy.bus_v_fade
+    scale *= min(max((hi - bus_v) / (hi - lo), 0.0), 1.0)
+    m = [x * scale for x in m]
+    # the rear's share no more than the hydraulics'
+    b = car.brake_bias_front
+    front, rear = m[0] + m[1], m[2] + m[3]
+    if rear > front * (1 - b) / b:
+        k = front * (1 - b) / b / rear
+        m[2] *= k
+        m[3] *= k
+    return tuple(-x for x in m)
+
+
+def hydraulic_after(brake: float, car: Car, hub_torques) -> float:
+    """blend="first": the hydraulics' share of full pressure for brake pedal 0..1, less the
+    regen the hub motors gave (hub_torques: each motor's delivered N m, - regen), at the
+    wheels through the gearbox the other way."""
+    if brake <= 0:
+        return 0.0
+    regen = sum(-t for t in hub_torques if t < 0) * car.hub_ratio / car.hub_gear_eff
+    return max(brake * car.max_brake_torque - regen, 0.0) / car.max_brake_torque

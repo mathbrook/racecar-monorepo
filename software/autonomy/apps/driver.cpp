@@ -28,6 +28,7 @@
 #include "ksu_autonomy/clock.hpp"
 #include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/lockstep.hpp"
+#include "ksu_autonomy/regen_blend.hpp"
 #include "ksu_autonomy/state_estimator.hpp"
 #include "ksu_autonomy/supervisor.hpp"
 #include "ksu_autonomy/transport.hpp"
@@ -204,6 +205,10 @@ struct Heard {
   bool stack_drives = false;
   int status = 0;
   double rl_rpm = 0, rr_rpm = 0;  // the rear wheels (an1_rl_wheelspeed, _rr_), for the inspection
+  // What the VCU commands each hub motor (vcu_motor_torque_commands; + drive, - regen): the regen
+  // it gives of the stack's (#557), so the hydraulics take the rest
+  std::array<double, 4> vcu_motor_nm{};
+  std::chrono::steady_clock::time_point motor_at{};
   // The stack's own state, from what's on the bus
   std::unique_ptr<ksu_autonomy::StateEstimator> estimator;
   double wheel_mps[2] = {0, 0};  // the front wheels (the rear ones drive, and slip)
@@ -268,6 +273,8 @@ int main(int argc, char** argv) {
   std::optional<MappedDriver> mapped;
   InspectionDriver inspector;
   double tire_radius = 0.229;
+  // The stack's braking, regen first (#557): the car's brakes and hub motors
+  std::optional<RegenCar> regen_car;
   if (!inspection) {
     // Where the frame sits on the earth comes from the track's file; its cones aren't used
     track = ksu_daq::sim::Track::load(track_path, error);
@@ -284,6 +291,13 @@ int main(int argc, char** argv) {
       return 1;
     }
     tire_radius = tire->value;
+    regen_car = RegenCar::from(*params, error);
+    if (!regen_car) {
+      spdlog::critical("{}", error);
+      return 1;
+    }
+    spdlog::info("braking: {}", regen_car->any_hub() ? "regen first on the hub motors, the hydraulics the rest"
+                                                     : "hydraulic only (no hub motors)");
     if (map) {
       // A plan may carry the planner's limits (kmslap export-dv --profile fast); else its own
       PlannerConfig planner;
@@ -360,6 +374,10 @@ int main(int argc, char** argv) {
       heard.wheel_mps[1] = m.wheel_rpm * 2 * std::numbers::pi / 60 * heard.wheel_radius;
       // The wheel sensors send together: the two fronts' mean, when the right one's in
       estimator.on_wheel_speed(heard.t(now), (heard.wheel_mps[0] + heard.wheel_mps[1]) / 2);
+    } else if (ksu::can::vcu_motor_torque_commands m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.vcu_motor_nm = {m.vcu_motor_torque_fl, m.vcu_motor_torque_fr, m.vcu_motor_torque_rl,
+                            m.vcu_motor_torque_rr};
+      heard.motor_at = now;
     } else if (ksu::can::vcu_dv_status m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.stack_drives = m.vcu_dv_stack_drives;
       heard.status = m.vcu_dv_state;
@@ -373,6 +391,7 @@ int main(int argc, char** argv) {
   }
   ksu_daq::comms::SocketCanSender sender(can_if);
   ksu::can::Tx<ksu::can::dv_drive_command> tx;
+  ksu::can::Tx<ksu::can::dv_regen_command> regen_tx;
   if (inspection) {
     spdlog::info("ksu_autonomy_driver on {}: the inspection's sweep", can_if);
   } else {
@@ -498,6 +517,7 @@ int main(int argc, char** argv) {
     StateEstimate estimate;
     bool drives = false, ready = false, vcu_lets_drive = false;
     int status = -1;
+    std::optional<std::array<double, 4>> vcu_motor_nm;
     {
       std::lock_guard lock(heard.mutex);
       vn = heard.vn;
@@ -515,6 +535,10 @@ int main(int argc, char** argv) {
       vcu_lets_drive = status_fresh && heard.stack_drives;
       drives = pose_fresh && vcu_lets_drive;
       status = status_fresh ? heard.status : -1;
+      // The VCU's report of what it gives, fresh within its stale_after-ish 30 ms (it's 100 Hz)
+      if (now - heard.motor_at < std::chrono::milliseconds(30)) {
+        vcu_motor_nm = heard.vcu_motor_nm;
+      }
     }
     if (status != last_status) {
       spdlog::info("the VCU's Driverless System: {}", status < 0 ? "not heard" : kStatus[status & 7]);
@@ -670,10 +694,19 @@ int main(int argc, char** argv) {
       was_requesting = active;
     }
 
+    // The brakes, regen first (#557): only while it drives, not once it aborts or as it holds the
+    // car for Finished (those are hydraulic, as the EBS); the VCU bounds the regen and says what it
+    // gives, and the hydraulics take the rest
+    BrakeSplit brakes;
+    brakes.brake_bar = cmd.brake_bar;
+    if (regen_car) {
+      brakes = blend_brakes(*regen_car, cmd.brake_bar, vcu_motor_nm,
+                            drives && !cmd.abort && !cmd.mission_finished);
+    }
     auto& m = tx.msg;
     m.dv_torque_request = cmd.torque_nm;
     m.dv_steering_angle = cmd.steer_deg;
-    m.dv_brake_pressure = cmd.brake_bar;
+    m.dv_brake_pressure = brakes.brake_bar;
     m.dv_mission_finished = cmd.mission_finished;
     m.dv_abort = cmd.abort;
     m.dv_abort_reason = uint8_t(cmd.abort_reason);
@@ -689,6 +722,15 @@ int main(int argc, char** argv) {
     uint8_t data_out[8];
     const uint8_t len = tx.encode(data_out);
     sender.send(ksu::can::dv_drive_command::kId, false, data_out, len);
+    if (regen_car && regen_car->any_hub()) {
+      auto& r = regen_tx.msg;
+      r.dv_regen_fl = brakes.regen_motor_nm[0];
+      r.dv_regen_fr = brakes.regen_motor_nm[1];
+      r.dv_regen_rl = brakes.regen_motor_nm[2];
+      r.dv_regen_rr = brakes.regen_motor_nm[3];
+      const uint8_t regen_len = regen_tx.encode(data_out);
+      sender.send(ksu::can::dv_regen_command::kId, false, data_out, regen_len);
+    }
 
     next += std::chrono::milliseconds(10);
     if (!member) {
