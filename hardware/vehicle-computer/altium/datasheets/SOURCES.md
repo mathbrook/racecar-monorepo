@@ -104,7 +104,7 @@ working copy and stay out of Git (`.gitignore`; the PcbLib embeds the models it 
 | GCT_USB4105.pdf | USB-C receptacle for USB 2.0 USB4105-GF-A (J1215, J1216): pin table and recommended PCB layout p. 1 (`GCT_USB4105`) | GCT drawing USB4105 rev B4 | https://gct.co/files/drawings/usb4105.pdf |
 | HARTING_21033814804.pdf | M12 X-coded angled PCB adapter 21 03 381 4804 (J1212, J1213): ratings only, no drawing | HARTING product data sheet (2026-09-26) | https://b2b.harting.com/files/download/PRD/PDF_DS/PDF_DS_21033814804_EN.pdf |
 | HARTING_21033814804_drawing.pdf | J1212, J1213 M12 X-coded angled PCB adapter: recommended PCB layout A (5:1; 8x 0.8 mm contacts on 1.4/2.8 mm, shield pin 1.1 mm at 5.0 mm, 2x housing posts 1.7 mm at 4.8 mm / 6.0 mm, board edge 2.0 mm from the shield pin), pin assignment table, side view (10.75 mm panel to shield pin). Footprint `HARTING_21033814804_M12X_ANG` | HARTING drawing 21033814804 rev J (2022-11-17) | downloaded by the user from the HARTING eCatalogue |
-| 3D/HARTING_21033814804.stp | HARTING STEP model of 21 03 381 4804 (file 100561932MOD000A), not yet linked: its origin and axes still need matching to the footprint in the 3D view | HARTING | downloaded by the user from the HARTING eCatalogue |
+| 3D/HARTING_21033814804.stp | HARTING STEP model of 21 03 381 4804 (file 100561932MOD000A), linked to `HARTING_21033814804_M12X_ANG` (tq #572) | HARTING | downloaded by the user from the HARTING eCatalogue |
 | HARTING_M12X_angled_rear_p130.pdf, HARTING_M12X_angled_front_p129.pdf | HARTING catalogue pages 04-09/04-10: X-coded mating face (pin numbers); the drawings are 240 dpi pictures, too coarse for a footprint (Q23) | HARTING catalogue | https://b2b.harting.com/files/livebooks/en/PRD0200000100109/downloads/130.pdf |
 | Bulgin_M12_X-Code.pdf, Bulgin_Standard_Ethernet.pdf, Bulgin_PX0839-90.pdf | M12 X-code and IP68 RJ45 alternatives considered, not used (rear-panel straight only, -25/-20 C; PX0839/90's drawing is a 310-pixel picture) | Bulgin | https://bulgin.com/products/pub/media/bulgin/data/M12%20X-Code%20Data%20Sheet.pdf |
 
@@ -129,3 +129,19 @@ Not fetched (tq #522, 2026-12-26): Eaton's TVA automotive supercapacitor data sh
 | OmniPreSense_OPS243_PB.pdf | the ground speed radar OPS243-A-CW-R2: supply, power, temperature, interfaces | OmniPreSense OPS-PB-004-D (mirror; mouser.com refuses scripts) | https://cdn.eicom.ru/media/PDF/8157508.pdf |
 | Parker_TGSS_MSG33-5005.pdf | Parker TGSS radar, considered for ground speed, not used (0.5-70 km/h) | Parker catalog MSG33-5005/US | https://cdn.shopify.com/s/files/1/0017/8749/4463/files/TGSS_740_Catalog.pdf |
 | Bourns_SRP6060FA_new.pdf | L101 SRP6060FA-220M (22 µH) for `12V_AUX` | Bourns SRP6060FA | https://www.bourns.com/docs/Product-Datasheets/SRP6060FA.pdf |
+
+3D models (tq #572, 2026-12-27). STEP files on the desktop under `step/`, `step-te/` (TE zips, unpacked to `step-te/x_<PN>/`, with TE's customer drawings `<PN>_drawing.pdf`) and `3D/`; each is embedded in the PcbLib.
+
+| File | Part / topic | Document, revision | URL |
+|---|---|---|---|
+| step/ATF13-2P-BM01.stp, step/ATF13-4P-BM01.stp, step/ATF13-12PA-BM01.stp, step/ATM13-08PA-BM01.stp, step/ATM13-12PA-BM01.stp | Amphenol Sine AT/ATM PCB receptacle models, linked to the five `AMPHENOL_*` footprints | Amphenol Sine CAD | the amphenol-industrial.de product pages above |
+| step/ROSENBERGER_59S2AA-400A5-Z.stp | twin FAKRA Z right-angle plug, linked to `ROSENBERGER_59S2AA_FAKRA2` | Rosenberger CAD | https://products.rosenberger.com (59S2AA-400A5-Z) |
+| step/RPI_CM5R5.step | Raspberry Pi CM5 module, linked to `RPI_CM5_2xDF40C-100DS` (module only; the DF40 receptacles are not modelled) | Raspberry Pi | https://pip.raspberrypi.com |
+| step-te/x_1-2199230-6/c-1-2199230-6-b3-3d.stp | TE M.2 key M 4.2H socket 1-2199230-6, linked to `TE_M2_KEYM_4P2H` | TE CVM rev B3 | https://www.te.com/en/product-1-2199230-6.html |
+| step-te/2340901-1_drawing.pdf, step-te/x_2340901-1/c-2340901-1-1-3d.stp | TE USB Type-C 2.0 mid-mount receptacle 2340901-1: recommended PCB layout p. 1 (footprint `TE_2340901_USBC_MID`) and model | TE customer drawing 2340901 rev A | https://www.te.com/en/product-2340901-1.html |
+| step-te/1721531-4_drawing.pdf, step-te/x_1721531-4/c-1721531-4-g-3d.stp | TE PCJ-105D3MH,303 relay (TE 1721531-4, 5 V coil, 5 A; part table p. 2): drilling diagram p. 1 (footprint `TE_PCJ_1721531`) and model | TE customer drawing 1721531 rev D2 | https://www.te.com/en/product-1721531-4.html |
+| step-te/1721081-9_drawing.pdf, step-te/x_1721081-9/c-1721081-9-f-3d.stp | PCJ-105D3MH,301 (TE 1721081-9, 3 A), the same body; not used | TE customer drawing 1721081 rev D1 | https://www.te.com/en/product-1721081-9.html |
+| step-te/2337822-5_drawing.pdf, step-te/x_2337822-5/c-2337822-5-a-3d.stp | TE 2337822-5 Ethernet magnetics: suggested PCB layout p. 1, circuit and electrical table p. 2 (footprint `TE_2337822_SMD24`) and model | TE customer drawing 2337822 rev A2 | https://www.te.com/en/product-2337822-5.html |
+| 3D/Eaton_TVA1840_D18.5xL42.step, 3D/ChemiCon_HHXE_JH0G_10x16.5.step | cylinder models made here with FreeCAD from the datasheet outlines (no vendor model), linked to `CAPPRD750W80D1850H4200_TVA1840` and `CAPAE1030X1700N_CHEMICON_JH0G` | Eaton ELX1087, Chemi-Con HXE catalog E1001Z | (generated) |
+
+Not fetched (tq #572): chip and inductor STEP models (Bourns, Coilcraft: HTTP 403 to scripts; ST, TI, Microchip, ADI: login), so those footprints keep extruded bodies at the datasheet height.

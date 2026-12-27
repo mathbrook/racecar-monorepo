@@ -873,9 +873,9 @@ two 3.50 x 4.60 mm hold-down lands 12.00 mm behind the holes, unnumbered), check
 with footprint_compare_drawing, and linked to U901's symbol (pins and pads match, 260).
 
 3D: TE's STEP model of the socket (`c-2309409-1-1-3d.stp`, from ENG_CVM_CVM_2309409-1_1) is linked
-to the footprint, moved onto its origin; its rotation is not yet checked (no STEP reader on this
-side, and the 3D view doesn't come through the screenshot): look at it in the 3D view before
-layout. NVIDIA's module envelope (`P3767-pcba-envelop_20230310.stp`) is **not linked**: its origin
+to the footprint and checked against the lands (tq #572, [3D models](#3d-models-tq-572)): turned
+X +90° (TE draws Y up), the two pegs on the datum holes, the larger one on HX, the hold-downs on
+the 12 mm lands, seated on the contact tails (5.16 mm tall). NVIDIA's module envelope (`P3767-pcba-envelop_20230310.stp`) is **not linked**: its origin
 and the module's seated height over the socket can't be checked here, and a misplaced body would
 mislead the height DRC. The LTC3350's QFN and the SOD123 carry extruded bodies.
 
@@ -1705,6 +1705,67 @@ Decided 2026-12-26 (user); applies when the PCB is started.
   `analysis/kmslap/chassis/packaging.py` (rev 2, seat-back pack: the box over the inverters
   in the rear box), 220 x 170 x 60 mm including the Orin heatsink, marked ESTIMATE there:
   start from about 210 x 160 mm inside the walls, and revisit with the enclosure design.
+
+### 3D models (tq #572)
+
+Every footprint in `Vehicle Computer.PcbLib` has a 3D body on Mechanical 11 ("3D Body Top"),
+except `KEYSTONE_5019` (test points: bare pads, no body) and `SAMTEC_FTSH-105-01-XX-DV-K`
+(removed by #574). The vendor STEP models are embedded in the library. Each one was checked
+outside Altium: the STEP was meshed with FreeCAD and drawn turned and moved as linked over the
+footprint's pads (top, front, side). Altium's body box after linking matched that box to 0.01 mm
+on every part, which confirms Altium's X-then-Y-then-Z rotation order. The checks were the
+terminals over the lands, the seating plane at z = 0 (the drawing's height above the board),
+and the mating face. Footprint origins stay as built: mating faces point -Y except the FAKRA
+(+Y, so pad 1 is the right-hand port seen from the mating side, as its description says) and
+the M12 (-X, the board edge 2.0 mm past the shield pin).
+
+| Footprint | Model | Rotation X/Y/Z (deg), offset X/Y/Z (mm) | Notes |
+|---|---|---|---|
+| `AMPHENOL_ATF13-2P` | ATF13-2P-BM01 | 180/0/0, 0/-4.70/7.30 | top 18.0 mm (drawing), pins 4.4 mm below the top surface |
+| `AMPHENOL_ATF13-4P` | ATF13-4P-BM01 | 0/180/0, 0/-23.88/8.55 | 20.5 mm |
+| `AMPHENOL_ATF13-12P` | ATF13-12PA-BM01 | 0/0/0, 0/-30.25/11.10 | 22.2 mm |
+| `AMPHENOL_ATM13-08P` | ATM13-08PA-BM01 | 0/-90/-90, 0/-29.30/16.55 | 33.1 mm; Amphenol draws the mating axis on Z |
+| `AMPHENOL_ATM13-12P` | ATM13-12PA-BM01 | 0/-90/-90, 0/-29.30/16.55 | 33.1 mm |
+| `ROSENBERGER_59S2AA_FAKRA2` | 59S2AA-400A5-Z | 90/0/0, 0/10.14/4.35 | seated on the standoff ribs, 10.6 mm |
+| `HARTING_21033814804_M12X_ANG` | HARTING 100561932MOD000A | -90/0/180, -18.15/0/5.80 | M12 axis 5.8 mm over the board (drawing); hex below the board top past the edge; height set to 16.3 mm (was 21) |
+| `TE_M2_KEYM_4P2H` | TE 1-2199230-6 rev B3 | 90/0/0, 0/-2.50/2.21 | pegs on H1/H2, key gap over the pad gap, 4.1 mm |
+| `TE_2309409_SODIMM260_H5.2` | TE 2309409-1 | 90/0/0, 0/-20.85/2.88 | replaces phase 1's unturned link (it sat 25.9 mm below the board) |
+| `RPI_CM5_2xDF40C-100DS` | RPI_CM5R5 | 0/0/90, 20/-27.50/1.50 | module underside at the 1.5 mm stack; plugs over the pads, holes 33 x 48; the carrier's DF40 receptacles are not modelled |
+| `TE_2340901_USBC_MID` (new) | TE 2340901-1 | 90/0/0, 0/-3.35/0.04 | mid-mount: the body hangs 1.54 mm below the board top, so it needs the **board cutout** outlined on Mechanical 1 (8.94 x 6.70 mm + 0.1); origin at the body centre, product edge at y = -3.35 |
+| `TE_PCJ_1721531` (new) | TE 1721531-4 rev G | 180/0/0, 0/0/0 | 14.6 mm body |
+| `TE_2337822_SMD24` (new) | TE 2337822-5 rev A | 0/0/0, 0/0/7.24 | pin-1 dimple over pad 1 |
+| `CAPPRD750W80D1850H4200_TVA1840` | made here (FreeCAD) | 0 | D 18.5 x 42 mm cylinder, 0.5 mm standoff, a flat on the - side (pad 2); **check pad 1 = +** against the cell's marking |
+| `CAPAE1030X1700N_CHEMICON_JH0G` | made here (FreeCAD) | 0 | 10.3 mm seat plate (chamfers on pad 1, +), D 10 can, 17.0 mm |
+
+The other footprints keep extruded boxes (allowed for this library): the outline of their
+assembly drawing at the datasheet's A max (the footprint height). 32 footprints that had no body
+got one, and the header got a housing and two posts (8.5 mm). Vendor STEPs for the chips and
+inductors were not downloaded (Bourns and Coilcraft return 403 to scripts; ST, TI, Microchip and
+ADI need a login).
+
+New footprints, from TE's customer drawings with the lands compared to the figure
+(footprint_compare_drawing):
+
+- **`TE_2340901_USBC_MID`**, the on-board hub's USB-C (#574 places it), from drawing 2340901
+  rev A. It has 12 lands: GND ±3.20, VBUS ±2.40 (0.6 x 1.15 mm), and 8 signal lands 0.3 x 1.15
+  mm at 0.5 mm pitch, 5.22 mm behind the front shell slots. There are four plated shell slots,
+  0.6 x 1.8 mm (front, 2.2 mm from the product edge) and 0.6 x 1.4 mm (rear, 4.0 mm further back),
+  on 11.24 mm centres. The pads are named as the GCT_USB4105 symbol's pins (A1B12 ... B1A12, S),
+  so that symbol links without a pin change.
+- **`TE_PCJ_1721531`**, the relay: PCJ-105D3MH,303 = **TE 1721531-4** (5 V coil, 5 A,
+  confirmed in drawing 1721531 rev D2's part table, p. 2; 1721081-9 is the 3 A ",301"). The
+  drilling diagram gives coil pins 1 and 2 4.7 mm apart (Ø1.1), COM 3 11.5 mm from pin 2 and
+  NO 4 7.0 mm further (Ø1.0), all on 2.0 mm pads. The pin numbers differ from the G5Q symbol's
+  (coil 1-5, COM 2, NO 3), so the relay needs its own symbol (tq #571).
+- **`TE_2337822_SMD24`**, the Ethernet magnetics, from drawing 2337822 rev A2. It has 24 lands
+  of 0.76 x 2.20 mm at 1.27 mm pitch, rows with a 13.1 mm gap (centres ±7.65). The pinout is
+  the HALO TG111-E001J24 circuit A pinout pin for pin (TCT 1/4/7/10, TD± 2-3/5-6/8-9/11-12,
+  MCT 24/21/18/15, MX± 23-22/20-19/17-16/14-13). OCL is 350 µH min (100 kHz, 0.1 V, 8 mA), the
+  same as HALO's. Each channel has separate chip-side and line-side centre taps, as T1001-T1004
+  already use. The rating is 1500 Vrms and -40 to +105 °C (HALO: +85 °C). The TG111 symbol links
+  to it unchanged.
+
+The symbol links (SchLib) are #571's; the library was not saved from here (tq #572 note).
 
 ## Bring-up and HIL tests
 
