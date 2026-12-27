@@ -87,7 +87,7 @@ the EBS brakes within 200 ms of the shutdown circuit opening (DT.3.2): exit 0 if
 `dsb-fault`, `steering-fault`, `dsms-off`, `mission-changed`, `brake-released`,
 `ebs-triggered` or `off-course` (#539: the stub steering runs to full lock and says nothing, the
 stack's supervisor sees the car leave its line and ends the run with `dv_abort`, and the VCU must be
-in Emergency within 3 s with `vcu_dv_reason` stack abort and `vcu_dv_abort_reason` off course; on a
+in Emergency within 6 s (3 s, after up to the 3 s hold) with `vcu_dv_reason` stack abort and `vcu_dv_abort_reason` off course; on a
 mission with a line, e.g. `--mission autocross`, default 5 s in). Each run takes about 10 s of sim
 time; CI runs `remote-stop`, `stack-silent` and `off-course` with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.yml`).
 

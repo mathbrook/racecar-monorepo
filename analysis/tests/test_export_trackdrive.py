@@ -41,6 +41,15 @@ def test_the_plan_is_a_closed_dv_plan_on_ac18(tmp_path):
     assert 1 / np.abs(rows["curvature"]).max() > 4.0
 
 
+def test_a_line_tighter_than_r_min_is_not_written(tmp_path, monkeypatch):
+    import pytest
+    import kmslap.car.export_trackdrive as E
+    monkeypatch.setattr(E, "R_MIN", 10.0)
+    with pytest.raises(ValueError, match="R_MIN"):
+        E.write_trackdrive("rwd_emrax", tmp_path)
+    assert not (tmp_path / "plans").exists() or not any((tmp_path / "plans").iterdir())
+
+
 def test_the_smoothed_line_stays_inside_the_track():
     from kmslap.car.export_trackdrive import smoothed_line
     from kmslap.events import track as T

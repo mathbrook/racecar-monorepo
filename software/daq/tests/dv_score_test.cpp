@@ -37,15 +37,17 @@ double at(const Track& t, double s, const std::vector<double>& ys) {
   return ys[i - 1] + f * (ys[i] - ys[i - 1]);
 }
 
-// How a run goes: Ready at `ready_at`, Go at 7 s, along the line at `speed`, off it by
-// `lateral(s)`, stopping `stop_past` m past the finish, the VCU's final status after
-// `finished_after_stop`
+// How a run goes: Ready at `ready_at`, Go pressed at 5 s, Driving at 7 s, the car standing for
+// `hold` s (DD.3.2.3 wants 3), then along the line at `speed`, off it by `lateral(s)`, stopping
+// `stop_past` m past the finish, the VCU's final status after `finished_after_stop`
 struct Drive {
   double speed = 10;
   double stop_past = 10;
   double ready_at = 1;
+  double hold = 3.1;
   double finished_after_stop = 0.5;
   DvStatus final_status = DvStatus::kFinished;
+  double wait = 0;  // s standing in Driving before moving off (a mapping stack waiting for its map)
   std::function<double(double)> lateral = [](double) { return 0.0; };
 
   DvScoreResult drive(const Track& t) const {
@@ -54,12 +56,15 @@ struct Drive {
     const double s_end = t.s_finish + stop_past;
     double s = t.s.front();
     double stopped_at = -1;
+    score.go_pressed(go - 2);
     for (double time = 0; time < 200 && !score.done(); time += dt) {
       DvStatus status = time < ready_at ? DvStatus::kOff : DvStatus::kReady;
       double v = 0;
       if (time >= go && ready_at < go) {
         status = DvStatus::kDriving;
-        if (s < s_end) {
+        if (time < go + hold + wait) {
+          // standing still: the hold, and any wait after it
+        } else if (s < s_end) {
           v = speed;
           s = std::min(s + v * dt, s_end);
         } else if (stopped_at < 0) {
@@ -96,6 +101,77 @@ TEST(DvScore, ACleanAccelerationRunPasses) {
   EXPECT_NEAR(*r.stopped_at_m, 10, 0.5);
   EXPECT_NEAR(*r.ready_after_s, 1, 0.02);
   EXPECT_TRUE(r.cones.empty());
+}
+
+TEST(DvScore, TheCarStandsForThreeSecondsInDrivingBeforeMoving_DD_3_2_3) {
+  for (const char* name : {"dv_acceleration", "dv_skidpad", "dv_autocross_1"}) {
+    const Track t = load(name);
+    const auto clean = Drive{}.drive(t);
+    EXPECT_TRUE(clean.passed()) << name << ": " << failures(clean);
+    ASSERT_TRUE(clean.driving_to_moving_s) << name;
+    EXPECT_NEAR(*clean.driving_to_moving_s, 3.1, 0.05) << name;
+
+    Drive early;
+    early.hold = 2.5;  // moving half a second early
+    const auto r = early.drive(t);
+    EXPECT_FALSE(r.passed()) << name;
+    EXPECT_NE(failures(r).find("(DD.3.2.3)"), std::string::npos) << name << ": " << failures(r);
+
+    Drive at_once;
+    at_once.hold = 0;
+    EXPECT_NE(failures(at_once.drive(t)).find("(DD.3.2.3)"), std::string::npos) << name;
+  }
+}
+
+TEST(DvScore, StatusLagDoesntFailACleanHold_DD_3_2_3) {
+  // Seen 2.95 s after Driving: the status reached the scorer a little late
+  const Track t = load("dv_acceleration");
+  Drive lagged;
+  lagged.hold = 2.95;
+  const auto r = lagged.drive(t);
+  EXPECT_EQ(failures(r).find("(DD.3.2.3)"), std::string::npos) << failures(r);
+}
+
+TEST(DvScore, ARunThatEndedInEmergencyBeforeStartingIsNotAlsoADnf_DD_3_2_4) {
+  const Track t = load("dv_acceleration");
+  DvScore score(t);
+  score.go_pressed(5);
+  for (double time = 0; time < 100 && !score.done(); time += 0.01) {
+    const DvStatus s = time < 1 ? DvStatus::kOff : time < 7 ? DvStatus::kReady
+                       : time < 12                         ? DvStatus::kDriving
+                                                           : DvStatus::kEmergency;
+    score.step(time, t.x.front(), t.y.front(), t.heading.front(), 0, s);
+  }
+  const auto r = score.result();
+  EXPECT_EQ(r.final_status, DvStatus::kEmergency);
+  EXPECT_EQ(failures(r).find("(DD.3.2.4)"), std::string::npos) << failures(r);
+}
+
+TEST(DvScore, ARunNotStartedWithin30sOfGoIsADnf_DD_3_2_4) {
+  for (const char* name : {"dv_acceleration", "dv_skidpad", "dv_autocross_1"}) {
+    const Track t = load(name);
+    // Go at 5 s, Driving at 7 s. Not moving by 35 s is a DNF, and the scorer ends the run there
+    Drive late;
+    late.hold = 29;  // would move at 36 s: 31 s after Go
+    const auto r = late.drive(t);
+    EXPECT_FALSE(r.passed()) << name;
+    EXPECT_FALSE(r.go_to_moving_s) << name;  // the run was over at 35 s
+    EXPECT_NE(failures(r).find("hadn't started 30 s after Go: DNF (DD.3.2.4)"), std::string::npos)
+        << name << ": " << failures(r);
+
+    Drive never;
+    never.hold = 1e6;
+    const auto stuck = never.drive(t);
+    EXPECT_FALSE(stuck.passed()) << name;
+    EXPECT_NE(failures(stuck).find("(DD.3.2.4)"), std::string::npos) << name << ": " << failures(stuck);
+
+    Drive in_time;
+    in_time.hold = 27;  // moving at 34 s: 29 s after Go
+    const auto ok = in_time.drive(t);
+    EXPECT_EQ(failures(ok).find("(DD.3.2.4)"), std::string::npos) << name << ": " << failures(ok);
+    ASSERT_TRUE(ok.go_to_moving_s) << name;
+    EXPECT_NEAR(*ok.go_to_moving_s, 29, 0.05) << name;
+  }
 }
 
 TEST(DvScore, StoppingPastTheZoneIsAnUnsafeStop_DD_2_1_3_a) {
@@ -332,6 +408,14 @@ TEST(DvScore, ACleanInspectionPasses_DO_1_3) {
   EXPECT_NEAR(r.wheel_speed_peak_ms, 0.8, 1e-9);
 }
 
+TEST(DvScore, TheStartRulesDontApplyToTheInspection_DD_3_2_3) {
+  // The inspection's car stays put by design (DO.1.3), and its wheels turn from Driving on
+  const Track t = load("dv_inspection");
+  const auto r = InspectionDrive{}.drive(t);
+  EXPECT_EQ(failures(r).find("DD.3.2"), std::string::npos) << failures(r);
+  EXPECT_FALSE(r.driving_to_moving_s);
+}
+
 TEST(DvScore, AnInspectionFinishedTooSoonOrTooLateFails_DO_1_3_2) {
   const Track t = load("dv_inspection");
   for (const double duration : {24.0, 31.0}) {
@@ -395,6 +479,7 @@ struct LapDrive {
   // Standing: the stack aborts (#539) and the VCU goes to Emergency this long after, saying why
   double abort_after_stop = -1;
   int reason = 10, abort_reason = 1;
+  double hold = 3.1;  // standing in Driving first (DD.3.2.3), Go pressed 2 s before Driving
 
   DvScoreResult drive(const Track& t) const {
     DvScore score(t);
@@ -403,12 +488,15 @@ struct LapDrive {
     const double end = stand_at >= 0 ? stand_at : drive_laps * length + stop_past;
     const double dt = 0.01, go = 7;
     double d = 0, stopped_at = -1;
+    score.go_pressed(go - 2);
     for (double time = 0; time < laps * 400.0 && !score.done(); time += dt) {
       DvStatus status = time < 1 ? DvStatus::kOff : DvStatus::kReady;
       double v = 0;
       if (time >= go) {
         status = DvStatus::kDriving;
-        if (d < end) {
+        if (time < go + hold) {
+          // the hold
+        } else if (d < end) {
           v = speed;
           d = std::min(d + v * dt, end);
         } else if (stopped_at < 0) {
@@ -500,6 +588,27 @@ TEST(DvScore, TheStacksAbortIsADnfWithItsReason) {
   run.reason = 1;
   run.abort_reason = 0;
   EXPECT_NE(failures(run.drive(t)).find("ended emergency (remote stop)"), std::string::npos);
+}
+
+TEST(DvScore, StandingInDrivingBeforeFirstMovingOffIsNotAnUnsafeStop) {
+  const Track t = load("dv_autocross_1");
+  Drive run;
+  run.wait = 20;  // with the 3 s hold and Go 2 s before Driving, moving 25 s after Go: inside DD.3.2.4's 30 s
+  const auto r = run.drive(t);
+  EXPECT_FALSE(r.standing_since_s);
+  EXPECT_TRUE(r.passed()) << failures(r);
+}
+
+// A car that never moves off after Go is DD.3.2.4's DNF (30 s), once, and not also an unsafe stop
+TEST(DvScore, NeverMovingOffIsTheGoDnfAndNotAlsoAnUnsafeStop) {
+  const Track t = load("dv_autocross_1");
+  Drive run;
+  run.wait = 1000;
+  const auto r = run.drive(t);
+  EXPECT_FALSE(r.standing_since_s);
+  const std::string f = failures(r);
+  EXPECT_NE(f.find("DD.3.2.4"), std::string::npos) << f;
+  EXPECT_EQ(f.find("unsafe stop (DD.2.1.3 b)"), std::string::npos) << f;
 }
 
 TEST(DvScore, StandingInDrivingOnAnOpenTrackEndsTheRunToo) {

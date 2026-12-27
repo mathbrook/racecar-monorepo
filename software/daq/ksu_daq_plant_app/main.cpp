@@ -196,7 +196,7 @@ void usage(const char* program, std::ostream& out) {
       << "                            stack-silent (needs --stack-pid), dsb-fault, steering-fault, dsms-off,\n"
       << "                            mission-changed, brake-released, ebs-triggered, off-course (the steering\n"
       << "                            runs to full lock silently: the stack must end the run, stack abort,\n"
-      << "                            within 3 s). Or perception-lost (the\n"
+      << "                            within 6 s: 3 s after the 3 s hold). Or perception-lost (the\n"
       << "                            sensors silent 2.5 s) or perception-lost-long (their nodes dead 10 s),\n"
       << "                            for a stack that maps (big-sim --map): the car must slow, for the long\n"
       << "                            one stop, and resume, with no Emergency\n"
@@ -1316,7 +1316,8 @@ int main(int argc, char** argv) {
       }
       if (!ready) {
         throttle = 0;
-        brake = kRtdBrake;
+        // Nobody's in the car in a driverless run (DT.1.1.4): no brake pedal for the VCU to see
+        brake = dv_hw ? 0 : kRtdBrake;
         in[size_t(s->brake_torque)] = ever_ready ? max_brake : 0;
       }
       in[size_t(s->torque_cmd)] = vcu_torque;
@@ -1358,6 +1359,9 @@ int main(int argc, char** argv) {
       if (o.go_after > 0 && ready_since >= 0 && run_s - ready_since >= o.go_after) {
         spdlog::info("t {:.2f} s: remote stop: Go", run_s);
         dv_hw->press_go();
+        if (score) {
+          score->go_pressed(run_s);
+        }
         ready_since = run_s;
       }
       if (o.stop_at >= 0 && !stop_sent && run_s >= o.stop_at) {
@@ -1380,6 +1384,9 @@ int main(int argc, char** argv) {
         if (go && !go_held) {
           spdlog::info("t {:.2f} s: remote stop: Go (gamepad)", run_s);
           dv_hw->press_go();
+          if (score) {
+            score->go_pressed(run_s);
+          }
         }
         if (stop && !stop_held) {
           spdlog::info("t {:.2f} s: remote stop: Stop (gamepad)", run_s);

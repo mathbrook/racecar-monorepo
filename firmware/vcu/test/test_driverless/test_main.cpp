@@ -183,9 +183,11 @@ TEST_CASE("[DD.3.2.2] Driving only by Go, after at least 5 s in Ready") {
     b.run(dv::READY_BEFORE_GO_MS);
     b.press_go();
     CHECK(b.dv.status() == Status::DRIVING);
+    CHECK(b.out.light == Light::YELLOW);
+    // DD.3.2.3: the stack drives once the hold is over
+    b.run(dv::DRIVING_HOLD_MS);
     CHECK(b.out.stack_drives);
     CHECK_FALSE(b.out.hold_brakes);
-    CHECK(b.out.light == Light::YELLOW);
   }
 }
 
@@ -219,6 +221,51 @@ TEST_CASE("[DT.2.2.2] Driving, and the steering, wait for the VCU to be ready "
   b.in.vehicle_ready = true;
   b.out = b.dv.step(b.in, b.now + 10);
   CHECK(b.dv.status() == Status::DRIVING);
+  CHECK_FALSE(b.out.stack_drives); // DD.3.2.3: not for the first 3 s
+  b.out = b.dv.step(b.in, b.now + 10 + dv::DRIVING_HOLD_MS);
+  CHECK(b.out.stack_drives);
+}
+
+TEST_CASE("[DD.3.2.3] the car doesn't start moving until it has been in "
+          "Driving for 3 s") {
+  Bench b;
+  b.stage(Mission::ACCELERATION);
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.press_go();
+  REQUIRE(b.dv.status() == Status::DRIVING);
+  // press_go ran 50 ms past the Go edge, of which Driving is the last ones
+  const uint32_t driving_at = b.now;
+
+  SUBCASE("for 3 s the stack is not let drive and the VCU holds the brakes") {
+    while (b.now - driving_at < dv::DRIVING_HOLD_MS - 100) {
+      b.tick();
+      CHECK(b.dv.status() == Status::DRIVING);
+      CHECK_FALSE(b.out.stack_drives);
+      CHECK(b.out.hold_brakes);
+      CHECK(b.out.close_relay);
+    }
+    b.run(300);
+    CHECK(b.out.stack_drives);
+    CHECK_FALSE(b.out.hold_brakes);
+  }
+  SUBCASE("the hold is not a fault: a quiet-then-fresh stack is fine") {
+    b.run(dv::DRIVING_HOLD_MS + 500);
+    CHECK(b.dv.status() == Status::DRIVING);
+    CHECK(b.out.close_relay);
+  }
+  SUBCASE("a fault during the hold still ends in Emergency") {
+    b.run(1000);
+    b.in.stack_alive = false;
+    b.run(100);
+    CHECK_FALSE(b.out.close_relay);
+    CHECK(b.dv.reason() == Reason::STACK_SILENT);
+  }
+}
+
+TEST_CASE("[DD.3.2.3] the inspection is exempt: the wheels turn on stands, "
+          "the car doesn't move") {
+  Bench b;
+  b.drive(Mission::INSPECTION);
   CHECK(b.out.stack_drives);
 }
 
@@ -291,6 +338,7 @@ TEST_CASE("[DT.2.2.2] the stack drives only when ready to drive") {
   }
   b.run(dv::READY_BEFORE_GO_MS);
   b.press_go();
+  b.run(dv::DRIVING_HOLD_MS);
   CHECK(b.out.stack_drives);
   b.in.stack_finished = true;
   b.in.standstill = true;
@@ -740,4 +788,49 @@ TEST_CASE("[DO.1.1.1] the stack's abort after Finished: Finished holds") {
   CHECK(b.dv.reason() == Reason::NONE);
   CHECK(b.dv.abort_reason() == dv::AbortReason::NONE);
   CHECK_FALSE(b.out.alert_sound);
+}
+
+// DD.3.2.3's 3 s hold (#511) with the stack's abort (#539): the hold only keeps
+// the stack from driving; the faults and the abort are checked all through it
+TEST_CASE("[DD.3.2.3] the stack's abort during the 3 s hold: the relay opens, "
+          "Emergency") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.in.standstill = true; // the car stands through the hold
+  b.run(dv::DRIVING_HOLD_MS / 2);
+  REQUIRE(b.dv.status() == Status::DRIVING);
+  REQUIRE_FALSE(b.out.stack_drives); // in the hold
+  REQUIRE(b.out.hold_brakes);
+  // The stack's post-abort command is 0 torque and 50 bar: what the hold
+  // wants anyway, so it mustn't be taken as the hold being kept
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::STACK_FAULT;
+  b.tick();
+  CHECK_FALSE(b.out.close_relay); // the same pass, mid-hold
+  b.tick();
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::STACK_ABORT);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::STACK_FAULT);
+  // The hold running out changes nothing: no Driving, the stack never drives
+  b.run(dv::DRIVING_HOLD_MS);
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK_FALSE(b.out.stack_drives);
+  CHECK_FALSE(b.out.close_relay);
+}
+
+TEST_CASE("[DD.3.2.3] the stack's abort after the 3 s hold, mid-run: "
+          "Emergency") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(dv::DRIVING_HOLD_MS + 500);
+  REQUIRE(b.out.stack_drives); // past the hold, driving
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::OFF_COURSE;
+  b.tick();
+  CHECK_FALSE(b.out.close_relay);
+  CHECK_FALSE(b.out.stack_drives);
+  b.tick();
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::STACK_ABORT);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::OFF_COURSE);
 }

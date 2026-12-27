@@ -184,12 +184,21 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
       best = j;
     }
   }
+  const double dt = t_last_ ? t - *t_last_ : 0.0;
+  // Continuity: on along the line no further than the car could have gone (round the loop's end
+  // on a closed plan). The first step on a plan has nothing to compare with
+  if (placed_) {
+    const double along = best >= i_ ? p.s[best] - p.s[i_] : p.s[best] + p.length - p.s[i_];
+    if (along > std::hypot(o.vx, o.vy) * dt + kJumpMarginM) {
+      continuity_lost_ = true;
+    }
+  }
+  placed_ = true;
   if (p.closed && best + n / 2 < i_) {
     ++laps_done_;
     lap_times_.push_back(t);
   }
   i_ = best;
-  const double dt = t_last_ ? t - *t_last_ : 0.0;
   t_last_ = t;
   const size_t i = i_;
 

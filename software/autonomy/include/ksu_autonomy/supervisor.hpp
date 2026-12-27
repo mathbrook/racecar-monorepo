@@ -33,8 +33,11 @@
 //
 // Pure logic, no Zenoh: the driver feeds it the time, the messages and the tokens.
 
+#include <cmath>
 #include <deque>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "ksu_autonomy/driver.hpp"
 
@@ -74,6 +77,27 @@ struct SupervisorConfig {
   // stopped: the run ends (#539). Under DD.2.1.3 b's 30 s from stopping to Finished, and well past
   // a short gap; a series of short losses doesn't add up to it
   double perception_abort_after_s = 20;
+  // A stack that maps judges the car against the corridor its cones make, not its line (which it
+  // lays again every 0.1 s from the car's own pose, so a drift moves the line with the car): off
+  // it is this far past the blue or yellow cones' line, the nearest of each colour within
+  // corridor_radius_m making a gate no wider than corridor_max_width_m
+  double corridor_margin_m = 1.5;
+  double corridor_radius_m = 10;
+  double corridor_max_width_m = 12;
+  // Stopped for a lost line, the steering goes from where it was to straight at this rate (deg/s at
+  // the front wheels)
+  double stop_steer_rate_deg_s = 20;
+};
+
+// Where the car is against the mapped cones' corridor (Supervisor::corridor)
+struct CorridorVerdict {
+  enum class State {
+    kUnknown,  // not enough map here to say (its start, one side's cones missing): no verdict
+    kInside,
+    kOff,
+  };
+  State state = State::kUnknown;
+  std::string why;
 };
 
 enum class SupervisorMode { kNominal = 1, kCreep = 2, kStopped = 3 };
@@ -110,8 +134,23 @@ class Supervisor {
   // than line_lost_heading_rad, for line_lost_after_s, and the line is lost: a spin or the car off
   // the course, which no follower should be left to steer back from (it had both cars circling
   // at full lock, #537). The car is STOPPED for good: nothing brings it back to nominal, and
-  // update() keeps it stopped. True if the mode changed
-  bool on_line(double t, double lateral_error_m, double heading_error_rad);
+  // update() keeps it stopped. continuous false: the follower's nearest point jumped further
+  // than the car could have gone (PlanFollower::continuity_lost: it snapped to another part of the
+  // course), which is the line lost at once. A pose or error that isn't a number holds the state
+  // as it was. True if the mode changed
+  bool on_line(double t, double lateral_error_m, double heading_error_rad, bool continuous = true);
+
+  // The same for a stack that maps (#537 review): the car against its mapped cones' corridor
+  // (corridor()), never its line. Where the map can't say (kUnknown) the state holds as it was:
+  // the line check is off there, at the map's start and through a stretch with one side's cones
+  // missing. Once a corridor has been seen, no mapped cone of either colour within
+  // corridor_radius_m is off: the car has left everything it mapped
+  bool on_corridor(double t, const std::vector<MapCone>& cones, double x, double y, double psi);
+  CorridorVerdict corridor(const std::vector<MapCone>& cones, double x, double y, double psi) const;
+
+  // Each step the line isn't checked (the VCU not letting the stack drive, the mission over): an
+  // excursion being timed is forgotten
+  void line_unchecked() { off_line_since_ = -1; }
   bool line_lost() const { return line_lost_; }
 
   // The driver's own fault, which it can't drive on (no pose while the VCU lets it drive): the run
@@ -124,8 +163,12 @@ class Supervisor {
 
   // What the driver asks for, held to the mode: nominal leaves it; creep cuts torque and brakes
   // above the creep speed; stopped cuts torque and holds the brakes. Steering and the mission's
-  // end are the driver's, unchanged. Aborted: also the abort and its reason
-  DriveCommand limit(DriveCommand cmd, double speed_mps) const;
+  // end are the driver's, unchanged, except stopped for a lost line: there the steering asked for
+  // when it was lost, going straight at stop_steer_rate_deg_s from t (the follower, far off its
+  // line, asks for full lock, which while braking from speed sweeps a full-lock circle; straight
+  // stops the car in the shortest, most predictable path, and the ramp is no step at speed).
+  // Without t the steering holds where it was. Aborted: also the abort and its reason
+  DriveCommand limit(DriveCommand cmd, double speed_mps, double t = std::nan("")) const;
 
   const SupervisorStatus& status() const { return status_; }
   SupervisorMode mode() const { return status_.mode; }
@@ -136,6 +179,9 @@ class Supervisor {
   bool perception_ok(double t, int nodes) const;
   // End the run for `reason`: stopped for good, the reason said. False if it already was
   bool abort(double t, AbortReason reason, std::string why);
+  // The line check's timing: off since when, and stopped for good (off course) after
+  // line_lost_after_s
+  bool off_line(double t, bool off, const std::string& why, bool at_once = false);
 
   SupervisorConfig config_;
   SupervisorStatus status_;
@@ -150,6 +196,8 @@ class Supervisor {
   double lost_driving_since_ = -1;  // perception lost without a break while driving, since
   double off_line_since_ = -1;      // on_line: since when the car has been off the line or turned from it
   bool line_lost_ = false;
+  bool seen_corridor_ = false;
+  mutable std::optional<double> stop_steer_deg_;  // the steering asked for when the line was lost
 };
 
 }  // namespace ksu_autonomy

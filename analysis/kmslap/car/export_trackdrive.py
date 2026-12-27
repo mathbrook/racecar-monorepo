@@ -39,7 +39,10 @@ def periodic_speed_profile(line, a_lat: float, a_long, brake: float) -> np.ndarr
     return speed_profile(three, a_lat, a_long, brake)[n:2 * n].copy()
 
 
-R_MIN = 4.5                 # m: the tightest turn a line should ask for (DD.4.4.1's 9 m diameter)
+# m: the tightest turn the line may ask for: the car's full-lock turn (3.1 m) with 0.9 m to spare.
+# ac18's edges keep a smoothed line to 4.2 m (the next smoothing leaves the track), short of
+# DD.4.4.1's 4.5 m (a 9 m diameter): ac18 isn't a DV course
+R_MIN = 4.0
 SMOOTHING = (0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6, 0.8)   # m rms from the centreline, tried in turn
 
 
@@ -84,6 +87,10 @@ def write_trackdrive(drivetrain: str, out: Path, grip: float | None = None) -> l
     a_long = power_limited_accel(car, PathFollower.accel_max)
     brake = limits["brake"] * PathFollower.brake_max
     line, offset = smoothed_line(T.TRACK_NAMES[TRACK]())
+    r_min = float(1 / np.abs(line.k).max())
+    if r_min < R_MIN:
+        raise ValueError(f"export-trackdrive: the smoothed line still turns at {r_min:.2f} m, under R_MIN "
+                         f"{R_MIN} m (the car's full lock is 3.1 m): not written")
     v = periodic_speed_profile(line, a_lat, a_long, brake)
     steer_ff, beta_ff, yaw_ff = steady_state_feedforward(car, line.k, v)
     f = PathFollower(line, speed=v, car=car, lateral="lqr", steer_ff=steer_ff, beta_ff=beta_ff, yaw_ff=yaw_ff,

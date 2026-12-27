@@ -102,7 +102,9 @@ car carries a driver and the Driverless System. What the sim has to cover:
     acting, not through a relay or logic (DT.1.1.1.b). A hardware requirement; the VCU
     can't meet it in software alone.
   - The car must not start moving until it has been in Driving for 3 s (DD.3.2.3), and a
-    run that hasn't started within 30 s of Go is a DNF (DD.3.2.4). Both are new in 2027.
+    run that hasn't started within 30 s of Go is a DNF (DD.3.2.4). Both are new in 2027. The
+    VCU holds the car for the 3 s (`stack_drives` stays off, the brakes held; the inspection
+    is exempt), and `dv_score` fails a run that moves early or starts over 30 s after Go.
 - **Braking:**
   - The DSB must pass a startup check (it builds pressure) before Ready, and is
     monitored after that (DT.3.1.3).
@@ -290,7 +292,8 @@ flowchart LR
     subgraph driver["driver (@alive/driver)"]
         watch["NodeWatch<br/>perception tokens"] --> sup
         msgs["cone messages<br/>(age)"] --> sup["Supervisor<br/>nominal / creep / stopped"]
-        line["PlanFollower: off the line,<br/>heading from it (any line,<br/>mapped or given)"] -- "3 m or 60 deg for 0.1 s:<br/>aborted, off course" --> sup
+        line["given line: PlanFollower's<br/>errors, its place jumping"] -- "3 m or 60 deg for 0.1 s,<br/>or a jump: aborted, off course" --> sup
+        corr["--map: the mapped cones'<br/>corridor (not the line)"] -- "1.5 m past the cones or<br/>60 deg for 0.1 s: aborted, off course" --> sup
         pose["no pose for 1 s while<br/>the VCU lets it drive"] -- "fault(): aborted,<br/>stack fault" --> sup
         sup -- "limit(): torque cut,<br/>brakes above the creep speed;<br/>aborted: dv_abort + reason, 50 bar" --> cmd["dv_drive_command<br/>100 Hz, always"]
     end
@@ -329,11 +332,24 @@ stateDiagram-v2
     aborted --> [*]: dv_abort to the VCU: Emergency.<br/>Nothing brings it back
 ```
 
-**The line lost (#537)**, on every line the driver drives, given (trackdrive, autocross) or mapped:
-the follower's lateral error past 3 m (the car's centre past the edge of any course: DD.4.4.1's
-narrowest is 3 m) or its heading error past 60 deg (a spin; ac18's sliding lap peaks at 14 deg of
-body slip), for 0.1 s, is stopped, for good: no torque, 50 bar, and nothing brings it back to
-nominal (`Supervisor::on_line`). Without it both cars spun on trackdrive and circled off the course
+**The line lost (#537)**, on every run that drives a line, for 0.1 s, is stopped, for good: no
+torque, 50 bar, the steering from where it was to straight at 20 deg/s (not the follower's full lock,
+which while braking sweeps a full-lock circle), and nothing brings it back to nominal. On a given line
+(trackdrive, autocross; `Supervisor::on_line`): the follower's lateral error past 3 m (the car's
+centre past the edge of any course: DD.4.4.1's narrowest is 3 m), its heading error past 60 deg (a
+spin; ac18's sliding lap peaks at 14 deg of body slip), or its nearest point jumping along the line
+further than the car could have gone (`PlanFollower::continuity_lost`: the forward search snapped to
+a section that comes back near). With `--map` (`Supervisor::on_corridor`) the line can't judge: it
+is laid again every 0.1 s from the car's pose, so a drift moves it with the car and a replan can
+jump it. There the car is judged by the corridor its mapped cones make: the nearest blue and yellow
+within 10 m as a gate, the way through along their cone lines (each cone to the next of its colour),
+off it 1.5 m past either cone line or 60 deg from the way through. Where the map has no gate (its
+start, one side's cones missing, a pair whose lines don't run together within 30 deg or that isn't
+square to them within 30 deg: cones from different parts of the course) there is no verdict and the
+state holds; once
+a corridor has been seen, no mapped blue or yellow cone within 10 m is off. A step the line isn't
+checked (not driving, the mission over) forgets an excursion being timed; a pose that isn't a
+number gives no verdict. Without it both cars spun on trackdrive and circled off the course
 at full lock, the hub car at 27.6 m/s until its pack was empty: the follower's LQR, 8-170 m off the
 line, saturates the steering, and its speed PI holds the plan's speed. The VCU can't see this (it has
 no track), so the stack ends the run (below).
@@ -944,25 +960,26 @@ the walk's ends.
   VCU's load split alone. The mapping stack's planner takes 15 m/s, 8 lateral, 7 accelerating, 8
   braking from the fast plans (its own: 12, 5.5, 4.5, 6), further inside: its line is laid from a map
   still being built.
-- `big-sim --fast`, 0 cones unless said (the fast columns with the plans as re-exported after the
-  review, 6950dac). Time; peak body slip; peak yaw rate; lateral error from the track's middle
+- `big-sim --fast`, 0 cones unless said (the fast columns with the plans as re-exported with the
+  fixed-point braking, #532; skidpad and given-line autocross re-run, their lateral error not
+  re-measured). Time; peak body slip; peak yaw rate; lateral error from the track's middle
   (rms / peak, the plant's truth); qp's yaw rate error (rms / peak):
 
   | run | fixed, conservative | fixed, fast | qp, conservative | qp, fast |
   |---|---|---|---|---|
   | acceleration | 4.44 s; 0.0 deg | 3.60 s; 0.0 deg | 4.44 s; 0.8 deg | 3.66 s; 0.7 deg |
-  | skidpad | 5.76 s; 2.4 deg; 78 deg/s; 0.04/0.11 m | 5.61 s; 5.7; 93; 0.07/0.22 | 5.76 s; 2.5; 74; 0.04/0.09; 0.10/0.87 rad/s | 5.61 s; 3.5; 83; 0.06/0.11; 0.11/0.71 |
-  | autocross | 30.68 s; 4.6; 74; 0.11/0.32 | 31.34 s, **1 cone (FAIL)**; 7.9; 81; 0.24/1.00 | 30.90 s; 5.0; 83; 0.06/0.16; 0.17/1.05 | 31.48 s; 6.3; 90; 0.09/0.32; 0.17/1.33 |
+  | skidpad | 5.76 s; 2.4 deg; 78 deg/s; 0.04/0.11 m | 5.43 s; 5.7; 92 | 5.76 s; 2.5; 74; 0.04/0.09; 0.10/0.87 rad/s | 5.42 s; 3.6; 81; 0.11/0.82 |
+  | autocross | 30.68 s; 4.6; 74; 0.11/0.32 | 29.31 s; 6.7; 71 | 30.90 s; 5.0; 83; 0.06/0.16; 0.17/1.05 | 29.61 s; 5.6; 86; 0.18/1.21 |
   | autocross `--map` | 43.48 s; 4.3; 74; 0.14/0.51 | 38.08 s; 3.2; 87; 0.12/0.42 | 43.60 s; 3.4; 87; 0.14/0.50; 0.17/0.76 | 37.98 s; 4.1; 97; 0.12/0.41; 0.27/1.13 |
   | dv_autocross_2 `--map --sensor-noise` | 40.02 s; 6.2; 78; 0.17/0.65 | 34.76 s; 4.4; 88; 0.15/0.60 | 40.08 s; 6.0; 86; 0.17/0.64; 0.19/0.81 | 34.53 s; 3.6; 102; 0.15/0.57; 0.29/1.15 |
   | dv_autocross_3 `--map --sensor-noise` | 35.84 s; 4.8; 80; 0.21/0.62 | 31.04 s; 5.1; 86; 0.17/0.57 | 35.92 s; 4.2; 98; 0.21/0.62; 0.19/0.91 | 31.40 s; 4.1; 116; 0.18/0.57; 0.28/1.19 |
   | `--laps 1` (ac18, not a DV plan) | 57.76 s; 14.2; 111 | | 58.24 s; 14.6; 112 | |
 
-  The mapped runs and acceleration are the same as before the re-export (the mapping stack plans its
-  own speeds; acceleration is a straight). The fast plans take 0.15-5.4 s off, but the given-line
-  autocross only 0.6 s on qp and it fails on fixed; qp holds the fast plans' slip lower (skidpad 3.5
-  against 5.7 deg). Before the re-export: skidpad 5.43 s both, autocross 29.30 (fixed) / 29.63 s (qp),
-  both clean.
+  The mapped runs and acceleration are the same as before either re-export (the mapping stack plans
+  its own speeds; acceleration is a straight). The fast plans take 0.3-5.4 s off, given-line
+  autocross 1.3-1.4 s, and every run is clean; qp holds the fast plans' slip lower (skidpad 3.6
+  against 5.7 deg, autocross 5.6 against 6.7). With 6950dac's plans (braking at the forward pass's
+  lateral load): skidpad 5.61 s both, autocross 31.34 s and 1 cone (fixed) / 31.48 s (qp).
 - **The yaw rate request** (above), `--controller qp --yaw-request`: every request taken (none stale,
   out of order or out of range). Path following does not measurably improve: lateral error rms within
   0.005 m of qp without it on every run (autocross 0.063 against 0.060, fast 0.078 against 0.074;
@@ -976,13 +993,18 @@ the walk's ends.
   step's two lateral loads (the ellipse now holds to 1 + 1e-13 per step, entry included). The fast
   plans were re-exported (the table's fast columns). dv_autocross_1 `--plans fast --controller qp
   --yaw-request`: 31.54 s, 0 cones, 6.5 deg, every request taken.
-- **Why the re-exported fast autocross is 1.9-2.0 s slower:** the braking pass reads a point's
-  lateral load at its speed after the forward pass, an upper bound on its final speed. Where that
-  bound is at the lateral limit (the long gentle curves, curvature 0.013-0.023 1/m, capped near
-  25 m/s) no braking is allowed there, so the speed must already be down before it: the plan is up to
-  7.5 m/s lower over 218 m of dv_autocross_1 (20.6 to 15.3 m/s at 24-49 m, 20.1 to 12.6 at 165-196 m,
-  23.3 to 16.8 at 269-321 m). Conservative, not wrong; the plan's own run time rises 2.5 s.
-- **Why fixed now puts down a cone** (cone 33, blue, at s 160 m): not the follower over-driving the
+- **Why 6950dac's fast autocross was 1.9-2.0 s slower, and the fix (#532):** the braking pass read a
+  point's lateral load at its speed after the forward pass, an upper bound on its final speed. Where
+  that bound is at the lateral limit (the long gentle curves, curvature 0.013-0.023 1/m, capped near
+  25 m/s) no braking was allowed there, so the speed had to be down before it: the plan was up to
+  7.5 m/s lower over 218 m of dv_autocross_1. Now each braking step's near end is solved for at its
+  own final speed (`_brake_entry` in kmslap/driving/paths.py: the larger root of the ellipse's
+  quadratic in v^2, the far end's share at its final speed too), so the profile is the ellipse's
+  fixed point and still holds it to 1 + 1e-9 per step. A constant-radius arc keeps sqrt(a_lat R) and
+  a curve into a hairpin brakes on the analytic curve (tests in analysis/tests/test_dv_tracks.py).
+  Plan time: dv_autocross_1 31.90 to 29.36 s, dv_autocross_2 30.88 to 28.89, dv_autocross_3 29.43
+  to 26.73, dv_skidpad 25.50 to 24.63; acceleration and the EBS test unchanged.
+- **Why fixed put down a cone with 6950dac's plans** (cone 33, blue, at s 160 m; clean again with #532's): not the follower over-driving the
   speed. Through the corner before it the car is within 0.7 m/s of the plan (0.4 under at its peak
   slip, off the throttle and
   the brake), but 1.0 m off the line, at 13.3 m/s^2 lateral (the plan's limit is 12.7) and 7.9 deg of
@@ -991,7 +1013,33 @@ the walk's ends.
   6.7 deg) and missed the cone. The plan's speed at the cone is the same in both (17.7 m/s, then
   9.1 m/s^2 out of the corner). So it is the fast plan's thin lateral margin on the fixed split,
   which the changed approach exposed, rather than the speed profile or the follower's speed control.
-  Nothing was tuned: the fast plans want qp on this car until the load split is looked at again.
+  Nothing was tuned. With #532's plans fixed is clean (29.31 s, 6.7 deg against qp's 5.6), but the
+  margin on the fixed split is still thinner than qp's.
+
+### 2026-12-26: the 3 s hold after Driving, the 30 s start (#511)
+
+- DD.3.2.3: the VCU holds the car for `DRIVING_HOLD_MS` (3 s) after Driving begins:
+  `DriverlessSystem::step` keeps `stack_drives` off (so `hold_brakes` stays on and the stack's
+  torque, steering and brake request are not used). The stack plans nothing to do about it: it
+  drives only on `stack_drives`, so it waits. The inspection is exempt (the wheels turn on
+  stands, the car stays put, DO.1.3.2's 25-30 s from Go is unchanged). Diagrams in
+  `firmware/vcu/docs/driverless.md` updated.
+- DD.3.2.4: scored, not enforced: a run that has not started 30 s after Go is a DNF. `dv_score`
+  (acceleration, skidpad, autocross; the EBS test and the inspection aren't scored on it) fails
+  a car that moves under 3 s into Driving, or starts over 30 s after Go (`go_pressed()`, called
+  where the plant presses Go), and ends a run that is still standing 30 s after Go.
+- Every regression command passes with `--fast --private`: the five missions `--check`, mapped
+  autocross, `remote-stop`, `stack-silent`, acceleration `--smoke`.
+
+### 2026-12-26: no manual step in the start (#513)
+
+- DT.1.1.4 (DSMS on: nobody in the car, the DSO may activate the TS, no other manual step):
+  the VCU's start was already compliant. In Driverless Mode `try_ts_enabled` returns only the
+  accepted Go, so the RTD button and the brake pedal do nothing. A new test starts a run with the
+  pedals untouched and the RTD button never pressed (`[DT.1.1.4]`, `test_vcu.cpp`).
+- The sim's plant was not: until ready to drive it sent the VCU a held brake pedal, a driver's
+  RTD step. A driverless run now sends none. The start sequence's diagrams
+  (`firmware/vcu/docs/driverless.md`) are as before: the TS button and Go are the only steps.
 
 ### 2026-12-26: trackdrive, ten laps of ac18, scored; the line lost stops the car (#537)
 
@@ -1028,13 +1076,23 @@ the walk's ends.
   check never tripped on them.
 - Left (#539, done below): the stack, having stopped the car for a lost line, couldn't ask the VCU
   for Emergency (`dv_drive_command` had no abort): the car stood in Driving, braked by the DSB.
+- Accepted as is: the last lap is slower (80.1 against 79.4 s on the 4WD), the stop's braking
+  starting before the line (6 m/s^2 to 15 m past it).
+- Review fixes: with `--map` the line check judges the mapped cones' corridor, not the re-laid line
+  (Supervision, "The line lost"); an excursion is forgotten on a step not checked, and a pose that
+  isn't a number holds the state; stopped for a lost line the steering ramps to straight; the
+  follower's place jumping further than the car could go is the line lost; the scorer's standing
+  rule starts only once the car has moved; export-trackdrive refuses a line under R_MIN (4.0 m: the
+  car's 3.1 m full lock with margin; ac18's edges allow 4.2, short of DD.4.4.1's 4.5). The same
+  results again: trackdrive 803.47 / 821.15 s, mapped 43.48 / 40.06 / 35.76 s, skidpad 5.76 s,
+  perception-lost and -long, determinism; the racing plan still stops at its first spin.
 
 ### 2026-12-26: the stack ends the run, the VCU goes to Emergency (#539)
 
 - **On CAN:** `dv_abort` (bit 41) and `dv_abort_reason` (42-45: off course, perception lost, stack
-  fault) in `dv_drive_command`, inside its CRC and counter; `vcu_dv_reason` 10 stack abort, and
-  `vcu_dv_abort_reason` (19-22) in `vcu_dv_status`. The DBC and proto hashes moved (the DV frames'
-  later fields renumber in the logger's schema; no car logs of them exist).
+  fault; 4-15 reserved) in `dv_drive_command`, inside its CRC and counter; `vcu_dv_reason` 10 stack
+  abort, `vcu_dv_abort_reason` (19-22) and `vcu_dv_abort_held` (23) in `vcu_dv_status`. The logger's
+  field numbers stay: signals added later take theirs from the spec (`proto: N`, past the others).
 - **The VCU** (`driverless.cpp`): the abort, read from any fresh good frame, opens the relay in any
   state with it closed (Off before Ready, Ready, Driving, finishing): Emergency, latched as every
   fault is; the relay won't close while the stack aborts; after Finished it changes nothing. Tests in
@@ -1052,4 +1110,5 @@ the walk's ends.
 - Unchanged (`--fast`): trackdrive 10 laps on both cars (803.47 s, 821.15 s), autocross 30.68 s,
   acceleration 4.44 s, remote-stop, stack-silent, perception-lost and -long; `sim/determinism.sh`
   on the mapped autocross agrees.
-- After #511 (the 3 s hold, DD.3.2.3) merges: an abort during the hold must still open the relay.
+- Merged with #511's 3 s hold (DD.3.2.3): the abort during the hold opens the relay like any
+  fault (test_driverless; big-sim `--fault off-course@SEC` in the hold).

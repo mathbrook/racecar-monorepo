@@ -22,7 +22,7 @@ constexpr FaultInfo kFaults[] = {
     {"brake-released", 7, true, 1, "DT.4: the relay stays closed only while the brakes hold pressure"},
     {"ebs-triggered", 8, false, 2, "DT.3.2.2: the EBS brakes on a loss of power, with the VCU opening nothing"},
     {"off-course", 10, false, 5,
-     "#539: the stack ends a run off its line (dv_abort), and the VCU opens the circuit for it", 1, 3.0},
+     "#539: the stack ends a run off its line (dv_abort), and the VCU opens the circuit for it", 1, 6.0},  // 3 s to see it, after up to DD.3.2.3's 3 s hold (the steering waits it out)
 };
 
 }  // namespace

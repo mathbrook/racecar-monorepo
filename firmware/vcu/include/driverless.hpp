@@ -91,6 +91,11 @@ enum class Light : uint8_t { OFF = 0, YELLOW = 1, BLUE = 2 };
 
 // DD.3.2.2: Ready at least this long before Go counts
 constexpr uint32_t READY_BEFORE_GO_MS = 5000;
+// DD.3.2.3: the car must not start moving until the Driverless System has
+// been in Driving this long. The stack plans its start; this is the VCU's
+// check: for this long the stack doesn't drive and the VCU holds the brakes.
+// The inspection is exempt: it turns the wheels on stands, the car stays put
+constexpr uint32_t DRIVING_HOLD_MS = 3000;
 // DT.1.4.2: the alert sound's length (8-10 s) and both it and the flashing
 // lights' half period (1-5 Hz at 50%; the rules give the lights no rate, so
 // they share the sound's)
@@ -145,7 +150,8 @@ struct Outputs {
   // Go was accepted (DD.3.2.2): the VCU takes the car to ready to drive, as
   // the RTD button does in the driver's car. Held until the run ends
   bool ready_to_drive = false;
-  // The stack's commands go to the actuators (Driving only, DT.2.2.2)
+  // The stack's commands go to the actuators (Driving only, DT.2.2.2, and not
+  // until DRIVING_HOLD_MS into it, DD.3.2.3)
   bool stack_drives = false;
   // The VCU holds the DSB's pressure itself (Driverless Mode, not driving)
   bool hold_brakes = false;
@@ -165,7 +171,7 @@ public:
   AbortReason abort_reason() const { return abort_why; }
   // The stack is asking for an abort before this run's relay has closed: the
   // relay stays open (the car never reaches Ready), and this is its reason
-  bool abort_holds_relay() const { return held; }
+  bool abort_holds_relay() const { return abort_held; }
   AbortReason held_reason() const { return held_why; }
   // The mission locked in when the relay closed (NONE when it's open)
   Mission mission() const { return locked; }
@@ -179,7 +185,7 @@ private:
   Status current = Status::OFF;
   Reason why = Reason::NONE;
   AbortReason abort_why = AbortReason::NONE;
-  bool held = false; // the stack's abort holding the relay open before it closed
+  bool abort_held = false; // the stack's abort holding the relay open before it closed
   AbortReason held_why = AbortReason::NONE;
   Mission locked = Mission::NONE;
   bool relay = false;
