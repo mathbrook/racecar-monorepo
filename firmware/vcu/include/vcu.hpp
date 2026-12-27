@@ -84,6 +84,8 @@ private:
     ksu::can::Rx<ksu::can::vectornav_velocity> vn_velocity;
     // The autonomy stack's drive request (driverless.hpp)
     ksu::can::Rx<ksu::can::dv_drive_command> dv_command;
+    // ...and the regen it asks of each hub motor (docs/regen.md, "Driverless")
+    ksu::can::Rx<ksu::can::dv_regen_command> dv_regen;
   } in;
   uint8_t torque_mode = 0; // Legacy
 
@@ -114,6 +116,12 @@ private:
   // the most regen asked for this pass (0..1, after the speed rule)
   Freshness charge_limit_heard;
   double regen_share = 0;
+  // The stack's regen this pass, per drive, at the motor (0 or more), and
+  // whether it asks for any: only while it drives and its frame is valid
+  double dv_regen_nm[Drivetrain::MAX_DRIVES] = {};
+  bool dv_regen_on = false;
+  // EV.3.3.3's speed rule this pass, 0..1
+  double regen_fade = 0;
 
   // The inverters' frames: their rates are the vendor's (protocols/can devices)
   Periodic timer_10hz = Periodic(100);     // Used for inverter ping
@@ -245,6 +253,9 @@ public:
   void send_dv_actuators_message();
   // dv_drive_command's torque, held to the drivetrain's most (its units)
   double dv_torque_request() const;
+  // dv_regen_command's regen for drive i's position, N m at the motor, 0 or
+  // more (0 for a drive with no hub position: the EMRAX)
+  double dv_regen_request(size_t i) const;
   // The Driverless System's standstill while the VectorNav is quiet (#543):
   // every motor's speed heard within MOTOR_SPEED_STALE_MS, each under
   // dv::STANDSTILL_SPEED_MS at its wheel

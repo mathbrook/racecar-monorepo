@@ -284,16 +284,17 @@ class Pack {
            static_cast<double>(cells_.size());
   }
 
-  // The charge current the BMS allows: kmslap's limit at the pack's state (continuous; the
-  // VCU's regen budgets the peak itself)
+  // The charge current the BMS allows (its CCL, #557): the cells' continuous charge rating, and
+  // no more than takes the highest cell to its maximum voltage under that current, as an Orion
+  // limits on its highest cell. In series every cell carries the pack's current, so the cell
+  // with the least room (its OCV nearest v_cell_max, over its own resistance) sets it; identical
+  // cells give kmslap's lumped limit
   double charge_limit() const {
-    double v_oc = 0, r = 0;
+    double limit = p_.charge_continuous_a * p_.parallel;
     for (const auto& c : cells_) {
-      v_oc += ocv(c);
-      r += resistance(c);
+      limit = std::min(limit, (p_.v_cell_max - ocv(c)) / resistance(c));
     }
-    const double floor = (v_oc - p_.series * p_.v_cell_max) / r;
-    return std::clamp(-floor, 0.0, p_.charge_continuous_a * p_.parallel);
+    return std::max(limit, 0.0);
   }
 
  private:

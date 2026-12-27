@@ -20,6 +20,7 @@ void EnduranceScore::step(double /*t*/, double pack_v, double pack_i, double dt)
   energy_j_ += w * dt;
   if (w < 0) {
     regen_j_ -= w * dt;
+    peak_regen_w_ = std::max(peak_regen_w_, -w);
   }
   peak_w_ = std::max(peak_w_, w);
 
@@ -44,6 +45,8 @@ void EnduranceScore::step(double /*t*/, double pack_v, double pack_i, double dt)
 void EnduranceScore::lap(double /*t*/) {
   lap_j_.push_back(energy_j_ - lap_start_j_);
   lap_start_j_ = energy_j_;
+  lap_regen_j_.push_back(regen_j_ - lap_regen_start_j_);
+  lap_regen_start_j_ = regen_j_;
 }
 
 void EnduranceScore::observe_bms(std::optional<double> soc, std::optional<double> hottest_c,
@@ -75,6 +78,10 @@ EnduranceResult EnduranceScore::result() const {
   for (const double j : lap_j_) {
     r.lap_energy_kwh.push_back(j / kJPerKwh);
   }
+  for (const double j : lap_regen_j_) {
+    r.lap_regen_kwh.push_back(j / kJPerKwh);
+  }
+  r.peak_regen_kw = peak_regen_w_ / 1e3;
   r.peak_power_kw = peak_w_ / 1e3;
   r.power_violations = violations_;
   r.soc_start = soc_start_;

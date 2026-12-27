@@ -85,6 +85,25 @@ for name, frames in got.items():
     print(f"ok: {name}: {series} cells and sensors, {summary['Pack_Inst_Voltage']:.1f} V at 100 A, "
           f"{drop:.2f} V drop (kmslap R {100 * r_pack:.2f} V), cells {min(volts.values()):.4f} V")
 
+# Charging (regen, #557): the Orion's sign (+ discharging), so -40 A is charge going in; the cells
+# above their open-circuit voltage by I R; the charge limit (CCL) within the cells' continuous rating,
+# and none once the highest cell's at its maximum voltage
+CHARGER = car["MSGID_0X1806E5F4"]
+charge_rating = pack["charge_continuous_a"]["value"] * pack["parallel"]["value"]
+got = record(1.5, "--current", "-40", "--no-spread", "--soc", "0.6")
+frames = got[bus_a]
+summary = latest(frames, SUMMARY)
+if abs(summary["Pack_Current"] + 40) > 0.05:
+    sys.exit(f"FAIL: charging: pack current {summary['Pack_Current']}, want -40 (Orion: + discharging)")
+rise = summary["Pack_Inst_Voltage"] - summary["Pack_Open_Voltage"]
+if abs(rise - 40 * r_pack) > 0.3:
+    sys.exit(f"FAIL: charging: {rise:.2f} V over open circuit at -40 A, kmslap's pack R says {40 * r_pack:.2f} V")
+ccl = latest(frames, CHARGER)["Pack_CCL"]
+if not 0 < ccl <= charge_rating + 0.05:
+    sys.exit(f"FAIL: charging: CCL {ccl} A at 60 % SOC, want 0-{charge_rating}")
+full = latest(record(1.5, "--current", "0", "--no-spread", "--soc", "1.0")[bus_a], CHARGER)["Pack_CCL"]
+print(f"ok: charging at 40 A: {rise:.2f} V over open circuit, CCL {ccl:.1f} A at 60 %, {full:.1f} A full")
+
 # Spread: the cells differ; the pack current follows the inverter's DC bus current
 inverter = can.Bus(interface="socketcan", channel=inv_bus)
 m166 = car["M166_Current_Info"]

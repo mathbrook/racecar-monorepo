@@ -102,6 +102,19 @@ public:
   // driver's request, EV.3.1.3); then the power limit as for command()
   void command_motors(const double *pi_motor_nm, double max_total,
                       uint32_t now_ms);
+  // The stack's regen (docs/regen.md, "Driverless"): asked_motor_nm[i] for
+  // drive i, at its motor's shaft, generating (0 or more; what dv_regen_command
+  // asks of its position). The VCU only bounds it, the split is the stack's:
+  // each motor times `fade` (EV.3.3.3's speed rule, 0..1), held to what it
+  // can take back at its speed (its inverter's regen limit: none on the
+  // Cascadia); then the BMS's charge limit and the pack voltage, all alike,
+  // and each wheel's slip, as for the pedal's; then the rear axle's regen to
+  // no more than the hydraulic bias's rear share of it (set_brake_bias), so
+  // regen never moves the braking rearward
+  void command_regen(const double *asked_motor_nm, double fade,
+                     uint32_t now_ms);
+  // The hydraulics' front share of the brake torque (vehicle::THIS's)
+  void set_brake_bias(double front) { brake_bias_front = front; }
   // What the last command put on all the wheels together, N m (hub cars)
   double total_wheel_torque() const;
   // ...and on drive i's motor
@@ -158,6 +171,10 @@ private:
   // Regen's limits on the motor torques in motor_nm (all negative or 0):
   // the charge limit and the voltage, all alike, then each wheel's slip
   void limit_regen(uint32_t now_ms);
+  // The rear axle's regen held to brake_bias_front's rear share of the
+  // front's (motor_nm and wheel, all negative or 0)
+  void balance_regen();
+  double brake_bias_front = 0.65;
   double vx = 0, ax = 0;
   torque_split::Mode split_mode = torque_split::Mode::LOAD;
   double front_bias = 0.45;

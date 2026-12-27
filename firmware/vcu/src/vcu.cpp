@@ -405,6 +405,8 @@ void VCU::update_daq_can(uint32_t now) {
       pi.on_motor_frame(msg_in.buf.byte, msg_in.length, now, hub_positions());
     else if (msg_in.id == ksu::can::dv_drive_command::kId && !msg_in.is_extended)
       in.dv_command.on_frame(msg_in.buf.byte, msg_in.length, now);
+    else if (msg_in.id == ksu::can::dv_regen_command::kId && !msg_in.is_extended)
+      in.dv_regen.on_frame(msg_in.buf.byte, msg_in.length, now);
     else
       update_vehicle_sensors(msg_in);
   }
@@ -739,6 +741,19 @@ bool VCU::motors_stopped() const {
       return false;
   }
   return true;
+}
+
+double VCU::dv_regen_request(size_t i) const {
+  const auto &m = in.dv_regen.msg;
+  double nm = 0;
+  switch (drivetrain->drive(i).position) {
+  case vehicle::Position::FL: nm = m.dv_regen_fl; break;
+  case vehicle::Position::FR: nm = m.dv_regen_fr; break;
+  case vehicle::Position::RL: nm = m.dv_regen_rl; break;
+  case vehicle::Position::RR: nm = m.dv_regen_rr; break;
+  default: return 0;
+  }
+  return nm > 0 ? nm : 0; // and NaN
 }
 
 double VCU::dv_torque_request() const {

@@ -52,6 +52,25 @@ TEST(EnduranceScore, EachLapHasItsOwnEnergy) {
   EXPECT_NEAR(r.lap_energy_kwh[1], 0.2, 1e-9);
 }
 
+// D.13.4.2: regen counts in full, so a lap's energy is net; what it put back is reported apart (#557)
+TEST(EnduranceScore, RegenComesOffEachLapInFullAndIsReportedApart) {
+  EnduranceScore e({});
+  double t = hold(e, 0, 36, 10e3);  // 0.1 kWh out
+  t = hold(e, t, 9, -8e3);          // 0.02 kWh back at 8 kW
+  e.lap(t);
+  t = hold(e, t, 36, 10e3);
+  e.lap(t);
+  const auto r = e.result();
+  ASSERT_EQ(r.lap_regen_kwh.size(), 2u);
+  EXPECT_NEAR(r.lap_energy_kwh[0], 0.08, 1e-9);
+  EXPECT_NEAR(r.lap_regen_kwh[0], 0.02, 1e-9);
+  EXPECT_NEAR(r.lap_regen_kwh[1], 0, 1e-12);
+  EXPECT_NEAR(r.energy_kwh, 0.18, 1e-9);
+  EXPECT_NEAR(r.regen_kwh, 0.02, 1e-9);
+  EXPECT_NEAR(r.peak_regen_kw, 8, 1e-9);
+  EXPECT_NEAR(r.peak_power_kw, 10, 1e-9);  // EV.3.3.1: the power out
+}
+
 // EV.3.4.1: over 80 kW for 100 ms or more is a violation; 90 ms isn't, unless the 500 ms average is
 TEST(EnduranceScore, OverEightyKilowattsForAHundredMillisecondsIsAViolation) {
   EnduranceScore e({});

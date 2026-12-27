@@ -4,9 +4,14 @@
 // scored beside DvScore's laps, time, cones and stop. FSAE Rules 2027:
 //
 //   - energy used (D.13, EV.3.2.6): the time integral of the pack's voltage times its current, as
-//     the Energy Meter logs it, net (regen counts in full, D.13.4.2), and each lap's share;
+//     the Energy Meter logs it, signed, so net: what regen puts back comes off what's used, in
+//     full (D.13.4.2, "full credit is given for energy recovered through regenerative braking").
+//     Each lap's net, and what regen put back in it and over the run, are reported apart (#557);
+//     efficiency (D.13.3.2, D.13.4.4) is on the net;
 //   - the Energy Meter's violations (EV.3.4.1): over 80 kW (EV.3.3.1) continuously for 100 ms or
-//     more, or in the 500 ms moving average; each one 60 s on the time in endurance (EV.3.5.2);
+//     more, or in the 500 ms moving average; each one 60 s on the time in endurance (EV.3.5.2).
+//     Drawn from the pack: EV.3.3.1's "maximum power" is read as the power out. Regen's peak is
+//     reported too (the BMS's charge limit keeps it far under 80 kW either way);
 //   - the BMS's view of the pack, from its CAN frames: SOC, every cell's temperature and the lowest
 //     cell voltage. The cells must stay below the lower of the cell datasheet's maximum and 60 C
 //     (EV.8.5.2) and above its minimum voltage (EV.8.4.2), and the pack must not run flat;
@@ -35,7 +40,9 @@ struct EnduranceLimits {
 struct EnduranceResult {
   double energy_kwh = 0;    // net, out of the pack
   double regen_kwh = 0;     // put back
-  std::vector<double> lap_energy_kwh;
+  std::vector<double> lap_energy_kwh;        // each lap's net
+  std::vector<double> lap_regen_kwh;         // ...and what regen put back in it
+  double peak_regen_kw = 0;                  // the most power into the pack
   double peak_power_kw = 0;
   int power_violations = 0;  // EV.3.4.1
   std::optional<double> soc_start, soc_end;
@@ -68,8 +75,8 @@ class EnduranceScore {
 
  private:
   EnduranceLimits limits_;
-  double energy_j_ = 0, regen_j_ = 0, lap_start_j_ = 0, peak_w_ = 0;
-  std::vector<double> lap_j_;
+  double energy_j_ = 0, regen_j_ = 0, lap_start_j_ = 0, lap_regen_start_j_ = 0, peak_w_ = 0, peak_regen_w_ = 0;
+  std::vector<double> lap_j_, lap_regen_j_;
   double over_s_ = 0;  // continuously over the limit for
   std::deque<std::pair<double, double>> window_;  // (dt, power) over the last kAverageS
   double window_s_ = 0, window_j_ = 0;

@@ -119,6 +119,13 @@ def drive(driver, car: Car = None, motor: MotorMap | str = "228HV",
         central_cmd = 0.0
         iaxf, iayf, ibusv = S.index("ax_filt"), S.index("ay_filt"), S.index("bus_v")
         ifz = [O.index(f"fz_{w}") for w in vehicle.WHEELS]
+    first = regen is not None and getattr(regen, "blend", "add") == "first"
+    if first:
+        from kmslap.car.drivetrain import HubMotor
+        from kmslap.driving.policies import hub_regen, hydraulic_after
+        hub_motor = HubMotor(car.hub_motor)
+        iht = [O.index(f"hub_torque_{w}") for w in vehicle.WHEELS]
+        ivoc, irp = O.index("pack_v_oc"), O.index("pack_resistance")
     if inverters == "native":
         from kmslap.vcu.inverter import Inverters
         inverters = Inverters(car)
@@ -169,6 +176,10 @@ def drive(driver, car: Car = None, motor: MotorMap | str = "228HV",
                         pedal, brake, sw / car.steer_ratio, tuple(state[i] for i in iw), state[ivx], state[ir],
                         state[iaxf], state[ibusv], ay=state[iayf], fz=tuple(out[i] for i in ifz),
                         plan=getattr(driver, "plan_ff", None)))
+                    if first and brake > 0:
+                        # the driverless stack's braking (#557): regen first, the VCU's bounds
+                        hub_cmds = hub_regen(regen, brake, car, hub_motor, [state[i] for i in iw], state[ivx],
+                                             out[ivoc], out[irp], state[ibusv], pack)
                     vcu_hub_cmds = hub_cmds
                     if inverters is not None:
                         # each wheel's ground speed: the car's, +- the yaw rate times its half track
@@ -203,7 +214,10 @@ def drive(driver, car: Car = None, motor: MotorMap | str = "228HV",
             wing += max(-wing_rate, min(wing_rate, wing_target - wing))
             if inverters is not None:
                 hub_cmds = inverters(t, dt, [state[i] * hub_rpm for i in iw])
-            hydraulic = regen.hydraulic(brake) if regen is not None else brake
+            if first:
+                hydraulic = hydraulic_after(brake, car, [out[i] for i in iht])
+            else:
+                hydraulic = regen.hydraulic(brake) if regen is not None else brake
             plant(t_cmd, sw / car.steer_ratio, hydraulic * car.max_brake_torque, wing, *hub_cmds)
             if t >= next_log - 1e-12:
                 next_log += log_period

@@ -104,13 +104,15 @@ ENDURANCE_M = 22_000.0       # D.12.2.1: approximately 22 km
 
 
 def trackdrive_endurance(drivetrain: str, laps: int | None = None, soc0: float = 1.0,
-                         log_period: float = 0.02, plan=None) -> EnduranceResult:
+                         log_period: float = 0.02, regen: bool = True, plan=None) -> EnduranceResult:
     """kmslap's prediction of big-sim's endurance mission (#538): the trackdrive plan (ac18's
     smoothed centreline at the conservative DV plans' limits, export_trackdrive.trackdrive_plan)
     driven by its follower for about 22 km, in one stint: a driverless car has no driver to change
     (D.12.1.3, D.12.8), so no 3 minute stop and no cooling in it. The VCU's load split
-    (torque_mode "load", as big-sim's hub car without torque vectoring) and no regen (the stack asks
-    the VCU for torque >= 0 and hydraulic brake pressure: dv_drive_command has no regen).
+    (torque_mode "load", as big-sim's hub car without torque vectoring). regen: the stack's braking,
+    regen first on the hub motors (#557: RegenPolicy blend="first", the VCU's bounds, the hydraulics
+    the rest); the EMRAX's Cascadia never regenerates, so rwd_emrax brakes on its hydraulics either
+    way. False: hydraulics only (#538's prediction).
 
     plan: another plan on that line to drive instead (export_trackdrive.endurance_plan: the endurance
     plan, its speeds within an energy budget a lap, #575), driven open loop (no pacer).
@@ -120,9 +122,10 @@ def trackdrive_endurance(drivetrain: str, laps: int | None = None, soc0: float =
     from kmslap.car.export_trackdrive import trackdrive_plan
     p = plan or trackdrive_plan(drivetrain)
     laps = laps or max(1, round(ENDURANCE_M / p.line.length))
+    from kmslap.driving.policies import RegenPolicy
     res = endurance(p.car, laps=laps, path=p.line, speed=p.v, driver_change=False, soc0=soc0,
                     log_period=log_period, label=f"trackdrive endurance, {drivetrain}", torque_mode="load",
-                    follower_kw=p.follower_kw)
+                    follower_kw=p.follower_kw, regen=RegenPolicy(blend="first") if regen else None)
     df = res.df
     power = (df.bus_v * df.bus_i).to_numpy()
     crossings = np.cumsum(res.lap_times)
@@ -131,7 +134,9 @@ def trackdrive_endurance(drivetrain: str, laps: int | None = None, soc0: float =
     lap_kwh = [float(power[(t > a) & (t <= b)].sum() * log_period / 3.6e6) for a, b in zip(edges[:-1], edges[1:])]
     flying = res.lap_times[1:]
     res.summary.update({
-        "drivetrain": drivetrain, "laps_planned": laps, "lap_m": float(p.line.length),
+        "drivetrain": drivetrain, "regen": regen, "laps_planned": laps,
+        "lap_regen_kwh": [float(-power[(t > a) & (t <= b)].clip(max=0).sum() * log_period / 3.6e6)
+                          for a, b in zip(edges[:-1], edges[1:])], "lap_m": float(p.line.length),
         "distance_km": float(len(res.lap_times) * p.line.length / 1e3),
         "lap_times_s": [float(x) for x in res.lap_times], "lap_energy_kwh": lap_kwh,
         "fade_s": float(max(flying) - min(flying)) if len(flying) > 1 else 0.0,
