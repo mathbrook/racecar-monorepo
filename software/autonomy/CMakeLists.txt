@@ -102,7 +102,7 @@ target_link_libraries(ksu_autonomy_estimator PRIVATE Eigen3::Eigen)
 add_library(ksu_autonomy_mapping STATIC src/cone_mapper.cpp src/planner.cpp)
 target_include_directories(ksu_autonomy_mapping PUBLIC include)
 
-add_library(ksu_autonomy_driver_lib STATIC src/driver.cpp src/supervisor.cpp)
+add_library(ksu_autonomy_driver_lib STATIC src/driver.cpp src/supervisor.cpp src/pacer.cpp)
 target_include_directories(ksu_autonomy_driver_lib PUBLIC include)
 target_link_libraries(ksu_autonomy_driver_lib PUBLIC ksu_autonomy_daq ksu_autonomy_estimator ksu_autonomy_mapping
   PRIVATE nlohmann_json::nlohmann_json)
@@ -179,6 +179,10 @@ if(BUILD_TESTING)
   target_compile_definitions(driver_test PRIVATE KSU_AUTONOMY_DATA_DIR="${KSU_DAQ_DIR}"
     KSU_VEHICLE="${KSU_VEHICLE}")
   gtest_discover_tests(driver_test)
+
+  add_executable(pacer_test tests/pacer_test.cpp)
+  target_link_libraries(pacer_test PRIVATE ksu_autonomy_driver_lib GTest::gtest_main)
+  gtest_discover_tests(pacer_test)
 
   add_executable(state_estimator_test tests/state_estimator_test.cpp)
   target_link_libraries(state_estimator_test PRIVATE ksu_autonomy_estimator GTest::gtest_main)

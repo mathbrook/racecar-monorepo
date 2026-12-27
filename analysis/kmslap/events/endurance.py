@@ -104,7 +104,7 @@ ENDURANCE_M = 22_000.0       # D.12.2.1: approximately 22 km
 
 
 def trackdrive_endurance(drivetrain: str, laps: int | None = None, soc0: float = 1.0,
-                         log_period: float = 0.02) -> EnduranceResult:
+                         log_period: float = 0.02, plan=None) -> EnduranceResult:
     """kmslap's prediction of big-sim's endurance mission (#538): the trackdrive plan (ac18's
     smoothed centreline at the conservative DV plans' limits, export_trackdrive.trackdrive_plan)
     driven by its follower for about 22 km, in one stint: a driverless car has no driver to change
@@ -112,10 +112,13 @@ def trackdrive_endurance(drivetrain: str, laps: int | None = None, soc0: float =
     (torque_mode "load", as big-sim's hub car without torque vectoring) and no regen (the stack asks
     the VCU for torque >= 0 and hydraulic brake pressure: dv_drive_command has no regen).
 
+    plan: another plan on that line to drive instead (export_trackdrive.endurance_plan: the endurance
+    plan, its speeds within an energy budget a lap, #575), driven open loop (no pacer).
+
     summary gains: the plan, the distance, each lap's energy (kWh, net from the pack) and the lap
     times' fade (the slowest flying lap less the fastest)."""
     from kmslap.car.export_trackdrive import trackdrive_plan
-    p = trackdrive_plan(drivetrain)
+    p = plan or trackdrive_plan(drivetrain)
     laps = laps or max(1, round(ENDURANCE_M / p.line.length))
     res = endurance(p.car, laps=laps, path=p.line, speed=p.v, driver_change=False, soc0=soc0,
                     log_period=log_period, label=f"trackdrive endurance, {drivetrain}", torque_mode="load",

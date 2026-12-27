@@ -646,17 +646,18 @@ sequenceDiagram
 
 ## Endurance (#538)
 
-`big-sim --fast --mission endurance --check`: the stack drives trackdrive's plan (ac18's smoothed
-centreline at the conservative DV limits, `kmslap export-trackdrive`) for about 22 km, and the run is
-scored for the energy and the pack as well as the laps. The rules have no driverless endurance (the DV
+`big-sim --fast --mission endurance --check`: the stack drives the endurance plan (trackdrive's line,
+ac18's smoothed centreline, at the speeds the pack's energy allows: `kmslap export-endurance`, #575)
+for about 22 km, pacing itself from the BMS, and the run is scored for the energy and the pack as well
+as the laps. The rules have no driverless endurance (the DV
 supplement's dynamic events are acceleration, skidpad, autocross and, later, trackdrive), so this is
 FSAE 2027's D.12 and D.13 on the driverless car:
 
 - **The distance (D.12.2.1):** about 22 km: 19 laps of ac18 (1177 m), 22.4 km. ac18 is an endurance
   course, not a DV one (its tightest turn, smoothed, is 4.2 m, short of DD.4.4.1's 4.5). The plan's
   average, about 53 km/h, is inside D.12.2.2's 48-57.
-- **The mission switch:** trackdrive. The VCU knows nothing of endurance: same mission, more laps, the
-  stack stopping itself 15 m past the line after the last.
+- **The mission switch:** trackdrive. The VCU knows nothing of endurance: same mission, more laps, its
+  own plan and pace, the stack stopping itself 15 m past the line after the last.
 - **The driver change (D.12.1.3, D.12.8): ignored.** There is no driver to change, and nothing a team
   could do in it (D.12.7.2) applies. The run is one stint with no 3 minute stop. That is the harder
   case for the pack (no rest to cool in; kmslap's driver-change stop cools it) and changes no time:
@@ -679,13 +680,38 @@ FSAE 2027's D.12 and D.13 on the driverless car:
   VCU has them), and regen: the plant can (the hub cars' `regen_enabled`), but the stack asks the VCU
   for torque of 0 or more and hydraulic brake pressure (`dv_torque_request` has no negative range), so
   a driverless car brakes on its hydraulics alone. Both are gaps on the energy side, not the stack's.
-- **The prediction:** `kmslap endurance-trackdrive -d VEHICLE` drives the same plan in kmslap's
+- **The pacing (#575): the stack's, the VCU's bounds unchanged.** The pack is big enough if the car
+  paces itself; driven at trackdrive's speeds both cars run it flat (15 and 16 laps of 19, #538). The
+  plan: `kmslap export-endurance -d VEHICLE` (`plans/ac18_endurance_VEHICLE`) keeps trackdrive's line
+  and solves its speeds for the least lap time within a per-lap energy budget
+  (`models/mintime.solve_on_line`: mintime's energy budget on a fixed line, convex in v^2, Ipopt). The
+  budget is the pack's usable energy over the laps: from full down to 10 % SOC (5 % over where the
+  cells' 3.0 V floor, EV.8.4.2, leaves the pack nothing: the OCV curve's 5.0 %), 144 x 13 Ah over the
+  COSMX OCV curve the BMS sim's cells have, 6.28 kWh at open circuit, less the cells' I^2 R (1.8 % on
+  kmslap's car), about 6.17 kWh at the terminals, 0.325 kWh a lap. The optimizer spends it where it
+  buys time: it lifts and coasts into the braking zones, where the hydraulic brakes would throw the
+  energy away. kmslap drives two laps of the plan to scale the OCP's simple energy model to its car,
+  and solves again. On the car (and the big sim) the stack's pacer (`software/autonomy` `pacer.hpp`)
+  closes the rest: from the BMS's pack voltage x current (0x6B1, + discharging: charge from regen
+  counts back) and its SOC (0x6B3), each quarter of a lap's planned energy it compares what is left
+  with the laps left and trims a pace factor on the plan's speeds (never past trackdrive's, `v_max`):
+  energy a lap ~ pace^2, half the way to what the budget asks each time, at most 0.04 a step, within
+  0.85-1.15. The integral is drawn a tenth of the way to the SOC's figure each update and set to it
+  after a gap in the current, so the target is the SOC at the finish; what the laps don't need is spent
+  on the way, the last lap included. Its state goes on `control/pacer` (`PacerStatus`) and the
+  stack's log. The VCU knows nothing of it: it bounds the torque as for any plan (#543).
+- **The prediction:** `kmslap endurance-trackdrive -d VEHICLE` drives trackdrive's plan in kmslap's
   double-track model (`trackdrive_endurance`: the same line and speeds, one stint, the load split, no
-  regen, the lumped pack with no cell spread).
+  regen, the lumped pack with no cell spread); `kmslap export-endurance -d VEHICLE --predict` drives the
+  endurance plan the same way, open loop (no pacer).
 
 ```mermaid
 flowchart LR
-    stack["ksu_autonomy_driver<br/>trackdrive's plan, 19 laps"] -- "dv_drive_command<br/>(torque >= 0, brake bar)" --> vcu[VCU]
+    plan["kmslap export-endurance<br/>trackdrive's line, speeds within<br/>the pack's energy / 19 laps"] --> stack
+    pacer["the pacer (pacer.hpp)<br/>energy spent vs left, each quarter lap:<br/>pace 0.85-1.15 on the plan's speeds"] -- "pace" --> stack
+    stack["ksu_autonomy_driver<br/>the endurance plan, 19 laps"] -- "dv_drive_command<br/>(torque >= 0, brake bar)" --> vcu[VCU]
+    bms -. "0x6B1 V x I, 0x6B3 SOC" .-> pacer
+    pacer -- "control/pacer<br/>(PacerStatus)" --> rec[recording, Foxglove]
     vcu -- "inverter commands" --> plant["ksu_daq_plant<br/>(the car)"]
     plant -- "the inverters' DC current" --> bms["ksu_daq_bms_sim<br/>(every cell: SOC, heat)"]
     bms -- "0x6B1 pack V, I<br/>0x6B2 lowest cell<br/>0x6B3 SOC<br/>bms_cell_temps" --> plant

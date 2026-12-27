@@ -73,6 +73,8 @@ class Driver {
   bool finished() const { return finished_; }
   int laps_done() const { return follower_.laps_done(); }
   const ksu_daq::sim::PlanFollower& follower() const { return follower_; }
+  // The endurance pacer's pace (pacer.hpp, #575): the plan's speeds scaled by it
+  void set_pace(double pace) { follower_.set_pace(pace); }
 
   // A lap plan (trackdrive): after its laps the car stops this far past the line (half the
   // 30 m a DV run's stop zone allows, DD.4.5, as the DV plans stop), braking at this rate

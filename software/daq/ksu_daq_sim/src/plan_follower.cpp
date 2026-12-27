@@ -121,6 +121,12 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error,
       for (size_t f = 0; f < at.size(); ++f) {
         fields[f]->push_back(cells.at(at[f]));
       }
+      // An endurance plan's (kmslap export-endurance, #575): the most the pacer may ask for, and the
+      // plan's energy along the lap. Neither, or both
+      if (col.contains("v_max") && col.contains("e_cum")) {
+        p.v_max.push_back(cells.at(col["v_max"]));
+        p.e_cum.push_back(cells.at(col["e_cum"]));
+      }
     }
     if (p.s.size() < 10) {
       error = csv_path + ": too short";
@@ -254,12 +260,13 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
   const size_t end = ahead(i, p.speed_preview * o.vx);
   double target = INFINITY;
   for (size_t w = i;; w = (w + 1) % n) {
-    target = std::min(target, p.v[w]);
+    target = std::min(target, target_speed(w));  // the plan's own at pace 1 (x 1 is exact)
     if (w == end) {
       break;
     }
   }
-  double a_ff = p.a_target[end];
+  // At a pace, v dv/ds scales by its square; held to v_max, the plan's own there
+  double a_ff = p.a_target[end] * (p.v_max.empty() || pace_ * p.v[end] <= p.v_max[end] ? pace_ * pace_ : 1.0);
   // A stop set (set_stop): the target held to what braking at its rate leaves, from the end of
   // the preview, and that rate as the feedforward while it's the lower
   if (stop_at_ >= 0) {
