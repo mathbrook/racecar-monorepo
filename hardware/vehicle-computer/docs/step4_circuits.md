@@ -627,6 +627,23 @@ mode (NCM/RNDIS gadget) the laptop gets a network link through the CM5 into the 
 is software only and works while the CM5 runs; a hardware USB-Ethernet NIC on the hub would
 need a free switch port (none left after P5).
 
+## 13. Part picks (2026-12-27, from product pages; datasheet pages still to cite when drawn)
+
+| Use | Part | Notes |
+|---|---|---|
+| Pedal/analog ADCs (section 11) | **ADS131M04-Q1** (TSSOP-20), x3 | 4 simultaneous channels, CRC, 64 kSPS, Grade 1. Internal 1.2 V reference only: ratiometric by sampling the supply on the same chip at the same instant. ADC A: APPS1, BSE, `SENS_5V_A`, front brake; B: APPS2, steering, `SENS_5V_B`, rear brake; C: EBS 1, EBS 2, `SENS_5V_B`, LV sense. Front-end dividers change to fit ±1.2 V full scale (5.6 V -> 1.15 V); input common-mode range to check |
+| Diagnostics ADC | **ADS7953-Q1** (TSSOP-38), 16 ch, 12-bit, 0-2.5/5 V | spare analog inputs (not ratiometric-critical), HS current senses, board ID |
+| Fault log | **MB85RS4MTY** 4 Mbit SPI FRAM, Grade 1 | on SPI5 with the ADCs (MCU domain) |
+| Board temperature | **TMP126-Q1** (SPI), x3 | SPI4 |
+| Enclosure humidity | **HDC3020-Q1** (I2C) | needs an I2C: two of the 11 freed MCU pins |
+| LED driver | **TLC6C598-Q1** (PW-16), x3 | pin is CLR (not SRCLR), 50 mA/output at 5 V, 40 V outputs |
+| TX/RX one-shots | **74LVC1G123DP-Q100** (TSSOP8) | TI has no -Q1 '123 |
+| RMII crossing | **SN74LVC125A-Q1** (PW-14) | Ioff to confirm in the datasheet |
+| KSZ9477 | P6: RGMII / RMII with 50 MHz ref in/out option / MII; **P7: SGMII** | RMII clock pin name to confirm (DS00002392 §4.9) |
+| 24 V PoE supply | **LM5176-Q1** (U902's part) | TPS55289-Q1 fails (22 V max out) |
+| PoE magnetics | open | HALO TG1G-AE11NZ6NL candidate: DC on the centre taps not confirmed |
+| LSE crystal | Abracon ABS07AIG-32.768KHZ (6 or 7 pF) | match to AN2867 when drawn |
+
 ## Open questions (with a recommendation each)
 
 1. **J1218 VBUS rating** (TE 2340901-1: 1.5 A a contact vs 5 A family figure). Recommend: get
