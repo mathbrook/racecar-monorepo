@@ -350,7 +350,9 @@ writeShellApplication {
         # None of the plant's synthetic cone sensors: the cones are the detector's. The plant
         # sends its true pose instead, for Gazebo
         : > "$dir/no_cone_sensors.toml"
-        plant_args+=(--sensors "$dir/no_cone_sensors.toml" --truth-pose)
+        # --clock-timeout: longer than ksu_autonomy_gz_lidar's waits for the pose and the first scan
+        # (10 s and 60 s), so a slow first render isn't a member lost
+        plant_args+=(--sensors "$dir/no_cone_sensors.toml" --truth-pose --clock-timeout 90)
       fi
     elif [[ -z $pad ]]; then
       plant_args+=(--autodrive)

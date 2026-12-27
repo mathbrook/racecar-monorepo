@@ -54,6 +54,11 @@ constexpr const char* kUsage =
 
 constexpr const char* kPoseTopic = "sim/truth/pose";
 
+// How long it waits for Gazebo: to load, for the first scan (its shaders compile), for each after.
+// The plant's --clock-timeout must be longer than the pose wait and the first scan together, or it
+// drops this member while Gazebo is still rendering: big-sim gives it 90 s with --sensors rendered-lidar
+constexpr std::chrono::seconds kReadyWait{40}, kPoseWait{10}, kFirstScanWait{60}, kScanWait{30};
+
 // Reads exactly n bytes from fd, waiting up to the timeout for each part: false if it closed or
 // took too long
 bool read_exact(int fd, char* out, size_t n, std::chrono::milliseconds timeout) {
@@ -173,11 +178,14 @@ int main(int argc, char** argv) {
           sorted[std::min(sorted.size() - 1, sorted.size() * 95 / 100)], sorted.back(), render_ms.front());
     }
     close(poses_fd);  // the pipe closed: Gazebo exits
-    for (int i = 0; i < 50 && waitpid(child, &status, WNOHANG) != child; ++i) {
-      usleep(100'000);
+    // About 3 s for it to go by itself, then for good: a hung Gazebo mustn't hold the run's end
+    bool gone = false;
+    for (int i = 0; i < 30 && !gone; ++i) {
+      gone = waitpid(child, &status, WNOHANG) != 0;
+      if (!gone) usleep(100'000);
     }
-    if (waitpid(child, &status, WNOHANG) == 0) {
-      kill(child, SIGTERM);
+    if (!gone) {
+      kill(child, SIGKILL);
       waitpid(child, &status, 0);
     }
     return code;
@@ -188,10 +196,11 @@ int main(int argc, char** argv) {
     Subscriber poses(session, {kPoseTopic});
     Publisher publisher(session);
     lockstep::Member member(session, name);
-    // Gazebo loads the world and its render engine first: seconds
-    const auto ready = read_line(clouds_fd, std::chrono::seconds(60));
+    // Gazebo loads the world and its render engine first: seconds. Inside the 60 s the plant waits for
+    // its members to join (wait_for_members), so a Gazebo that never comes fails here first, saying so
+    const auto ready = read_line(clouds_fd, kReadyWait);
     if (!ready || *ready != "ready") {
-      spdlog::critical("Gazebo didn't say it was ready in 60 s");
+      spdlog::critical("Gazebo didn't say it was ready in {} s", kReadyWait.count());
       return finish(1);
     }
     member.join();
@@ -237,7 +246,7 @@ int main(int argc, char** argv) {
         spdlog::critical("no {} from the plant (big-sim gives it --truth-pose)", kPoseTopic);
         return finish(1);
       }
-      if (!poses.wait_received(kPoseTopic, want, std::chrono::seconds(10))) {
+      if (!poses.wait_received(kPoseTopic, want, kPoseWait)) {
         spdlog::critical("the plant's pose {} of the tick at {} ns never came", want, tick->t_ns);
         return finish(1);
       }
@@ -258,7 +267,7 @@ int main(int argc, char** argv) {
         spdlog::critical("Gazebo's pipe: {}", std::strerror(errno));
         return finish(1);
       }
-      const auto timeout = std::chrono::seconds(published == 0 ? 60 : 30);
+      const auto timeout = published == 0 ? kFirstScanWait : kScanWait;
       const auto header = read_line(clouds_fd, timeout);
       unsigned long long seq = 0, count = 0;
       if (!header || std::sscanf(header->c_str(), "%llu %llu", &seq, &count) != 2 || seq != published) {
