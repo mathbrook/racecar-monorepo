@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "accumulator.hpp"
+#include "command_links.hpp"
 #include "driverless.hpp"
 #include "drivetrain.hpp"
 #include "freshness.hpp"
@@ -149,6 +150,7 @@ private:
     ksu::can::Tx<ksu::can::vcu_motor_torque_commands> motor_torque;
     ksu::can::Tx<ksu::can::vcu_dv_status> dv_status;
     ksu::can::Tx<ksu::can::vcu_dv_actuators> dv_actuators;
+    ksu::can::Tx<ksu::can::vcu_command_links> command_links;
   } out;
 
   state state_last_tick = STARTUP; // To spot transitions in tick()
@@ -174,6 +176,10 @@ public:
   canMan *acc_can;
   canMan *inv_can;
   canMan *daq_can;
+  // The modules' command streams: their on-board links (none attached: CAN
+  // only, as the current car) and which source each is taken from
+  // (command_links.hpp, docs/onboard-link.md)
+  links::CommandLinks links;
 
   VCU(Pedals *pedals, Drivetrain *drivetrain, Accumulator *accumulator,
       canMan *acc_can, canMan *inv_can, canMan *daq_can);
@@ -220,6 +226,14 @@ public:
   // wheel speed nodes)
   void update_vehicle_sensors(const can_message &msg);
   void update_daq_can(uint32_t now);
+  // The on-board links' packets (before the DAQ bus, each pass)
+  void update_links(uint32_t now);
+  // A command frame its stream's arbiter took, to its receiver
+  void on_command(links::Stream s, const uint8_t *data, uint8_t len,
+                  uint32_t now);
+  // A frame of ours on the DAQ bus, and to the links that want it
+  void send_daq(const can_message &msg);
+  void send_command_links_message();
 
   // OTA is optional, the VCU runs the same without it
   inline void attach_updater(ota::Service *service) { updater = service; }

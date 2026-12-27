@@ -85,6 +85,15 @@
 #define PI_COMMAND_TIMEOUT_MS 30
 // Clean frames for this long before the Pi gets control (back)
 #define PI_HEALTHY_MS 500
+
+//
+//// The on-board command links (docs/onboard-link.md, command_links.hpp)
+// The autonomy stack's commands (dv_drive_command, dv_regen_command) may
+// fall back to the DAQ bus when the Orin's link goes quiet, mid-run too: the
+// bus is wired (DO.2.2), and the frames' counter, CRC and timeout are the
+// same on it. false: on-board only, so a dead link is a silent stack (the EBS)
+#define DV_COMMANDS_CAN_BACKUP true
+
 // Leaving the Pi's control mid-throttle, the torque climbs back from its
 // last ceiling at full (the drivetrain's max_request) in this long: 1000
 // N m/s on rwd_emrax's 240 N m, any car in about a quarter of a second

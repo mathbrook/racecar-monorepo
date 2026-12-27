@@ -158,7 +158,7 @@ flowchart LR
         react["safety reactions, whatever the stack says:<br/>remote stop, DSMS, mission switch, EBS/DSB,<br/>TS lost, the stack silent; 5 s Go, 3 s hold"]
         relay["DV relay / shutdown circuit"]
     end
-    drive -- "dv_drive_command<br/>dv_regen_command (#557)" --> bounds --> act["steering, DSB, inverters"]
+    drive -- "dv_drive_command<br/>dv_regen_command (#557)<br/>the Orin's UART first, DAQ CAN the backup (#582)" --> bounds --> act["steering, DSB, inverters"]
     bounds -- "vcu_motor_torque_commands:<br/>the regen given" --> drive
     fin -- "dv_mission_finished" --> accept -- "open" --> relay
     abort -- "dv_abort" --> react -- "open" --> relay
@@ -535,6 +535,9 @@ sequenceDiagram
   BMS sim (8 ms, on the inverter bus) drains each ms.
 - **Zenoh's own messages** (the cones the plant's sensors report, to the stack) are published
   before the tick that follows them, on the same link, so the stack has them when the tick comes.
+- **The on-board links count like a bus** (#582): the SIL's two Unix sockets (the CM5's SPI blocks, the
+  Orin's UART packets) are `link_cm5` and `link_orin` in the ticks and acks, each end draining to the
+  count less its own, so a step sees exactly the packets sent before it.
 - **Each member steps on the clock** (each with `--clock NAME` and the transport's flags):
   - the VCU's SIL (`firmware/vcu` `sil/sil_main.cpp --clock-fds IN OUT`): only its harness
     changes, the firmware's logic doesn't. It reads a tick line, drains its four buses to the
@@ -1535,3 +1538,24 @@ What the VCU still decided, and where it went:
   pacer), ebs-test passes, determinism agrees.
 - Left: ng_4wd_dti's 35 % unspent can't buy time inside the conservative DV limits; a faster ceiling
   (`--plans fast`'s grip) for endurance would, and is a safety call, not the pacer's.
+
+### 2026-12-27: the on-board command links (#582)
+
+The modules and the MCU share one board, so the commands go over on-board links first and the DAQ
+bus stays their backup (and the sensor and telemetry bus): `firmware/vcu/docs/onboard-link.md`.
+
+- **One codec, two transports.** `protocols/can/codec/ksu_link.hpp`: the codec's frames (ID, payload,
+  their own counter and CRC-8) in a packet with its own CRC-16; the CM5's SPI as fixed 128-byte
+  blocks, one each way per exchange (1 kHz), the Orin's UART as COBS packets.
+- **The VCU takes each stream from one source** (`command_links.hpp`): on-board first; CAN only once
+  the link has been quiet 15 ms, never mixed, never back while CAN delivers; every switch logged and
+  in `vcu_command_links` (0xD1). The timeouts are unchanged: both dead is a silent stack.
+- **In the big sim** the SIL listens on two Unix sockets carrying the wire's bytes, counted on the
+  clock like a bus (`link_cm5=N`, `link_orin=N`); `--no-links` is the old CAN-only path. The stack
+  and the controller send on the link and mirror every frame on CAN.
+- Results (`--fast --check`): the same as CAN only, to the printed digit. rwd_emrax autocross
+  31.22 s, trackdrive 822.36 s, ebs-test stopped 4.50 m after Stop; ng_4wd_dti autocross 30.71 s,
+  trackdrive 806.57 s, ebs-test 4.50 m. Faults on autocross: `link-dead` and `link-garbage` switch
+  to CAN at 11.441 s (the stack's fault at 11.43 s, inside the 25 ms bound) and pass as before; `can-dead` stays on the link
+  and passes; `links-dead` is Emergency 70 ms after, the brakes at once, as `stack-silent`.
+  remote-stop and stack-silent pass; `sim/determinism.sh` agrees with the links.

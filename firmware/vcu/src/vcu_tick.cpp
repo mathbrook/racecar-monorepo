@@ -50,6 +50,7 @@ void VCU::tick(uint32_t now) {
   //// CAN Stage
   update_acc_can();
   update_inv_can();
+  update_links(now);
   update_daq_can(now);
   if (updater)
     updater->poll(now);
@@ -243,6 +244,10 @@ void VCU::tick(uint32_t now) {
     send_pedal_settings_messages();
   if (out.traction.due(now))
     send_traction_control_message();
+  if (out.command_links.due(now))
+    send_command_links_message();
+  // ...and the links' share of them
+  links.flush();
 
   //
   //// Math Stage

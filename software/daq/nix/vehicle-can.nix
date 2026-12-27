@@ -34,7 +34,7 @@ stdenv.mkDerivation {
     runHook preInstall
     mkdir -p $out/include $out/src $out/share
     cp ksu_can.pb.h ksu_can_decode.hpp $out/include/
-    cp ${ksu_can_codec}/include/ksu_can_core.hpp ${ksu_can_codec}/${vehicle}/ksu_can.hpp $out/include/
+    cp ${ksu_can_codec}/include/ksu_can_core.hpp ${ksu_can_codec}/include/ksu_link.hpp ${ksu_can_codec}/${vehicle}/ksu_can.hpp $out/include/
     cp ksu_can.pb.cc ksu_can_decode.cpp $out/src/
     cp car.dbc ksu_can.proto ksu_can.bin decode_vectors.txt $out/share/
     cp ${ksu_can_codec}/${vehicle}/vectors.txt $out/share/codec_vectors.txt

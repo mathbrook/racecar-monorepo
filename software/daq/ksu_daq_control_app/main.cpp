@@ -12,6 +12,7 @@
 //   qp, yaw  the hub motor cars: torque vectoring, each hub motor's torque on
 //          pi_motor_torque_command (0x011) instead of a ceiling: kmslap's qp allocation or its
 //          yaw rate control (ksu_daq/control/hub_torque_controller.hpp)
+#include "ksu_daq/comms/onboard_link.hpp"
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/control/hub_torque_controller.hpp"
 #include "ksu_daq/control/pi_command.hpp"
@@ -78,6 +79,10 @@ struct Options {
   ksu_autonomy::SessionOptions transport;
   // qp, yaw: take the stack's yaw rate request (control/yaw_request, #445) on the same transport
   bool yaw_request = false;
+  // The CM5's on-board link to the MCU (#582): its SPI, the commands' first path; CAN mirrors
+  // every can_mirror-th frame (0: none)
+  std::string link;
+  unsigned can_mirror = 1;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -106,6 +111,10 @@ void usage(const char* program, std::ostream& out) {
       << "      --yaw-request          qp, yaw: aim for the stack's yaw rate request (control/yaw_request on the\n"
       << "                             same transport) while it's fresh and in order; its own target from the\n"
       << "                             steer when it isn't (ksu_daq/control/yaw_request.hpp)\n"
+      << "      --link PATH            the CM5's on-board link to the MCU (its SPI, #582; here a Unix socket the SIL\n"
+      << "                             VCU listens on): the commands there first, an exchange every tick on the\n"
+      << "                             sim's clock (every period on the wall clock), vcu_pi_status back on it\n"
+      << "      --can-mirror N         with --link, every Nth command also on CAN, the backup (default 1; 0: none)\n"
       << "  -h, --help                show this help\n";
 }
 
@@ -118,7 +127,7 @@ bool parse(const char* text, T& out) {
 
 enum Long { Ceiling = 1000, ControllerOpt, ParamsOpt, NoEngage, Rate, RtPriority, ClockOpt, RunOpt, ConnectOpt,
             ListenOpt, NoScoutOpt, CalibrationOpt, SteerCenterOpt, SteerScaleOpt, SummaryOpt,
-            YawRequestOpt };
+            YawRequestOpt, LinkOpt, CanMirrorOpt };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -134,6 +143,8 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"rt-priority", required_argument, nullptr, RtPriority},
     {"summary", required_argument, nullptr, SummaryOpt},
     {"yaw-request", no_argument, nullptr, YawRequestOpt},
+    {"link", required_argument, nullptr, LinkOpt},
+    {"can-mirror", required_argument, nullptr, CanMirrorOpt},
     {"stats-interval", required_argument, nullptr, 's'},
     {"clock", required_argument, nullptr, ClockOpt},
     {"run", required_argument, nullptr, RunOpt},
@@ -208,6 +219,14 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         break;
       case YawRequestOpt:
         o.yaw_request = true;
+        break;
+      case LinkOpt:
+        o.link = optarg;
+        break;
+      case CanMirrorOpt:
+        if (!parse(optarg, o.can_mirror) || o.can_mirror > 1000) {
+          return fail("--can-mirror takes 0 to 1000");
+        }
         break;
       case RtPriority:
         if (!parse(optarg, o.rt_priority) || o.rt_priority < 1 || o.rt_priority > 99) {
@@ -383,6 +402,14 @@ int main(int argc, char** argv) {
   // without a lock
   std::atomic<uint64_t> status_raw{0};
   std::atomic<uint64_t> status_frames{0};
+  // The last vcu_pi_status off the on-board link: while recent, CAN's copy is left
+  std::atomic<int64_t> link_status_ns{INT64_MIN / 2};
+  const auto take_status = [&](const CanFrame& frame) {
+    uint64_t raw = 0;
+    std::memcpy(&raw, frame.data.data(), sizeof(raw));
+    status_raw.store(raw, std::memory_order_release);
+    status_frames.fetch_add(1, std::memory_order_release);
+  };
   SocketCanReader reader(o.interface, [&](const CanFrame& frame) {
     if (slip && !frame.extended && SlipController::wants(frame.id)) {
       slip->on_frame(frame.id, frame.data.data(), frame.len, now_us());
@@ -390,15 +417,33 @@ int main(int argc, char** argv) {
     if (hub && !frame.extended && HubTorqueController::wants(frame.id)) {
       hub->on_frame(frame.id, frame.data.data(), frame.len, now_us());
     }
-    if (!frame.extended && frame.id == vcu_pi_status_id() && frame.len == 8) {
-      uint64_t raw = 0;
-      std::memcpy(&raw, frame.data.data(), sizeof(raw));
-      status_raw.store(raw, std::memory_order_release);
-      status_frames.fetch_add(1, std::memory_order_release);
+    if (!frame.extended && frame.id == vcu_pi_status_id() && frame.len == 8 &&
+        monotonic_ns() - link_status_ns.load(std::memory_order_acquire) > 50'000'000) {
+      take_status(frame);
     }
   });
+  // The link's replies: vcu_pi_status (the rest the controllers read from the bus, as before)
+  const auto link_frame = [&](const CanFrame& frame) {
+    if (frame.id == vcu_pi_status_id() && frame.len == 8) {
+      link_status_ns.store(monotonic_ns(), std::memory_order_release);
+      take_status(frame);
+    }
+  };
 
   SocketCanSender sender(o.interface);
+  // The CM5's SPI to the MCU (#582): the master's end, one exchange of fixed blocks at a time
+  std::unique_ptr<ksu_daq::comms::OnboardLink> link;
+  if (!o.link.empty()) {
+    link = std::make_unique<ksu_daq::comms::OnboardLink>(o.link, ksu_daq::comms::OnboardLink::Transport::kSpi,
+                                                         "link_cm5");
+    if (!link->connect(std::chrono::seconds(10))) {
+      return 1;
+    }
+    spdlog::info("the commands on the on-board link {} first; on {} {}", o.link, o.interface,
+                 o.can_mirror == 0 ? std::string("not at all")
+                                   : o.can_mirror == 1 ? std::string("each one too")
+                                                       : "1 in " + std::to_string(o.can_mirror));
+  }
   // With --clock: a member of the sim's clock. The control loop takes every tick (the reader drained
   // on it, at its time) and sends at its rate in the sim's time
   std::unique_ptr<ksu_autonomy::Session> session;
@@ -474,8 +519,16 @@ int main(int argc, char** argv) {
       const auto data = hub ? pi_motor_torque_command(motor_nm, engage, counter)
                             : pi_torque_command(ceiling_nm, engage, counter);
       const uint32_t id = hub ? pi_motor_torque_command_id() : pi_torque_command_id();
+      // The link first, the same frame on CAN (every can_mirror-th): the VCU takes one path at a time
+      // (firmware/vcu command_links.hpp), so the two copies are one sequence
+      const bool on_link = link && link->connected();
+      if (link) {
+        link->add(id, data.data(), uint8_t(data.size()));
+      }
+      const bool mirror = !link || (o.can_mirror > 0 && counter % o.can_mirror == 0);
+      const bool on_can = mirror && sender.send(id, false, data.data(), data.size());
       // Only a frame that went out moves the counter on, so the VCU sees it step by 1
-      if (sender.send(id, false, data.data(), data.size())) {
+      if (on_can || on_link) {
         ++counter;
       }
     };
@@ -489,7 +542,14 @@ int main(int argc, char** argv) {
     const auto wait_for_tick = [&](std::stop_token& stop) {
       for (;;) {
         if (tick) {
-          member->ack(*tick, tick->t_ns + 1'000'000, {{o.interface, sender.sent()}});
+          // The SPI's exchange for this tick (the master's block, with this period's command if it's
+          // just been made), then the ack counting it
+          ksu_autonomy::lockstep::FrameCounts sent{{o.interface, sender.sent()}};
+          if (link) {
+            link->send();
+            sent[link->name()] = link->sent();
+          }
+          member->ack(*tick, tick->t_ns + 1'000'000, sent);
           tick.reset();
         }
         if (stop.stop_requested()) {
@@ -502,6 +562,10 @@ int main(int argc, char** argv) {
         g_sim_ns.store(int64_t(tick->t_ns));
         const auto it = tick->frames.find(o.interface);
         reader.drain(it == tick->frames.end() ? 0 : it->second);
+        if (link) {
+          const auto l = tick->frames.find(link->name());
+          link->drain(l == tick->frames.end() ? 0 : l->second - link->sent(), link_frame);
+        }
         if (first || int64_t(tick->t_ns) >= next) {
           next = (first ? int64_t(tick->t_ns) : next) + period;
           first = false;
@@ -600,6 +664,10 @@ int main(int argc, char** argv) {
         last_has_steer.store(r.has_steer || r.has_request, std::memory_order_relaxed);
       }
       send(engage);
+      if (link && !member) {
+        link->send();  // the wall clock: an exchange each period
+        link->poll(link_frame);
+      }
     }
     // Hand control back by saying so for a moment (the VCU's status then says why it took
     // over), rather than by going silent
@@ -607,6 +675,9 @@ int main(int argc, char** argv) {
       wait_for_period();
       motor_nm = {};
       send(false);
+      if (link) {
+        link->send();
+      }
     }
   });
 
