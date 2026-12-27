@@ -1690,7 +1690,10 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 | `02_1_Rails_MCU` | B | `VIN_MCU` OR-ing (D201, D202), U201 `5V_BSPD`, U203 `3V3_MCU`, U202 `5V_MCU` buck, U208 hold-up leg switch |
 | `02_2_Rails_Sensor_Net` | B | U204/U205 sensor supply trackers, U209 `LV_NET` eFuse, U206 `3V3_NET` buck |
 | `02_3_Rails_CM5` | B | U207 `5V_CM5` buck (output capacitors on a second row) |
-| `03_BSPD` | D (re-flow pending) | |
+| `03_BSPD` | B | block sheet: three pages; harnesses `BSPD_THR` (VTH_I, VTH_P, VMID, VTH_HI, VTH_LO: 03_3 to 03_1), `BSPD_CMP` (I_HIGH, P_HIGH, SOK_RAW: all three pages), `BSPD_TMR` (TIMER, PRE_N, SOK_FILT: 03_1 and 03_2), single link `BSPD_TRIP` (03_2 drives, 03_3 reads); the block's 9 ports to `00_Top` |
+| `03_1_BSPD_Sensing` | B | sensor inputs (DHAB current, brake pressure, TP301/TP302), comparators U301/U302, U306 `BSPD_SENS_5V` sensor supply |
+| `03_2_BSPD_Timer_Latch` | B | U303 latch, Q301 relay driver, K301 SDC contact; the 0.5 s persistence timer and sensor-fault filter |
+| `03_3_BSPD_Thresholds_Status` | B | threshold dividers (VTH_I, VTH_P, VMID, VTH_HI/LO), U304/U305 status buffers to the MCU |
 | `04_MCU` | B | block sheet: `MCU core` and `MCU GPIO`; `MCU GPIO` carries one harness per interface: `MCU_ADC`, `SAFETY_IN` (DSMS, EBS state, RES, TS active), `BSPD_STATUS`, `INV_EN`, `SAFETY_OUT` (DV relay, EBS valves, STEER_EN, ASSI, buzzers, low sides, watchdog), `HS_CTRL`, `POWER_CTRL` (enables, power-goods, LV sense, hold-up), `MCU_CAN` (three buses and `CAN_STB`), `DAQ_SPI`, `CM5_LINK`, `ORIN_LINK`, `NET_MGMT`, `MCU_UART` (console, VN UART1, GSS), and `MCU_SWD`, `MCU_IMU` to `MCU core`. Until `00_Top` is re-flowed, a harness connector per interface breaks each harness out to the block's 101 single ports |
 | `04_1_MCU_Core` | B | U1A supply and decoupling, U1B reset, boot and 25 MHz clock, U2 IMU, J4 SWD |
 | `04_2_MCU_GPIO` | B | U1C to U1I (ports A to G) with a net label on every pin; below them the 15 interface harness connectors |

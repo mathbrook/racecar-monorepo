@@ -1,4 +1,5 @@
 BEGIN{FS=","}
+{sub(/$/,"")}
 FNR==1{f++; next}
 { key=$1"."$2; net=$NF; if(f==1) a[key]=net; else b[key]=net }
 END{
