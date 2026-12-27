@@ -182,6 +182,7 @@ The user (binding):
 | 2026-12-27 | MCU block harnesses (tq #571): one harness per interface on `MCU GPIO` (15, named by interface, so the other blocks reuse the same harness types when `00_Top` is re-flowed); the MCU's ports A to G stay on one page because each port bank mixes interfaces; J5's comment is `BOOT0 jumper` | only `MCU_SWD` and `MCU_IMU` harnessed, 100 single sheet entries |
 | 2026-12-27 | `GSS_PWR` reaches J1209-6 (tq #571): 12_Connectors had it as a net label, which in this hierarchical project never joined U104's `GSS_PWR` power port on the power sheet, so the radar's 12 V stopped at the board; now a power port on both. Found by ERC (duplicate nets) during the power re-flow; the name-based netlist comparison cannot see two nets of one name, so ERC's duplicate-net check is the guard | `GSS_PWR` a label on 12_Connectors |
 | 2026-12-27 | Board location (user): behind the firewall by the main hoop in its own GLV enclosure, not in the rear box with the inverters: TS/GLV segregation stays between enclosures, the Orin's heat and the GMSL2/Ethernet/CAN FD stay away from the SiC inverters, and the debug ports stay reachable; costs about 1 m more to the inverters, accumulator and actuator loads. `analysis/kmslap/chassis/packaging.py` (rev 2, rear box) to follow (tq #585) | Q2 (2026-12-25) said behind the firewall; packaging rev 2 had the rear box |
+| 2026-12-27 | `VIN_MCU` OR-ing by two LM74700-Q1 ideal-diode controllers with NVMFS6H836NL FETs (the input FET's part), replacing the Schottkys (user: "use a real dedicated chip"); about 6 mV drop at 1 A instead of 0.4 V | D201/D202 NRVBS3100T3G |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -1211,8 +1212,8 @@ are the design maxima; thermals at 85 °C ambient.
 | BSPD | `5V_BSPD` | `LV_BSPD` | TPS7B8150-Q1 (HVSSOP-8) | the BSPD's thresholds, timers, latch, relay coil | EN tied to IN, no enable from anything (P-13); ~45 mA (relay 40 mA; the comparators and sensors moved to `LV_PROT`): 1.2 W at 32 V; thermal shutdown opens the relay (fail-safe); a 24 V GLV needs a pre-regulator | 02 |
 | BSPD | `BSPD_SENS_5V` | `LV_BSPD`, tracking `5V_BSPD` | TPS7B4253-Q1 (U306) | the current sensor, the BSPD brake sensor (IF-63) | ±4 mV tracking (ratiometric with the thresholds), current-limited, short-to-battery proof; ~30 mA | 03 |
 | BSPD | `VCMP` | `LV_BSPD` via 150 Ω, 10 µF | | the BSPD's two LM2901B | inputs valid to VCC - 2 V, so the 4.85 V window needs more than 5 V | 03 |
-| MCU | `VIN_MCU` | `LV_PROT` OR `HOLDUP_MCU` | 2 x NRVBS3100T3G | `5V_MCU`'s buck | before any domain switch (P-1); the hold-up leg keeps the MCU up after an LV loss | 02 |
-| MCU | `HOLDUP_MCU` | `HOLDUP_CM5` | TPS1H200A-Q1 (U208), 1.0 A (R219 2.0k) | D202 | on only while the MCU holds `HOLDUP_EN` (PC1, R220 100k pull-down) | 02 |
+| MCU | `VIN_MCU` | `LV_PROT` OR `HOLDUP_MCU` | 2 x LM74700-Q1 ideal diode (U210, U211) + NVMFS6H836NL (Q201, Q202), EN tied to ANODE, 100 nF VCAP, 100 nF 100 V in, 1 µF 100 V out (SNOSD17G 6.3, 10.1.1.2) | `5V_MCU`'s buck | before any domain switch (P-1); the hold-up leg keeps the MCU up after an LV loss | 02 |
+| MCU | `HOLDUP_MCU` | `HOLDUP_CM5` | TPS1H200A-Q1 (U208), 1.0 A (R219 2.0k) | U211 (ideal diode) | on only while the MCU holds `HOLDUP_EN` (PC1, R220 100k pull-down) | 02 |
 | MCU | `12V_AUX` | `LV_PROT` | LMR36015-Q1 (U105), 400 kHz, 22 µH (SRP6060FA-220M), 100k/9.09k, 3 x 10 µF 50 V | U606 (inverter enables), `GSS_PWR` | 12.0 V, in dropout below about 12.5 V in; TI's 12 V row (SNVSAY8D Table 3) with 22 µH for its 27 µH: 0.89 A ripple at 34.2 V | 01 |
 | MCU | `GSS_PWR` | `12V_AUX` | TPS1H200A-Q1 (U104), 0.5 A (R123 4.02k) | the ground speed sensor (IF-69) | on by default (IN pulled to `3V3_MCU`), DIAG_EN low | 01 |
 | MCU | `5V_MCU` | `VIN_MCU` | LM61460-Q1 (U202), 400 kHz (R221 33.2k), 4.7 µH (L201 SRP1265A), 6 x 22 µF, 100k/24.9k, CFF 22 pF + RFF 1k, RBOOT 0R, BIAS from the output (SNVSB70F Table 10-2, 5 V/400 kHz) | `3V3_MCU`, CAN transceivers' 5 V, the watchdog, the sensor LDOs' reference, the debug hub and FT4232, the LED drivers | 6 A; EN/SYNC tied to VIN (P-2; 42 V abs max, 8.1); PGOOD `U202_PG` (10k to `3V3_MCU`) to the expander; ~0.8 A used today, ~1.3 A with step 4 | 02 |
@@ -1267,14 +1268,14 @@ controller (charger, cell balancing, ideal diode, boost) of the LTC3350 class do
 charge current is limited so start-up isn't a second peak on the LV budget. The MCU sees
 LV loss on `LV_SENSE` (and U101's `LV_FAULT`), asserts `CM5_SHUTDOWN_REQ` at once, and cuts
 the CM5 domain after the CM5 reports it has unmounted, or after 2 s; it can, because
-`VIN_MCU` is fed from the hold-up bus too (D202), so the MCU outlives the LV loss. The Orin gets no
+`VIN_MCU` is fed from the hold-up bus too (U211, ideal diode), so the MCU outlives the LV loss. The Orin gets no
 hold-up: its root is on NVMe with a journalling filesystem, and recordings live on the CM5.
 
 Drawn on `altium/08_CM5` (tq #519) from the LTC3350 data sheet (Rev. D): U806 LTC3350IUHF#W
 (AEC-Q100) replaces the D801 placeholder. The rail it makes is `HOLDUP_CM5`; `VIN_MCU`'s ORing
-(D201 from `LV_PROT`, D202 from `HOLDUP_CM5`, 02_Rails) is unchanged.
+(U210 from `LV_PROT`, U211 from `HOLDUP_MCU`, LM74700-Q1 ideal diodes, 02_Rails) is unchanged.
 
-The backup load: the CM5 domain's 17.5 W peak plus the MCU domain through D202 (`5V_MCU`, ~0.8 A
+The backup load: the CM5 domain's 17.5 W peak plus the MCU domain through U211 (`5V_MCU`, ~0.8 A
 at 5 V through its buck, 4.4 W), **PBACKUP = 22 W**, step-up efficiency η = 0.9.
 
 | Item | Data sheet equation (LTC3350 Rev. D) | Value |
@@ -1289,7 +1290,7 @@ at 5 V through its buck, 4.4 W), **PBACKUP = 22 W**, step-up efficiency η = 0.9
 | Frequency | fSW = 53.5 / RT(kΩ) MHz | RT R829 107k: 500 kHz; tON = VCAP / (VOUT fSW) = 5 / (34.2 x 0.5 MHz) = 292 ns, over the 85 ns minimum |
 | Inductor | L = (1 - VCAP/VIN(MAX)) VCAP / (0.25 ICHG(MAX) fSW) (VIN(MAX) ≥ 2 VCAP) | (1 - 5/34.2) x 5 / (0.25 x 8 A x 500 kHz) = 4.27 µH: L802 4.7 µH SRP1265A-4R7M, Isat 28 A over 1.8 x 8 A; ripple 1.82 A at 34.2 V |
 | Power-fail | VIN = (1 + RPF1/RPF2) x 1.17 V, + 30 mV hysteresis | R827/R828 634k/100k: backup below **8.59 V** falling, 8.81 V rising (under the 9 V minimum, over U101's 8.0 V UVLO) |
-| Backup output | VOUT = (1 + RFBO1/RFBO2) x 1.2 V; RFBO1 CFBO1 = 1 / (2π x 2 kHz) | R832/R833 442k/90.9k: **7.03 V**; C839 180 pF. 7 V keeps both LM61460-Q1s, U804 and `VIN_MCU` (through D202, ~6.5 V) in regulation |
+| Backup output | VOUT = (1 + RFBO1/RFBO2) x 1.2 V; RFBO1 CFBO1 = 1 / (2π x 2 kHz) | R832/R833 442k/90.9k: **7.03 V**; C839 180 pF. 7 V keeps both LM61460-Q1s, U804 and `VIN_MCU` (through U211, ~7.0 V) in regulation |
 | Compensation | VC 8.2-10 nF when backing up below 8 V; 1k-3k in series at low VOUT | C838 10 nF + R831 1.00k; tune at bring-up |
 | CCAP | (1 / (8 CCAP fSW) + RESR) ≤ n RSC / 5 | with the TVA1840's 13 mΩ: ≤ 5.2 mΩ, so ≥ 1 / (8 x 500 kHz x (5.2 - 0.5) mΩ) = 53 µF effective (RESR ~0.5 mΩ for the ceramics in parallel). 4 x 22 µF (~50 µF at 5 V) falls short: **C848-C851, C857, C858 6 x 22 µF 10 V X7R 1210** (~75 µF at 5 V: 3.3 + 0.5 = 3.8 mΩ, good for cells down to 9.6 mΩ) |
 | COUT | 100 µF of bulk per 2 A of backup current, plus ceramics | C843/C844 10 µF 50 V + C845 100 nF at the switch (`HU_VOUTSN`). Bulk (tq #522): **C856 Chemi-Con HHXE630GRA151MJH0G**, 150 µF 63 V conductive-polymer hybrid, ESR 16 mΩ max (20 °C, 100 kHz), 4.1 A rms ripple at 125 °C, 10 x 16.5 mm SMD (JH0), terminal G (vibration-resistant), -55 to +135 °C, AEC-Q200 compliant (HXE catalog E1001Z). 63 V over the 34.2 V clamp (1.8x); 150 µF against 100 µF per 2 A for the 3.1 A backup current; the boost's output ripple (about 3.1 A x √(D/(1-D)) = 4.3 A rms at D = 0.66, shared with C843/C844, for the ≤ 2 s of a backup) inside its 4.1 A. Footprint `CAPAE1030X1700N_CHEMICON_JH0G` (tq #540): IPC-7351B N from the HXE outline (C 11.0, P 4.2, W 1.0-1.3, A/B 10.3 mm): lands 4.3 x 1.2 mm at 7.9 mm. The catalog prints no land pattern and no size for terminal G's dummy (vibration) terminals, so these lands solder the two leads only; widen them to Chemi-Con's terminal-G land drawing before layout |
@@ -1303,7 +1304,7 @@ at 5 V through its buck, 4.4 W), **PBACKUP = 22 W**, step-up efficiency η = 0.9
 
 **GLVMS off: EV.8.9.2a (accepted interpretation, user, tq #558).** EV.8.9.2a asks the GLVMS
 to remove power from all GLV circuits. With the GLVMS open the LTC3350 boosts `HOLDUP_CM5`
-and, through U208 and D202, `VIN_MCU`, for the unmount (about 1 s; the MCU stops it at 2 s).
+and, through U208 and U211, `VIN_MCU`, for the unmount (about 1 s; the MCU stops it at 2 s).
 The user's decision: this is acceptable because the held-up part is inside the board, powers
 no GLV circuit outside it and enables nothing. Scrutineers may test it; the bench test to show
 them: run the board on a GLV supply through a switch, with the four inverter enables, the DV
@@ -1318,7 +1319,7 @@ Paths checked, from the held-up rails (`HOLDUP_CM5`, `HOLDUP_MCU`, `VIN_MCU`, `5
 | Path | Why nothing is powered |
 |---|---|
 | `HOLDUP_CM5` to `LV_HU`/`LV_PROT` | Q801 is the LTC3350's input ideal diode (fast-off 30 mV, and off at PFI) |
-| `VIN_MCU` to `LV_PROT` | D201 reverse-biased |
+| `VIN_MCU` to `LV_PROT` | U210 blocks (ideal diode off) |
 | `LV_PROT` to `LV_IN`, `ACT_PWR` | U101's Q102 (ideal diode) and D104 block; nothing feeds `LV_PROT` |
 | BSPD island | fed only from `LV_IN` (`LV_BSPD`); its state buffers are Ioff, inputs only |
 | Safety outputs, DV relay coil, EBS, INV_EN, DSSI, buzzer, alert | the high sides' VS is `LV_PROT`, `12V_AUX` or `ACT_PWR`, all dead; the AHCT08 gates can drive IN pins but no supply is behind the switches |
@@ -1690,7 +1691,7 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 | `01_2_Power_Offboard` | B | eFuses for off-board loads: U102 `FRONT_PWR`, U103 `VN_PWR`, U104 `GSS_PWR` |
 | `01_3_Power_Feeds` | B | `ACT_PWR` (D104), U105 `12V_AUX` buck, `LV_BSPD` (F101, D105, R119, D106), U106 `LV_HU` and U107 `LV_ORIN` eFuses |
 | `02_Rails` | B | block sheet: three pages, the block's 7 ports to `00_Top` |
-| `02_1_Rails_MCU` | B | `VIN_MCU` OR-ing (D201, D202), U201 `5V_BSPD`, U203 `3V3_MCU`, U202 `5V_MCU` buck, U208 hold-up leg switch |
+| `02_1_Rails_MCU` | B | `VIN_MCU` OR-ing (U210, U211 LM74700-Q1), U201 `5V_BSPD`, U203 `3V3_MCU`, U202 `5V_MCU` buck, U208 hold-up leg switch |
 | `02_2_Rails_Sensor_Net` | B | U204/U205 sensor supply trackers, U209 `LV_NET` eFuse, U206 `3V3_NET` buck |
 | `02_3_Rails_CM5` | B | U207 `5V_CM5` buck (output capacitors on a second row) |
 | `03_BSPD` | B | block sheet: three pages; harnesses `BSPD_THR` (VTH_I, VTH_P, VMID, VTH_HI, VTH_LO: 03_3 to 03_1), `BSPD_CMP` (I_HIGH, P_HIGH, SOK_RAW: all three pages), `BSPD_TMR` (TIMER, PRE_N, SOK_FILT: 03_1 and 03_2), single link `BSPD_TRIP` (03_2 drives, 03_3 reads); the block's 9 ports to `00_Top` |
