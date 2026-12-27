@@ -591,8 +591,8 @@ both. Requirements on the part: AEC-Q100, CRC on the SPI frame (or firmware read
 simultaneous sampling of signal and supply or the sensor supply as the reference (ratiometric,
 R-5), ≥ 1 kHz per channel, 16 bits. Candidates to check: ADS131M0x-Q1*, ADS1118-Q1*/ADS1018-Q1*.
 
-**Pins freed:** PA0-PA6, PF3-PF5, PF11-PF14 (14); SPI5 + 3 CS take PF6-PF9 and 2 of the freed.
-Net about 12 MCU pins back. Use: restore section 0's slow moves that cost interrupts (power-good
+**Pins freed:** PA0, PA2-PA6, PF3-PF5, PF11-PF14 (13; PA1 is `ETH_REF_CLK`); SPI5 + CS A take PF6-PF9 (the old spares, now on ADC C), CS B and C take 2 of the freed.
+Net 11 MCU pins back. Use: restore section 0's slow moves that cost interrupts (power-good
 lines back on EXTI pins), give the switch its own SPI again if wanted, and the spare header.
 The SDC senses stay on the internal ADC (independent of the SPI ADCs, read-only, P-13).
 Section 10's `ADC_APPS2` move (PA1 -> PA6) is void.
