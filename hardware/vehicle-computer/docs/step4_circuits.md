@@ -528,6 +528,52 @@ the lid off); MCU/computer/safety LEDs in one labelled row on the enclosure-faci
 light pipes, decided with the enclosure. **Pages:** new **02_5_Status_LEDs** (driver, MCU,
 computer and safety LEDs), the rest on each circuit's own page. **MCU pins:** none.
 
+## 10. MCU Ethernet: RMII to the switch's port 6 (user, 2026-12-27)
+
+**Purpose.** The H723's 10/100 MAC on the vehicle network: PTP (IEEE 1588) time shared with
+the switch, Orin, CM5 and LIDAR, so MCU events (pedals, SDC, faults, the fault log) carry the
+same time base; MCU telemetry to the CM5 logger; firmware update path. P-7 still holds:
+Ethernet is a request channel with counter/CRC/timeout, never a reset/boot/debug path; P-14:
+losing the network domain never affects manual driving.
+
+**Link.** RMII, 50 MHz reference from the switch (KSZ9477 port 6 in RMII mode, REFCLKO6*), MCU
+MAC to switch port 6 MAC-to-MAC (no PHY, no magnetics). No MDIO: the switch stays managed on SPI.
+Crossing (P-10): TX_EN/TXD0/TXD1 through an SN74LVC125A-Q1* on `3V3_NET` (switch side), REF_CLK/
+CRS_DV/RXD0/RXD1 through an SN74LVC125A-Q1* on `3V3_MCU` (MCU side), OE tied on, Ioff both;
+22R series at each driver. Layout: 50 Ω single-ended, matched ±5 mm, MCU and switch close.
+`ETH_PPS_OUT` to a test point and an LED (PTP check).
+
+**Pins** (DS13313 Table 8, AF11, read 2026-12-27; on top of section 0's allocation):
+
+| Pin | Was (after section 0) | Becomes |
+|---|---|---|
+| PA1 | `ADC_APPS2` | `ETH_REF_CLK` |
+| PA6 | `HS_CS_1` | `ADC_APPS2` (ADC12_INP3, still on ADC1 and ADC2) |
+| PA7 | `HS_CS_2` | `ETH_CRS_DV` |
+| PC4 | spare | `ETH_RXD0` |
+| PC5 | `HS_CS_4` | `ETH_RXD1` |
+| PB11 | `MCU_CONSOLE_RX` | `ETH_TX_EN` |
+| PD9 | `EBS_VALVE_1` | `MCU_CONSOLE_RX` (USART3_RX, AF7) |
+| PB1 | `HS_CS_3` | `EBS_VALVE_1` (plain GPIO, safety output stays on an MCU pin, P-4) |
+| PG13 | `NET_SPI_SCK` | `ETH_TXD0` |
+| PG12 | `NET_SPI_MISO` | `ETH_TXD1` |
+| PG14 | `NET_SPI_MOSI` | `ADC_EXT_CS_N` (external ADC, below) |
+| PG15 | `NET_SPI_CS` | unchanged: the switch moves onto SPI4 (the expander bus) with its own CS |
+| PB0 | spare | `ORIN_ATTN` (EXTI0), moved off PC14 |
+| PC14/PC15 | `ORIN_ATTN` / spare | LSE 32.768 kHz crystal + RTC (VBAT backup, extras item 2) |
+| PG8 | spare | `ETH_PPS_OUT` (to TP/LED; drop if a spare pin is needed) |
+
+**Consequences.**
+- `HS_CS_1-4` (the TPS4H160 current-sense outputs) move to an external AEC SPI ADC* on SPI4
+  (CS PG14), which also takes the board temperature sensors and the other current-sense
+  outputs (extras items 3, 4). They are diagnostics, not Tier-1 (P-9 unaffected).
+- The switch's SPI joins SPI4: its existing level-shift/Ioff parts (U1005-U1007) stay; its SDO
+  buffer must be tri-stated while its CS is high so it cannot fight the expanders on MISO*.
+  Firmware sets SPI4's mode/speed per device (switch up to its max, expanders 10 MHz).
+- Spare MCU pins after this: none (PG8 if PPS is dropped). The spare-pin header (extras item
+  10) takes expander pins and the spare ADC inputs.
+- Verify the whole map in STM32CubeMX before drawing, as section 0 says.
+
 ## Open questions (with a recommendation each)
 
 1. **J1218 VBUS rating** (TE 2340901-1: 1.5 A a contact vs 5 A family figure). Recommend: get
@@ -573,5 +619,6 @@ computer and safety LEDs), the rest on each circuit's own page. **MCU pins:** no
   The Decisions log's PG5-PG8, PC8/PC9/PC12, PD0, PG9/PG10, PF10, PE11 assignments move.
 - **#576 "dedicated SPI":** only possible by moving `RTD_BUZZER`, `DV_ALERT_SOUND` and
   `LOWSIDE_1` off PE2/PE5/PE6 (every SPI peripheral's pins are taken today).
-- **PC14** was kept free for an optional LSE crystal (DESIGN The MCU); `ORIN_ATTN` takes it.
+- **PC14** stays the LSE crystal (user wants the RTC); `ORIN_ATTN` is on PB0 (section 10).
+- **MCU Ethernet** (section 10): DESIGN has the MAC unused and SPI6 for the switch; both change.
 - **Firmware:** `LV_FAULT` is asserted on PD power (U101 UV with `LV_IN` absent).
