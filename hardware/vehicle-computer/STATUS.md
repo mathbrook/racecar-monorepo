@@ -98,3 +98,7 @@ CAN driver. No answers yet.
 - 02_1: U202 -> LM61460-Q1, the 5V_CM5 design (43da06b). ERC 0 errors; netlist diff only the U202 section; baseline
   updated to work/after_u202.csv. Drawn with sch_draw_template (old section cleared first, unique ids kept).
   Artifact 1798398336-201f.
+- Running (background agents): part-choice verification (ADCs, FRAM, temp/humidity, LED driver, one-shot, LVC125,
+  KSZ9477 P6/P7, PoE magnetics, 24 V buck-boost, LSE crystal); library build of the settled step-4 parts (MCP23S17,
+  INA229-Q1, AXC4T774, LM2903B, TUSB4041I, FT4232HAQ, 93LC46B, TPS25730, LM74800, USB-C, PhotoMOS, TS3USB221A, LEDs,
+  tactile switch). Next: draw #576 expanders, then the rest block by block.
