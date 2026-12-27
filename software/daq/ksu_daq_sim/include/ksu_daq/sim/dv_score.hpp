@@ -17,6 +17,10 @@
 // pressed, and ended in Emergency. DO.1.1: the remote stop opening the shutdown circuit is
 // Emergency, never Finished.
 //
+// The start of every run but the inspection and the EBS test (DD.3.2.3, DD.3.2.4): the car
+// doesn't move until it has been Driving for 3 s, and it moves within 30 s of Go (go_pressed():
+// the plant says when). A car still at the end of the 30 s is a DNF.
+//
 // The inspection (DO.1.3) goes nowhere: Finished 25-30 s after Go, the steering swept both ways
 // and the drivetrain turning slowly while the car stays put (observe() gives it the steering
 // and the wheels).
@@ -53,6 +57,9 @@ struct DvScoreResult {
   int steer_crossings = 0;
   double wheel_speed_peak_ms = 0;
   double moved_m = 0;
+  // acceleration, skidpad, autocross: Driving, and Go, to the car starting to move
+  std::optional<double> driving_to_moving_s;
+  std::optional<double> go_to_moving_s;
   DvStatus final_status = DvStatus::kOff;
   std::vector<std::string> failures;
   bool passed() const { return failures.empty(); }
@@ -85,7 +92,17 @@ class DvScore {
   // (m/s at the tire), which the track and the VCU's status can't show
   void observe(double steer_deg, double wheel_speed_ms);
 
+  // The remote stop's Go was pressed at time t (step()'s clock). The last press before Driving
+  // counts; without one, Driving is the Go (DD.3.2.4)
+  void go_pressed(double t);
+
   static constexpr double kReadyWithinS = 60;     // DD.3.1.5
+  // The scorer sees Driving a status frame and a plant tick after the VCU's hold began, and it
+  // can't see the VCU's stack_drives edge, so a clean run can measure just under 3 s
+  static constexpr double kStatusLagS = 0.1;
+  static constexpr double kHoldS = 3;            // DD.3.2.3: no moving for this long in Driving
+  static constexpr double kStartWithinS = 30;     // DD.3.2.4: moving this soon after Go
+  static constexpr double kMovedM = 0.02;         // moved: this far from where Driving began
   static constexpr double kFinishedWithinS = 30;  // DD.2.1.3 b
   static constexpr double kStoppedBelow = 0.1;    // m/s
   // The inspection: Finished this long after Go (DO.1.3.2); the steering swept at least this far
@@ -100,6 +117,8 @@ class DvScore {
 
  private:
   void cross_lines(double t, double s_after);
+  bool timed_start() const;  // the start's rules (DD.3.2.3, DD.3.2.4) apply to this track
+  std::optional<double> go_time() const;
 
   const Track& track_;
   double half_length_, half_width_, wheel_half_track_;
@@ -115,6 +134,8 @@ class DvScore {
   double steer_deg_ = 0, wheel_speed_ms_ = 0;  // observe()
   int steer_side_ = 0;                         // the side the steering last swung past kSweepSide
   std::optional<double> go_t_, finished_t_, x0_, y0_;
+  // The start (DD.3.2.3, DD.3.2.4)
+  std::optional<double> go_press_t_, driving_t_, moving_t_, xd_, yd_;
   double settled_since_ = -1;
   DvStatus last_status_ = DvStatus::kOff;
   bool done_ = false;

@@ -102,7 +102,9 @@ car carries a driver and the Driverless System. What the sim has to cover:
     acting, not through a relay or logic (DT.1.1.1.b). A hardware requirement; the VCU
     can't meet it in software alone.
   - The car must not start moving until it has been in Driving for 3 s (DD.3.2.3), and a
-    run that hasn't started within 30 s of Go is a DNF (DD.3.2.4). Both are new in 2027.
+    run that hasn't started within 30 s of Go is a DNF (DD.3.2.4). Both are new in 2027. The
+    VCU holds the car for the 3 s (`stack_drives` stays off, the brakes held; the inspection
+    is exempt), and `dv_score` fails a run that moves early or starts over 30 s after Go.
 - **Braking:**
   - The DSB must pass a startup check (it builds pressure) before Ready, and is
     monitored after that (DT.3.1.3).
@@ -952,3 +954,28 @@ the walk's ends.
   which the changed approach exposed, rather than the speed profile or the follower's speed control.
   Nothing was tuned. With #532's plans fixed is clean (29.31 s, 6.7 deg against qp's 5.6), but the
   margin on the fixed split is still thinner than qp's.
+
+### 2026-12-26: the 3 s hold after Driving, the 30 s start (#511)
+
+- DD.3.2.3: the VCU holds the car for `DRIVING_HOLD_MS` (3 s) after Driving begins:
+  `DriverlessSystem::step` keeps `stack_drives` off (so `hold_brakes` stays on and the stack's
+  torque, steering and brake request are not used). The stack plans nothing to do about it: it
+  drives only on `stack_drives`, so it waits. The inspection is exempt (the wheels turn on
+  stands, the car stays put, DO.1.3.2's 25-30 s from Go is unchanged). Diagrams in
+  `firmware/vcu/docs/driverless.md` updated.
+- DD.3.2.4: scored, not enforced: a run that has not started 30 s after Go is a DNF. `dv_score`
+  (acceleration, skidpad, autocross; the EBS test and the inspection aren't scored on it) fails
+  a car that moves under 3 s into Driving, or starts over 30 s after Go (`go_pressed()`, called
+  where the plant presses Go), and ends a run that is still standing 30 s after Go.
+- Every regression command passes with `--fast --private`: the five missions `--check`, mapped
+  autocross, `remote-stop`, `stack-silent`, acceleration `--smoke`.
+
+### 2026-12-26: no manual step in the start (#513)
+
+- DT.1.1.4 (DSMS on: nobody in the car, the DSO may activate the TS, no other manual step):
+  the VCU's start was already compliant. In Driverless Mode `try_ts_enabled` returns only the
+  accepted Go, so the RTD button and the brake pedal do nothing. A new test starts a run with the
+  pedals untouched and the RTD button never pressed (`[DT.1.1.4]`, `test_vcu.cpp`).
+- The sim's plant was not: until ready to drive it sent the VCU a held brake pedal, a driver's
+  RTD step. A driverless run now sends none. The start sequence's diagrams
+  (`firmware/vcu/docs/driverless.md`) are as before: the TS button and Go are the only steps.

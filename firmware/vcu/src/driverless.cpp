@@ -153,8 +153,12 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
   out.status = current;
   out.close_relay = relay;
   out.ready_to_drive = ready_to_drive;
+  // DD.3.2.3: not moving for the first DRIVING_HOLD_MS of Driving. The stack
+  // isn't let drive, so the VCU holds the brakes (hold_brakes, below)
+  const bool held = locked != Mission::INSPECTION &&
+                    now_ms - driving_since_ms < DRIVING_HOLD_MS;
   out.stack_drives = current == Status::DRIVING && relay && !finishing &&
-                     in.vehicle_ready;
+                     in.vehicle_ready && !held;
   out.hold_brakes =
       in.dsms_on && driverless(in.mission) && !relay_opened && !out.stack_drives;
 
