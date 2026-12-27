@@ -41,6 +41,7 @@
 #include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/lockstep.hpp"
 #include "ksu/autonomy/v1/supervisor.pb.h"
+#include "foxglove/PoseInFrame.pb.h"
 #include "ksu_can.hpp"  // the CAN codec (protocols/can)
 
 #include <foxglove/channel.hpp>
@@ -153,6 +154,8 @@ struct Options {
   bool lockstep = false;
   std::vector<std::string> clock_members;
   double clock_timeout_s = 10;
+  // With --clock: the car's true pose on sim/truth/pose, every 10 ms, for a renderer (Gazebo's OS1)
+  bool truth_pose = false;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -206,6 +209,9 @@ void usage(const char* program, std::ostream& out) {
       << "                            clock on the stack's transport (--run, --connect, --listen, --no-scout)\n"
       << "      --clock-timeout SEC   a member that hasn't answered a tick in SEC is dropped (default 10); one\n"
       << "                            that exits leaves at once\n"
+      << "      --truth-pose          with --clock: the car's true pose on sim/truth/pose (foxglove.PoseInFrame) every\n"
+      << "                            10 ms, counted on the clock's ticks, for a renderer (sim/gazebo's OS1). Never\n"
+      << "                            for the stack\n"
       << "      --state-noise FILE    add the VectorNav's and the wheel speeds' noise and bias, the numbers from\n"
       << "                            FILE (sensors/state_sensors.toml); without it they go out exact\n"
       << "      --go-button N         (default 0)   --stop-button N (default 2): the remote stop\n"
@@ -230,7 +236,7 @@ bool parse(const char* text, T& out) {
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
             Host, LapsOpt, MissionLaps, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, RunOpt, ConnectOpt, ListenOpt, NoScoutOpt,
-            FaultOpt, StackPid, StateNoise, TireScale, ClockOpt, ClockTimeout };
+            FaultOpt, StackPid, StateNoise, TireScale, ClockOpt, ClockTimeout, TruthPose };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -271,6 +277,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"state-noise", required_argument, nullptr, StateNoise},
     {"clock", required_argument, nullptr, ClockOpt},
     {"clock-timeout", required_argument, nullptr, ClockTimeout},
+    {"truth-pose", no_argument, nullptr, TruthPose},
     {"go-button", required_argument, nullptr, GoButton},
     {"stop-button", required_argument, nullptr, StopButton},
     {"help", no_argument, nullptr, 'h'},
@@ -351,6 +358,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         break;
       }
       case ClockTimeout: ok = parse(optarg, o.clock_timeout_s) && o.clock_timeout_s > 0; break;
+      case TruthPose: o.truth_pose = true; break;
       case GoButton: ok = parse(optarg, o.go_button); break;
       case StopButton: ok = parse(optarg, o.stop_button); break;
       case 'p': ok = parse(optarg, o.port); break;
@@ -1044,6 +1052,16 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
+  // --truth-pose: the car's true pose, for the sim's renderer (sim/gazebo), counted on the clock's ticks
+  std::unique_ptr<ksu_autonomy::Publisher> truth_pose;
+  uint64_t truth_poses = 0;
+  if (o.truth_pose) {
+    if (!sim_clock) {
+      spdlog::critical("--truth-pose is for --clock: a renderer steps on the sim's clock");
+      return 1;
+    }
+    truth_pose = std::make_unique<ksu_autonomy::Publisher>(*stack_session);
+  }
   if (o.mission) {
     std::string sensors_error;
     if (const auto configs = ksu_daq::sim::load_cone_sensors(o.sensors, sensors_error)) {
@@ -1160,6 +1178,9 @@ int main(int argc, char** argv) {
   }
   const auto own_sent = [&] {
     ksu_autonomy::lockstep::FrameCounts sent;
+    if (truth_poses > 0) {
+      sent["sim/truth/pose"] = truth_poses;  // not a bus: the poses a renderer waits for
+    }
     sent[can_out.inv().interface()] += can_out.inv().sent();
     sent[can_out.daq().interface()] += can_out.daq().sent();
     for (const auto* out : {vcu_inputs.get(), dash.get()}) {
@@ -1625,6 +1646,21 @@ int main(int argc, char** argv) {
                    !o.torque_from_gamepad && !driver && vcu_frames.load() == 0 ? "; no torque command from a VCU yet" : "",
                    late > 0 ? fmt::format("; {} times behind", late) : "",
                    can_out.failed() > 0 ? fmt::format("; {} frames not sent", can_out.failed()) : "");
+    }
+    // The true pose every 10 ms, before the tick it belongs to: a renderer waits for it by its count
+    if (truth_pose && tick % 10 == 0) {
+      const uint64_t t = sim_epoch_ns + tick * uint64_t(kTickNs);
+      foxglove::PoseInFrame p;
+      p.mutable_timestamp()->set_seconds(int64_t(t / 1'000'000'000));
+      p.mutable_timestamp()->set_nanos(int32_t(t % 1'000'000'000));
+      p.set_frame_id("map");
+      p.mutable_pose()->mutable_position()->set_x(x[size_t(s->X)]);
+      p.mutable_pose()->mutable_position()->set_y(x[size_t(s->Y)]);
+      const double psi = x[size_t(s->psi)];
+      p.mutable_pose()->mutable_orientation()->set_z(std::sin(psi / 2));
+      p.mutable_pose()->mutable_orientation()->set_w(std::cos(psi / 2));
+      truth_pose->publish("sim/truth/pose", p);
+      ++truth_poses;
     }
     // Lockstep: the members' turn at this tick, with every frame the plant has sent
     if (sim_clock) {

@@ -108,11 +108,18 @@ class Subscriber {
   // only the newest per topic: a late camera frame is worth less than the next one.
   std::vector<Envelope> receive_latest(std::chrono::milliseconds timeout);
 
+  // How many messages have arrived on a topic in all, those since dropped from the queue too; and a
+  // wait, up to the timeout, until n have (whether they have). In lockstep a reader waits for the messages
+  // the clock's counts say were sent before the step (lockstep.hpp), whatever link they came by.
+  uint64_t received(const std::string& topic) const;
+  bool wait_received(const std::string& topic, uint64_t n, std::chrono::milliseconds timeout);
+
  private:
   struct Queue {
     std::mutex mutex;
     std::condition_variable ready;
-    std::deque<Envelope> messages;  // short: past a hundred the oldest goes
+    std::deque<Envelope> messages;             // short: past a hundred the oldest goes
+    std::map<std::string, uint64_t> received;  // every message queued on each topic, ever
   };
   std::optional<Envelope> receive_now();  // without waiting
 

@@ -18,11 +18,12 @@
 namespace {
 
 constexpr const char* kUsage =
-    R"(Usage: ksu_autonomy_record -o FILE [--topic T...] [--count N] [--for SEC] [--sim-clock] [--run NAME]
-                            [--connect LOC] [--listen LOC] [--no-scout]
+    R"(Usage: ksu_autonomy_record -o FILE [--topic T...] [--exclude T...] [--count N] [--for SEC] [--sim-clock]
+                            [--run NAME] [--connect LOC] [--listen LOC] [--no-scout]
 
   -o, --out FILE  the MCAP file to write
-  --topic T      only these topics; repeat for more (default: all)
+  --topic T       only these topics; repeat for more (default: all)
+  --exclude T     not these topics (nor what's under them); repeat for more (a LiDAR's points: 13 MB/s)
   --count N       stop after N messages
   --for SEC       stop after SEC seconds
   --sim-clock     stamp with the sim's clock (ksu/<run>/clock, in lockstep), not the wall clock
@@ -33,6 +34,7 @@ constexpr const char* kUsage =
 int main(int argc, char** argv) {
   using namespace ksu_autonomy;
   std::vector<std::string> topics;
+  std::vector<std::string> exclude{"clock"};  // the sim's clock isn't recorded
   SessionOptions options;
   std::string out;
   double count = 0, duration = 0;
@@ -44,7 +46,7 @@ int main(int argc, char** argv) {
     for (auto& a : argv2) {
       if (std::string(a) == "-o") a = out_flag.data();
     }
-    Args args(static_cast<int>(argv2.size()), argv2.data(), {"out", "topic", "count", "for"},
+    Args args(static_cast<int>(argv2.size()), argv2.data(), {"out", "topic", "exclude", "count", "for"},
               {"help", "sim-clock"});
     if (args.has("help")) {
       std::cerr << kUsage << kSessionUsage;
@@ -52,6 +54,10 @@ int main(int argc, char** argv) {
     }
     options = session_options(args);
     topics = args.all("topic");
+    for (const auto& t : args.all("exclude")) {
+      validate_topic(t);
+      exclude.push_back(t);
+    }
     out = args.get("out");
     count = args.get_number("count", 0);
     duration = args.get_number("for", 0);
@@ -66,8 +72,8 @@ int main(int argc, char** argv) {
 
   install_stop_handlers();
   Session session(options);
-  Alive alive(session, "recorder");                   // ksu/<run>/@alive/recorder
-  Subscriber subscriber(session, topics, {"clock"});  // the sim's clock isn't recorded
+  Alive alive(session, "recorder");  // ksu/<run>/@alive/recorder
+  Subscriber subscriber(session, topics, exclude);
   McapRecorder recorder(out, {{"prefix", session.prefix()}});
   std::optional<lockstep::Follower> clock;
   if (sim_clock) {

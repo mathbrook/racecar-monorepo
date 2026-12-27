@@ -1,7 +1,7 @@
 # The autonomy stack. The build runs the unit tests and the smoke test (the stack's
 # heartbeats recorded, replayed and recorded again, the two recordings the same).
 { lib, stdenv, cmake, pkg-config, protobuf, zenoh-c, zenoh-cpp, spdlog, gtest, lz4, zstd, mcap-cpp, mcap-cli, jq
-, eigen, kalman
+, eigen, kalman, pcl
 , nlohmann_json, tomlplusplus, ksu_can_codec
 , protos, daq, devices, revision ? "unknown" }:
 
@@ -21,7 +21,7 @@ stdenv.mkDerivation {
   };
 
   nativeBuildInputs = [ cmake pkg-config protobuf mcap-cli jq ];
-  buildInputs = [ protobuf zenoh-c zenoh-cpp spdlog gtest lz4 zstd mcap-cpp nlohmann_json tomlplusplus eigen kalman ];
+  buildInputs = [ protobuf zenoh-c zenoh-cpp spdlog gtest lz4 zstd mcap-cpp nlohmann_json tomlplusplus eigen kalman pcl ];
 
   cmakeFlags = [
     "-DKSU_AUTONOMY_PROTO_DIR=${protos}"

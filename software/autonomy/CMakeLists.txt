@@ -121,8 +121,23 @@ target_link_libraries(ksu_autonomy_graph_lib PUBLIC nlohmann_json::nlohmann_json
 add_executable(ksu_autonomy_graph apps/graph.cpp)
 target_link_libraries(ksu_autonomy_graph PRIVATE ksu_autonomy_core ksu_autonomy_msgs ksu_autonomy_graph_lib)
 
+# Cones in the LiDAR's scans (sim/AUTONOMY.md step 4): PCL's RANSAC ground and Euclidean clusters
+find_package(PCL REQUIRED COMPONENTS common search kdtree sample_consensus segmentation)
+add_library(ksu_autonomy_lidar STATIC src/lidar_cones.cpp)
+target_include_directories(ksu_autonomy_lidar PUBLIC include)
+target_include_directories(ksu_autonomy_lidar SYSTEM PRIVATE ${PCL_INCLUDE_DIRS})
+target_link_libraries(ksu_autonomy_lidar PRIVATE ${PCL_LIBRARIES})
+
+add_executable(ksu_autonomy_lidar_cones apps/lidar_cones.cpp)
+target_link_libraries(ksu_autonomy_lidar_cones PRIVATE ksu_autonomy_core ksu_autonomy_msgs ksu_autonomy_lidar)
+
+# The sim's side: Gazebo's OS1 (sim/gazebo) on the transport, posed from the plant on the sim's clock
+add_executable(ksu_autonomy_gz_lidar apps/gz_lidar.cpp)
+target_link_libraries(ksu_autonomy_gz_lidar PRIVATE ksu_autonomy_core ksu_autonomy_msgs tomlplusplus::tomlplusplus)
+
 install(TARGETS ksu_autonomy ksu_autonomy_record ksu_autonomy_replay ksu_autonomy_driver ksu_autonomy_clock_pipe
-        ksu_autonomy_graph)
+        ksu_autonomy_graph
+        ksu_autonomy_lidar_cones ksu_autonomy_gz_lidar)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -162,6 +177,12 @@ if(BUILD_TESTING)
   add_executable(state_estimator_test tests/state_estimator_test.cpp)
   target_link_libraries(state_estimator_test PRIVATE ksu_autonomy_estimator GTest::gtest_main)
   gtest_discover_tests(state_estimator_test)
+
+  # The detector on a scan Gazebo rendered (tests/data), against where the cones are
+  add_executable(lidar_cones_test tests/lidar_cones_test.cpp)
+  target_link_libraries(lidar_cones_test PRIVATE ksu_autonomy_lidar nlohmann_json::nlohmann_json GTest::gtest_main)
+  target_compile_definitions(lidar_cones_test PRIVATE KSU_AUTONOMY_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+  gtest_discover_tests(lidar_cones_test)
 
   add_executable(mapping_test tests/mapping_test.cpp)
   target_link_libraries(mapping_test PRIVATE ksu_autonomy_mapping GTest::gtest_main)
