@@ -135,12 +135,26 @@ def page(key, new, src):
     fix = lambda it: dict(it, scope=s)
     dl = [fix(x) for x in ops["delete"] if x["object_type"] != "eWire"]
     mv = [fix(x) for x in ops["move"] if x["object_type"] != "eWire"]
-    for i in range(0, len(dl), 200):
-        r = call("obj_delete", {"items": dl[i:i + 200]}, 1200)
-        print("del", r.get("operations_processed"), r.get("total_deleted"))
-    for i in range(0, len(mv), 200):
-        r = call("obj_modify", {"items": mv[i:i + 200]}, 1200)
-        print("mov", r.get("operations_processed"), r.get("total_matched"))
+    def batch(tool, items, key):
+        # Retry a batch Altium did not answer; stop if any item matched nothing. A retry after a
+        # partial apply would see already-done items as unmatched, so retries go item by item.
+        for i in range(0, len(items), 200):
+            b = items[i:i + 200]
+            for t in range(3):
+                r = call(tool, {"items": b}, 1200)
+                if r and r.get("operations_processed") is not None:
+                    break
+                print(tool, "no reply, retry", t + 1)
+            else:
+                sys.exit(f"{tool}: no reply for batch {i}")
+            res = r.get("results") or r.get("items") or []
+            miss = [x for x, y in zip(b, res) if not (y.get(key) or y.get("matched") or y.get("deleted"))]
+            print(tool, r.get("operations_processed"), r.get(key), "unmatched", len(miss))
+            if miss:
+                json.dump(miss, open(w(f"unmatched_{key}.json"), "w"), indent=1)
+                sys.exit(f"{tool}: {len(miss)} items matched nothing (work/unmatched_{key}.json)")
+    batch("obj_delete", dl, "total_deleted")
+    batch("obj_modify", mv, "total_matched")
     segs = []
     for x in ops["move"]:
         if x["object_type"] == "eWire":

@@ -1,0 +1,6 @@
+{"group":"CAN (new)","before":"CM5 block (cleanups)","sha":"65dffd5","tag":"CAN","pages":[
+ ["07_CAN","Block sheet",["Four page symbols. CAN_STB is one block port wired to the ACC, INV and FRONT pages; DAQ_VSUP runs from 07_3 (the LDO) to 07_4 (U704's VSUP).","The block keeps its single ports to 00_Top until 00_Top is re-flowed."]],
+ ["07_1_CAN_ACC","ACC bus (U701)",["TCAN1044AV-Q1, common-mode choke, split termination behind the DIP switch, ESD."]],
+ ["07_2_CAN_INV","INV bus (U702)",["Same as ACC."]],
+ ["07_3_CAN_FRONT_DAQ_Supply","FRONT bus (U703), DAQ_VSUP LDO",["U703 without a choke; TPS7B4253-Q1 U705 makes DAQ_VSUP from LV_PROT."]],
+ ["07_4_CAN_DAQ_Controller","DAQ bus controller (U704)",["TCAN4550-Q1 on SPI2 with its 40 MHz crystal, termination and ESD."]]]}

@@ -9,8 +9,8 @@ Running log; HANDOFF.md has the method and the laptop session's state.
 | 03_BSPD | done: 3 pages + block | 9ede74c |
 | 05_MCU_Analog | done: 6 pages + block | 1dc0ef5 |
 | 06_Safety_Outputs | done: 6 pages + block | e3aa23b |
-| 07_CAN | running (run_block.py 07) | |
-| 10_Ethernet | planned: work/10, plans/*_10.json (MDI harness per port) | |
+| 07_CAN | done: 4 pages + block (DAQ_VSUP ports set unspecified: power pins) | 65dffd5 |
+| 10_Ethernet | first run failed the netlist check (reflow.py page carried on past batches with no reply); live project restored to 65dffd5, bad pages in scratchpad/bad10. Redo with the new rules | |
 | 11_GMSL2 | planned: work/11 (power-port stubs for 1V8/1V2_GMSL) | |
 | 00_Top | next: block single ports -> interface harnesses | |
 
@@ -31,3 +31,25 @@ retry `tq done 587 --sha 3437131`, same for 585.
 Outline D; 1 oz outer + stitched pours; 100-ohm pairs on L3; IMD/precharge/AIRs in the
 accumulator; wheel speed from inverters + GSS; corner sensors on two DAQ nodes; cooling on a
 CAN driver. No answers yet.
+
+## Step 4 research (datasheets, 2026-12-27)
+
+- USB2514B (DS00001692C): no AEC part; USB2514BT-I/M2 -40..85 C, SQFN-36 6x6. 3.3 V only (CRFILT,
+  PLLFILT 0.1 uF), 24 MHz xtal, RBIAS 12.0k 1%, CFG_SEL[1:0]=00 self-powered default with no
+  EEPROM, RESET_N low >= 1 us after supplies, ~45 mA HS.
+- FT4232H: FTDI PDFs blocked (403); FT4232HA reportedly AEC grade 2. Re-check before drawing.
+- PD sink: TPS25730 (standalone, ADCIN straps for 20 V, S pkg drives external N-FET, no AEC
+  found); CYPD3177 (divider-set 20 V, PFET, -40..105 C); STUSB4500 (NVM PDOs, PMOS);
+  TPS25763-Q1 is AEC-Q100 but DRP, not sink-only.
+- LM74700-Q1: ideal diode, 65 V abs, 80 uA Iq, ext N-FET, reverse off < 0.75 us.
+- TC2050-IDC-NL pad geometry: not in Tag-Connect's PDF (keep-out 0.02" around pads).
+
+## Conventions adopted 2026-12-27 (user; refs VCU rev5, ACU, OXOS ES-10074 source in hardware/refs, untracked)
+
+- Every power-carrying net is a power port on each sheet that uses it: never a sheet port, entry or
+  harness member (DAQ_VSUP, LV_IN, ACT_IN, FRONT_PWR, VN_PWR, LIDAR_PWR, POC_CAM0/1, BSPD_SENS_5V,
+  USB_TELEMETRY_VBUS, VTERM_GMSL, GMSL_CAP_VDD, ...). SDC_* stays as sheet ports (user, 2026-12-27): the shutdown loop is a signal path here.
+- Harness connectors sit at the circuit (OXOS), not in a stub column at the page edge. 03-07 get
+  reworked after 00_Top; new pages are drawn this way.
+- Port cross-references on every sheet port; 00_Top a left-to-right block diagram.
+- reflow.py page must stop on any batch with no reply or any unmatched move (10's failure).

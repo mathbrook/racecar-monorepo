@@ -1,8 +1,49 @@
-{"pages":{
- "ds":{"file":"11_1_GMSL2_Deserializer.SchDoc","title":"MAX9296A deserializer (U1103)","x":12300,"top":10300},
- "pc":{"file":"11_2_GMSL2_Decoupling_PoC.SchDoc","title":"Deserializer decoupling, PoC switches","x":13600,"top":10300},
- "sp":{"file":"11_3_GMSL2_Supplies.SchDoc","title":"1V2_GMSL buck, 1V8_GMSL LDO","x":1000,"top":5200}},
- "rails":["1V8_GMSL","1V2_GMSL"],
- "power":{"ds":["1V8_GMSL","1V2_GMSL"],"sp":["1V8_GMSL","1V2_GMSL"],"pc":["1V2_GMSL"]},
- "single":["VTERM_GMSL","GMSL_CAP_VDD"],
- "order":["ds","pc","sp"]}
+{
+ "pages": {
+  "ds": {
+   "file": "11_1_GMSL2_Deserializer.SchDoc",
+   "title": "MAX9296A deserializer (U1103)",
+   "x": 12300,
+   "top": 10300
+  },
+  "pc": {
+   "file": "11_2_GMSL2_Decoupling_PoC.SchDoc",
+   "title": "Deserializer decoupling, PoC switches",
+   "x": 13600,
+   "top": 10300
+  },
+  "sp": {
+   "file": "11_3_GMSL2_Supplies.SchDoc",
+   "title": "1V2_GMSL buck, 1V8_GMSL LDO",
+   "x": 1000,
+   "top": 5200
+  }
+ },
+ "rails": [
+  "1V8_GMSL",
+  "1V2_GMSL"
+ ],
+ "power": {
+  "ds": [
+   "1V8_GMSL",
+   "1V2_GMSL",
+   "VTERM_GMSL",
+   "GMSL_CAP_VDD"
+  ],
+  "sp": [
+   "1V8_GMSL",
+   "1V2_GMSL"
+  ],
+  "pc": [
+   "1V2_GMSL",
+   "VTERM_GMSL",
+   "GMSL_CAP_VDD"
+  ]
+ },
+ "single": [],
+ "order": [
+  "ds",
+  "pc",
+  "sp"
+ ]
+}
