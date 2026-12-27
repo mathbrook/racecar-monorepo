@@ -254,7 +254,7 @@ the parts the firmware owns). "DV" is the FSAE Driverless Supplement 2026 as
 | R-30 | A GMSL2 camera input for a ZED X class stereo camera, into the Orin's CSI. | Decided; `sim/AUTONOMY.md` "Sensors" |
 | R-31 | An Ouster OS1 (64 or 128 channel) on Ethernet: power and a gigabit port. | `sim/AUTONOMY.md` "Sensors" |
 | R-32 | The telemetry link is a Ubiquiti Bullet AC on the vehicle network (gigabit Ethernet, 24 V passive PoE from this board): the Foxglove/telemetry stack broadcasts over it. Required. | The user, 2026-12-27; step-4 spec section 12 |
-| R-32a | A USB host port on SENSORS (`USB_TELEMETRY`), from the XBee udev rule in `car-computer.nix` (FTDI 0403:6015, `/dev/xboi`; no software uses it). Under review. | `car-computer.nix` |
+| R-32a | An auxiliary USB host port on SENSORS (`USB_TELEMETRY` on J1210; was the XBee rule in `car-computer.nix`): general purpose, not a requirement for any radio. | The user, 2026-12-27 |
 | R-33 | Storage: NVMe for the Orin (its root today), storage for the logger's MCAP recordings, offloaded over Ethernet. | `software/os/readme.md` (`orin-nx` on NVMe); `data_offload_app.nix` |
 | R-34 | An IMU on the board. | Decided |
 
