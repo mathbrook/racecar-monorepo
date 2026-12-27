@@ -119,6 +119,13 @@ public:
   double total_wheel_torque() const;
   // ...and on drive i's motor
   double motor_torque(size_t i) const { return motor_nm[i]; }
+  // Forget the last command's torques (leaving READY_TO_DRIVE): what the VCU
+  // reports it gives (vcu_motor_torque_commands) is 0 once it gives nothing,
+  // not the last regen or drive it sent
+  void clear_commands() {
+    for (size_t i = 0; i < MAX_DRIVES; i++)
+      wheel[i] = motor_nm[i] = 0;
+  }
   // For the split by axle load: speed (m/s) and acceleration (m/s^2)
   void set_motion(double vx, double ax);
   void set_split(torque_split::Mode mode, double front_bias);

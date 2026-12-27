@@ -265,6 +265,28 @@ TEST_CASE("[DT.3.2] an emergency while regenerating: the regen stops at once, "
   CHECK(total(car) == 0);
 }
 
+TEST_CASE("out of READY_TO_DRIVE while regenerating: it reports giving "
+          "none, not the regen it last sent") {
+  Car car;
+  Stack stack;
+  stack.speed_ms = 15;
+  to_driving(car, stack);
+  stack.regen_nm[0] = stack.regen_nm[1] = 5;
+  run_with_bms(car, stack, 100);
+  ksu::can::vcu_motor_torque_commands m;
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN3), &m));
+  REQUIRE(m.vcu_motor_torque_fl < 0);
+  // Driverless Mode ends (the DSMS off): back to energized at once, no
+  // command that pass. The stack's hydraulics read this report
+  car.vcu.dv_hardware.dsms_on = false;
+  run_with_bms(car, stack, 50);
+  REQUIRE(car.vcu.get_current_state() != READY_TO_DRIVE);
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN3), &m));
+  CHECK(m.vcu_motor_torque_fl == 0);
+  CHECK(m.vcu_motor_torque_fr == 0);
+  CHECK(car.vcu.drivetrain->motor_torque(0) == 0);
+}
+
 TEST_CASE("before Driving (the hold): the stack's regen isn't taken") {
   Car car;
   Stack stack;
