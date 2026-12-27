@@ -93,3 +93,8 @@ CAN driver. No answers yet.
 - Power sequencing: stays MCU domain-level + hardware PG chains inside each domain; no PMIC (see reply 2026-12-27).
 - Analog inputs move to external SPI ADCs on a dedicated SPI5 (user); APPS1/APPS2 on different chips. Spec section 11.
 - Telemetry: Bullet AC on switch P5 with 24 V passive PoE (pins 4,5+ / 7,8-), MCU-switched eFuse; spec section 12.
+
+## Step 4 drawing (2026-12-27)
+- 02_1: U202 -> LM61460-Q1, the 5V_CM5 design (43da06b). ERC 0 errors; netlist diff only the U202 section; baseline
+  updated to work/after_u202.csv. Drawn with sch_draw_template (old section cleared first, unique ids kept).
+  Artifact 1798398336-201f.
