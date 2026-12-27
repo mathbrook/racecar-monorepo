@@ -147,6 +147,9 @@ flowchart LR
     plant -- "VectorNav, wheel speeds<br/>(CAN, exact or with noise)" --> stack
     stack -- "state/estimate<br/>(its own pose and speed)" --> rec["stack_TIME.mcap"]
     plant -- "cones in view, as a sensor<br/>would report them (Zenoh,<br/>perception/NAME/cones)" --> stack
+    plant -- "--sensors rendered-lidar:<br/>sim/truth/pose" --> gz["Gazebo's OS1<br/>(ksu_autonomy_gz_lidar)"]
+    gz -- "perception/os1/points" --> lidar["ksu_autonomy_lidar_cones"]
+    lidar -- "perception/os1/cones" --> stack
     stack -- "--map: map/cones, planner/path<br/>(the line it laid itself)" --> rec
     stack -- dv_drive_command --> vcu[VCU]
     vcu -- vcu_dv_status --> stack
@@ -161,7 +164,14 @@ the car's frame, with position noise growing with range, missed cones, colour mi
 strays. Their numbers are all in `software/daq/sensors/cone_sensors.toml`. They publish
 `ksu.autonomy.v1.ConeArray` on `perception/NAME/cones` (Zenoh, key `ksu/<run>/...`) at each
 sensor's rate. With `--map` (autocross only) the stack reads them and is not given the track
-(below); otherwise it still knows the track. Each big-sim run has its own run name and loopback port (`--run`, `--listen`/`--connect`) for these and for the
+(below); otherwise it still knows the track. With `--map --fast --sensors rendered-lidar` (a laptop,
+never CI) the cones come from the OS1 rendered instead: the plant runs no cone sensor and sends its
+true pose (`sim/truth/pose`) to Gazebo, which renders each scan on the track's world from there
+(sim/gazebo, "The OS1 in the loop"), and the stack's LiDAR detector finds the cones in it
+(`ksu_autonomy_lidar_cones`), all on the sim's clock (sim/AUTONOMY.md "Rendered sensors on the
+clock"). It needs Gazebo built: `KSU_GZ_OS1=$(nix build ./sim/gazebo#os1 --print-out-paths)`.
+`software/autonomy/tools/cone_recall.py stack_<time>.mcap TRACK.json` then scores the detections
+against the track's cones by range. Each big-sim run has its own run name and loopback port (`--run`, `--listen`/`--connect`) for these and for the
 state estimate, so two runs at once never meet.
 
 The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ

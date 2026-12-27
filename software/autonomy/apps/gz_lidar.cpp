@@ -160,14 +160,7 @@ int main(int argc, char** argv) {
   std::vector<double> render_ms;
   int status = 0;
   const auto finish = [&](int code) {
-    close(poses_fd);  // the pipe closed: Gazebo exits
-    for (int i = 0; i < 50 && waitpid(child, &status, WNOHANG) != child; ++i) {
-      usleep(100'000);
-    }
-    if (waitpid(child, &status, WNOHANG) == 0) {
-      kill(child, SIGTERM);
-      waitpid(child, &status, 0);
-    }
+    // The summary first: a run that ends kills its programs soon after
     if (!render_ms.empty()) {
       auto sorted = render_ms;
       std::sort(sorted.begin(), sorted.end());
@@ -178,6 +171,14 @@ int main(int argc, char** argv) {
           "max {:.1f} (the first {:.0f})",
           sorted.size(), sum / double(sorted.size()), sorted[sorted.size() / 2],
           sorted[std::min(sorted.size() - 1, sorted.size() * 95 / 100)], sorted.back(), render_ms.front());
+    }
+    close(poses_fd);  // the pipe closed: Gazebo exits
+    for (int i = 0; i < 50 && waitpid(child, &status, WNOHANG) != child; ++i) {
+      usleep(100'000);
+    }
+    if (waitpid(child, &status, WNOHANG) == 0) {
+      kill(child, SIGTERM);
+      waitpid(child, &status, 0);
     }
     return code;
   };

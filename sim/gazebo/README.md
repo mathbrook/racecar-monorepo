@@ -37,8 +37,8 @@ synthetic cone list (sim/AUTONOMY.md, step 4):
 - `probe_os1.py KSU_GZ_OS1 TRACK.json --pose X,Y,YAW ...`: scans asked for by hand, without the
   sim. It made the detector's test scans (`--crop 25 --ground-every 10`).
 
-On the laptop (AMD Radeon 780M, Mesa's radeonsi through EGL, headless) a 128 x 1024 scan renders
-in 30-100 ms once the world has loaded (3-8 s, the first scan 1-2.5 s).
+On the laptop (AMD Radeon 760M, Mesa's radeonsi through EGL, headless) a 128 x 1024 scan renders
+in about 30 ms once the world has loaded (3-8 s; the first scan 0.6-2.5 s).
 
 ## What `gz` sets
 

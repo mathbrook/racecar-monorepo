@@ -534,6 +534,40 @@ sequenceDiagram
   (each event at its sim time, the score). CI runs it on the mapped autocross.
 - The course sweep (#441, done 2026-12-25): `nix run .#sweep` (sim/README.md, "The course sweep").
 
+### Rendered sensors on the clock (#555)
+
+`big-sim --fast --mission autocross --map --sensors rendered-lidar`: Gazebo renders the OS1 and
+the stack's detector finds the cones in its scans. Gazebo and the detector are members of the
+clock (`gz`, `lidar`), and Zenoh messages between members are counted on the clock as CAN frames
+are: a member's ack says how many it has published on a topic (`perception/os1/points=N`), the
+tick carries the sums, and a member waits until it has received that many on the topic before it
+steps (`Subscriber::wait_received`). Whatever link a message takes, each step sees exactly the
+messages sent before it. A scan reaches the driver two ticks after its time.
+
+```mermaid
+sequenceDiagram
+    participant P as plant (the clock)
+    participant G as gz (ksu_autonomy_gz_lidar + Gazebo)
+    participant L as lidar (ksu_autonomy_lidar_cones)
+    participant S as stack (ksu_autonomy_driver)
+    Note over G: due every 100 ms of sim time; L and S every tick
+    P->>G: sim/truth/pose (every 10 ms), then tick k "... sim/truth/pose=n"
+    G->>G: wait for pose n, send it down fd 3: ksu::PosePipe sets the car,<br/>steps the world, the gpu_lidar renders, the scan comes back on fd 4
+    G->>L: perception/os1/points (foxglove.PointCloud, stamped T_k)
+    G->>P: ack k "... perception/os1/points=m"
+    P->>L: tick k+1 "... perception/os1/points=m"
+    L->>L: wait for scan m: ground, clusters, cones, colours
+    L->>S: perception/os1/cones (ConeArray, stamped T_k)
+    L->>P: ack k+1 "... perception/os1/cones=c"
+    P->>S: tick k+2 "... perception/os1/cones=c"
+    S->>S: wait for cones c, map them at the pose of T_k, plan, drive
+```
+
+Gazebo steps only when asked: with no pose to render, `ksu::PosePipe` holds its world's loop, so a
+scan that takes 100 ms of wall time to render costs the run 100 ms and changes nothing else. The
+render is instantaneous at the tick's pose (a real OS1 sweeps its columns over the 100 ms), and
+the detector's own time isn't modelled (its cones reach the driver 2 ms after the scan's stamp).
+
 ## The yaw rate request (#445)
 
 On the hub motor car the stack's path follower can ask the Pi's torque vectoring
@@ -619,7 +653,8 @@ sequenceDiagram
    - Gazebo, posed from the plant every step, with the world generated from the track,
      renders the ZED 2i pair and the OS1 (its `gpu_lidar`), bridged to Zenoh.
    - The lockstep clock, if the laptop can't render in real time.
-   - LiDAR cones: ground removal and clustering with PCL, not our own.
+   - LiDAR cones: ground removal and clustering with PCL, not our own. (The OS1, done
+     2026-12-26, #555: Progress below. The ZED 2i is a later task.)
    - Camera cones: an FSOCO-trained detector, ONNX on the CPU in the sim, TensorRT on
      the Orin.
    - Check, on a laptop: the step 3 missions on rendered sensors, cone recall against
@@ -1112,3 +1147,58 @@ the walk's ends.
   on the mapped autocross agrees.
 - Merged with #511's 3 s hold (DD.3.2.3): the abort during the hold opens the relay like any
   fault (test_driverless; big-sim `--fault off-course@SEC` in the hold).
+
+### 2026-12-26: the OS1 rendered in the loop, cones from its scans (#555)
+
+`big-sim --private --fast --mission autocross --map --check --sensors rendered-lidar` (ng_4wd_dti,
+dv_autocross_1): **PASS, 50.44 s, 0 cones**, stopped 18.29 m past the finish, Finished 0.22 s after.
+The stack mapped all 214 cones from its own detections; the plant sent no cones at all.
+
+- **What renders** (sim/gazebo, "The OS1 in the loop"): the track's world from its file
+  (`gen_world.py`: every cone as DD.1.1 has it, its stripes as their own meshes with their
+  `laser_retro`), and the OS1-128 (128 x 1024, 45 degrees, 10 Hz, 0.5-90 m, 1 cm noise) as a
+  `gpu_lidar` on the nose where analysis/kmslap/chassis puts it. Gazebo does no physics: the
+  `ksu::PosePipe` plugin puts the car where the plant's true pose says before each scan.
+- **How it's synced:** "Rendered sensors on the clock", above. Gazebo's scans and the detector's
+  cones are counted on the sim's clock like CAN frames, so the run is the same run however slow the
+  render.
+- **The detector** (`ksu_autonomy_lidar_cones`, `lidar_cones.hpp`): crop to 25 m, PCL's RANSAC
+  plane (within 10 degrees of level, 3 cm) for the ground, Euclidean clusters (0.2 m), a cone's
+  size (at most 0.5 m wide, 0.08-0.6 m tall), the axis 5 cm behind the returns' centroid, and the
+  colour from the stripes: the returns at the stripe's height against those above and below, a
+  white stripe (blue or orange; the body's brightness tells which), a black one (yellow), taller
+  than 0.4 m large orange. Without the stripe's band (too few rings), the body's brightness alone at
+  confidence 0.4; else the colour is unknown, which the mapper doesn't take (driver.cpp
+  `to_colour`): the cone is mapped once it's near enough. The mapper and planner are unchanged.
+- **Against the truth** (`tools/cone_recall.py` on the run's 703 scans: every cone on the track,
+  hidden or not, from the car's true pose at each scan's stamp):
+
+  | range from the sensor | recall | precision | error mean / RMS | colour right | unknown |
+  |---|---|---|---|---|---|
+  | 0-5 m | 100.0% | 100.0% | 3 / 5 mm | 99.0% | 0.0% |
+  | 5-10 m | 99.5% | 100.0% | 9 / 11 mm | 93.1% | 0.1% |
+  | 10-15 m | 92.5% | 100.0% | 15 / 18 mm | 88.3% | 12.9% |
+  | 15-20 m | 67.2% | 100.0% | 25 / 29 mm | 97.5% | 5.4% |
+  | 20-25 m | 15.3% | 99.0% | 33 / 38 mm | 100.0% | 6.0% |
+
+  With the OS1 236 mm off the ground a cone past 15 m is 1-3 rings tall and the cones in front
+  hide more of the row. Gazebo's world is ideal (a flat, featureless ground, a perfect intensity per
+  part), so these are an upper bound, not the car's.
+- **Wall time per scan on the laptop** (AMD Ryzen 5 7640U, its Radeon 760M through Mesa's radeonsi, EGL
+  headless, with other sims running; 703 scans): Gazebo, pose in to points out, mean 29.2 ms (median
+  27.7, p95 34.2; the first 649 ms); the detector mean 8.3 ms (p95 11.2): unpack 0.3, crop 0.5, ground
+  1.4, clusters 6.0, shape and colour 0.01. The whole run takes 101 s of wall time against 46 s on the
+  synthetic cones, so rendering costs about 0.08 s a scan across all the members; both well inside the
+  OS1's 100 ms. On the Pi it's still to be measured (from recordings of the points: the recorder
+  leaves them out by default, `--exclude`).
+- **Deterministic:** `sim/determinism.sh --private --mission autocross --map --check --sensors
+  rendered-lidar` runs it twice: every plant line the same.
+- **Slower than on the synthetic cones** (43.64 s on the same build): the coloured cones end about 10-15 m
+  ahead instead of the synthetic sensor's 25 m, so the line the planner lays is shorter and the car
+  brakes for its end more often. More rings (an OS1-128 mounted higher, or pitched down) or the
+  camera's colours (the next task) would lengthen it.
+- **Not modelled:** the OS1's sweep over the 100 ms (each scan is at one pose), the detector's own
+  latency (its cones reach the driver 2 ms after the scan), rain and sunlight.
+- **Checks:** `lidar_cones_test` (CI) on two scans Gazebo rendered of dv_autocross_1, saved in
+  `tests/data`; `test_gen_world.py` (CI, `.#checks.x86_64-linux.gazebo-world`) on every track's
+  world. CI renders nothing: `--sensors rendered-lidar` needs `KSU_GZ_OS1` and runs on a laptop.
