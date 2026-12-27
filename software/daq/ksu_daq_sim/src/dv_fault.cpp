@@ -23,6 +23,8 @@ constexpr FaultInfo kFaults[] = {
     {"ebs-triggered", 8, false, 2, "DT.3.2.2: the EBS brakes on a loss of power, with the VCU opening nothing"},
     {"off-course", 10, false, 5,
      "#539: the stack ends a run off its line (dv_abort), and the VCU opens the circuit for it", 1, 6.0},  // 3 s to see it, after up to DD.3.2.3's 3 s hold (the steering waits it out)
+    {"links-dead", 2, false, 2,
+     "#582: the stack's commands lost on its link and on CAN are a silent stack: the circuit opens"},
 };
 
 }  // namespace
@@ -60,6 +62,7 @@ bool inject(FaultKind k, DvHardware& hw, int stack_pid) {
     case FaultKind::kBrakeReleased: hw.faults.brake_released = true; return true;
     case FaultKind::kEbsTriggered: hw.faults.ebs_power_loss = true; return true;
     case FaultKind::kOffCourse: hw.faults.steering_runaway = true; return true;
+    case FaultKind::kLinksDead: return true;  // the stack cuts its own paths (--link-fault both-dead)
   }
   return false;
 }

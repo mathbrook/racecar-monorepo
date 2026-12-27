@@ -19,6 +19,13 @@
 // Each tick says how many frames are on each bus so far, and the SIL reads
 // exactly those before it ticks the VCU, in a canonical order (by ID), so
 // a run is the same run each time. It answers on OUT when it's done.
+//
+// With --link-cm5 PATH / --link-orin PATH the modules' on-board links
+// (docs/onboard-link.md) are Unix sockets it listens on: the CM5's SPI
+// (fixed blocks, one each way per exchange) and the Orin's UART (COBS
+// packets), carrying the bytes the wire would. On the clock each counts
+// its packets as a bus counts frames (link_cm5=N, link_orin=N).
+#include <command_links.hpp>
 #include <sim_car.hpp>
 #include <sim_inputs.hpp>
 
@@ -43,6 +50,7 @@
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 namespace {
@@ -189,6 +197,188 @@ private:
   }
 };
 
+// The MCU's end of an on-board link: a Unix socket the module connects to,
+// SPI's blocks or the UART's COBS packets on it (command_links.hpp's Port)
+class SocketLink : public links::Port {
+public:
+  SocketLink(const std::string &path, bool spi, std::string link_name)
+      : name(std::move(link_name)), spi(spi) {
+    listener = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (listener < 0 || path.size() >= sizeof(addr.sun_path))
+      die("socket");
+    strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+    unlink(path.c_str());
+    if (bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0 ||
+        listen(listener, 1) < 0)
+      die("bind");
+  }
+  ~SocketLink() {
+    if (conn >= 0)
+      close(conn);
+    close(listener);
+  }
+
+  // Lockstep: the next collect takes exactly the packets that make
+  // `on_link` (both ends', less this end's own)
+  void expect(uint64_t on_link) { expected = int64_t(on_link - sent); }
+  uint64_t frames_sent() const { return sent; }
+  const std::string &interface() const { return name; }
+
+  // What's come in, into the queue for receive(): everything waiting, or in
+  // lockstep exactly what's expected. SPI answers each block it's read with
+  // the replies armed before it, as the slave's DMA would
+  void collect() {
+    int waited_ms = 0;
+    for (;;) {
+      take_bytes();
+      if (expected < 0 || int64_t(received) >= expected)
+        break;
+      pollfd p{conn >= 0 ? conn : listener, POLLIN, 0};
+      if (poll(&p, 1, 100) == 0 && (waited_ms += 100) >= 10000) {
+        fprintf(stderr,
+                "%s: the sim's clock can't go on: %" PRIu64 " of %" PRId64
+                " packets received in 10 s\n",
+                name.c_str(), received, expected);
+        exit(3);
+      }
+      accept_module();
+      read_bytes();
+    }
+    expected = -1;
+  }
+
+  bool receive(ksu::link::Status &status, ksu::link::Packet &out) override {
+    if (queue.empty())
+      return false;
+    status = queue.front().first;
+    out = queue.front().second;
+    queue.pop_front();
+    return true;
+  }
+
+  void send(const ksu::link::Builder &b) override {
+    if (b.empty())
+      return;
+    uint8_t raw[ksu::link::kMaxPacket];
+    const size_t n = b.packet(0, raw);
+    if (spi) {
+      // Armed for the next exchange: the latest of each frame
+      ksu::link::Packet p;
+      if (ksu::link::decode(raw, n, p) == ksu::link::Status::OK)
+        for (size_t i = 0; i < p.count; i++)
+          armed[p.frames[i].id] = p.frames[i];
+      return;
+    }
+    if (conn < 0)
+      return;
+    uint8_t wire[ksu::link::kMaxUart];
+    const size_t w = ksu::link::uart_packet(b, seq++, wire);
+    write_all(wire, w);
+  }
+
+private:
+  void accept_module() {
+    if (conn >= 0)
+      return;
+    conn = accept4(listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (conn >= 0)
+      printf("%s: the module's connected\n", name.c_str());
+  }
+  void read_bytes() {
+    if (conn < 0)
+      return;
+    uint8_t buf[4096];
+    const ssize_t r = read(conn, buf, sizeof(buf));
+    if (r > 0)
+      in.insert(in.end(), buf, buf + r);
+    else if (r == 0) {
+      printf("%s: the module's gone\n", name.c_str());
+      close(conn);
+      conn = -1;
+    }
+  }
+  // Bytes into packets, up to the expected count (what's past it is a
+  // later step's)
+  void take_bytes() {
+    if (expected < 0) {
+      accept_module();
+      for (size_t before = SIZE_MAX; before != in.size();) {
+        before = in.size();
+        read_bytes();
+      }
+    }
+    size_t i = 0;
+    for (; i < in.size() && (expected < 0 || int64_t(received) < expected);
+         i++) {
+      const uint8_t byte = in[i];
+      ksu::link::Status st;
+      ksu::link::Packet p;
+      if (spi) {
+        block[fill++] = byte;
+        if (fill < ksu::link::kSpiBlock)
+          continue;
+        fill = 0;
+        received++;
+        st = ksu::link::from_spi_block(block, p);
+        queue.emplace_back(st, p);
+        answer();
+      } else if (uart.feed(byte, st, p)) {
+        received++;
+        queue.emplace_back(st, p);
+      }
+    }
+    in.erase(in.begin(), in.begin() + ptrdiff_t(i));
+  }
+  // SPI: the slave's block for the exchange just done
+  void answer() {
+    ksu::link::Builder b;
+    for (const auto &[id, f] : armed)
+      b.add(id, f.data, f.len);
+    armed.clear();
+    uint8_t out[ksu::link::kSpiBlock];
+    ksu::link::spi_block(b, seq++, out);
+    write_all(out, sizeof(out));
+  }
+  void write_all(const uint8_t *d, size_t n) {
+    for (size_t done = 0; conn >= 0 && done < n;) {
+      const ssize_t w = ::send(conn, d + done, n - done, MSG_NOSIGNAL);
+      if (w > 0) {
+        done += size_t(w);
+        continue;
+      }
+      if (w < 0 && (errno == EAGAIN || errno == EINTR)) {
+        pollfd p{conn, POLLOUT, 0};
+        poll(&p, 1, 100);
+        continue;
+      }
+      close(conn);
+      conn = -1;
+      return;
+    }
+    if (conn >= 0)
+      sent++;
+  }
+  [[noreturn]] void die(const char *what) {
+    fprintf(stderr, "%s: %s: %s\n", name.c_str(), what, strerror(errno));
+    exit(1);
+  }
+
+  std::string name;
+  bool spi;
+  int listener = -1, conn = -1;
+  std::vector<uint8_t> in;
+  uint8_t block[ksu::link::kSpiBlock] = {};
+  size_t fill = 0;
+  ksu::link::UartReader uart;
+  std::deque<std::pair<ksu::link::Status, ksu::link::Packet>> queue;
+  std::map<uint16_t, ksu::link::Frame> armed;
+  uint8_t seq = 0;
+  uint64_t sent = 0, received = 0;
+  int64_t expected = -1;
+};
+
 uint32_t monotonic_ms() {
   timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -211,7 +401,7 @@ void usage(const char *argv0) {
   fprintf(stderr,
           "usage: %s [--acc IF] [--inv IF] [--daq IF] [--driver IF]\n"
           "          [--healthy-ts] [--version HEX] [--verbose]\n"
-          "          [--clock-fds IN OUT]\n"
+          "          [--clock-fds IN OUT] [--link-cm5 PATH] [--link-orin PATH]\n"
           "\n"
           "  --acc/--inv/--daq  interfaces for the three buses\n"
           "                     (default vcan_acc, vcan_inv, vcan_daq)\n"
@@ -230,7 +420,12 @@ void usage(const char *argv0) {
           "                     IN (STEP T_NS IF=N ...: the frames on each\n"
           "                     bus so far) reads those frames, steps a\n"
           "                     millisecond and answers STEP NEXT_NS IF=SENT\n"
-          "                     (ksu_autonomy_clock_pipe runs it so)\n",
+          "                     (ksu_autonomy_clock_pipe runs it so)\n"
+          "  --link-cm5 PATH    the CM5's on-board link (SPI blocks) on a\n"
+          "                     Unix socket at PATH; --link-orin PATH the\n"
+          "                     Orin's (UART, COBS). The commands come over\n"
+          "                     them first, CAN their backup\n"
+          "                     (docs/onboard-link.md)\n",
           argv0);
 }
 
@@ -242,6 +437,7 @@ int main(int argc, char **argv) {
   bool healthy_ts = false, verbose = false;
   uint32_t version = 0x00000001;
   int clock_in = -1, clock_out = -1;
+  std::string link_cm5, link_orin;
 
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -259,6 +455,8 @@ int main(int argc, char **argv) {
     else if (a == "--healthy-ts") healthy_ts = true;
     else if (a == "--version") version = strtoul(next(), nullptr, 16);
     else if (a == "--verbose") verbose = true;
+    else if (a == "--link-cm5") link_cm5 = next();
+    else if (a == "--link-orin") link_orin = next();
     else if (a == "--clock-fds") {
       clock_in = atoi(next());
       clock_out = atoi(next());
@@ -278,6 +476,13 @@ int main(int argc, char **argv) {
   if (!driver_if.empty())
     driver = std::make_unique<SocketCan>(driver_if);
   sim::SimInputs inputs;
+  // The modules' on-board links, if any
+  std::unique_ptr<SocketLink> cm5, orin;
+  if (!link_cm5.empty())
+    cm5 = std::make_unique<SocketLink>(link_cm5, true, "link_cm5");
+  if (!link_orin.empty())
+    orin = std::make_unique<SocketLink>(link_orin, false, "link_orin");
+  SocketLink *const link_ends[] = {cm5.get(), orin.get()};
 
   // Lockstep: the ticks in and the acks out, and the sim's time at the
   // first tick, its 0 ms
@@ -300,6 +505,12 @@ int main(int argc, char **argv) {
   car->board.install(boot::SLOT_A, std::vector<uint8_t>(1000, 0x5A), version);
   car->board.power_on();
   sim::set_echo_log(verbose);
+  const auto attach_links = [&] {
+    car->vcu.links.attach(links::CM5, cm5.get());
+    car->vcu.links.attach(links::ORIN, orin.get());
+  };
+  attach_links();
+  uint32_t link_changes_seen[links::STREAMS] = {};
   printf("VCU SIL up: acc=%s inv=%s daq=%s driver=%s, firmware %08x\n",
          acc_if.c_str(), inv_if.c_str(), daq_if.c_str(),
          driver ? driver_if.c_str() : "none", version);
@@ -340,6 +551,9 @@ int main(int argc, char **argv) {
       for (SocketCan *s : sockets)
         if (s != nullptr)
           s->expect(on_bus[s->interface()]);
+      for (SocketLink *l : link_ends)
+        if (l != nullptr)
+          l->expect(on_bus[l->interface()]);
       if (!ticked) {
         first_tick_ns = tick_ns;
         ticked = true;
@@ -356,6 +570,9 @@ int main(int argc, char **argv) {
     acc.receive_into(car->acc());
     inv.receive_into(car->inv());
     daq.receive_into(car->daq());
+    for (SocketLink *l : link_ends)
+      if (l != nullptr)
+        l->collect();
     if (driver) {
       driver->receive_into(inputs, now);
       inputs.apply(*car, now);
@@ -381,6 +598,17 @@ int main(int argc, char **argv) {
       last_outputs = now;
     }
 
+    // Each command stream's source as it changes (command_links.hpp)
+    for (size_t i = 0; i < links::STREAMS; i++) {
+      const auto &c = car->vcu.links.arbiter(links::Stream(i)).last_change();
+      if (c.seq == link_changes_seen[i])
+        continue;
+      link_changes_seen[i] = c.seq;
+      printf("[%7.3f] %s: %s -> %s\n", c.at_ms / 1000.0,
+             links::stream_name(links::Stream(i)), links::source_name(c.from),
+             links::source_name(c.to));
+    }
+
     for (; transitions_seen < car->transitions.size(); transitions_seen++) {
       const auto &t = car->transitions[transitions_seen];
       printf("[%7.3f] state -> %s\n", t.at_ms / 1000.0, state_name(t.to));
@@ -404,6 +632,9 @@ int main(int argc, char **argv) {
       car->board.resume(slot, new_version);
       car->board.trial = trial;
       sim::set_echo_log(verbose);
+      attach_links();
+      for (uint32_t &seen : link_changes_seen)
+        seen = 0;
       transitions_seen = 0;
     }
 
@@ -414,6 +645,10 @@ int main(int argc, char **argv) {
         if (s != nullptr)
           fprintf(acks, " %s=%" PRIu64, s->interface().c_str(),
                   s->frames_sent());
+      for (SocketLink *l : link_ends)
+        if (l != nullptr)
+          fprintf(acks, " %s=%" PRIu64, l->interface().c_str(),
+                  l->frames_sent());
       fprintf(acks, "\n");
       fflush(acks);
       continue;

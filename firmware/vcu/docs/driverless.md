@@ -267,8 +267,11 @@ next run's relay closes.
 In Emergency, the status lights flash blue at 2 Hz, and the alert sound plays at 2 Hz,
 50% duty, for 9 s (DT.1.4.2: 1-5 Hz, 8-10 s).
 
-The stack-alive check is the CAN frame and nothing else: the VCU doesn't know the stack's
-transport. The stack's own supervisor (`software/autonomy` `supervisor.hpp`, over Zenoh
+The stack-alive check is the command frame and nothing else: the VCU doesn't know the stack's
+transport. The frame comes over the Orin's on-board link first and the DAQ bus as its backup
+(#582, [onboard-link.md](onboard-link.md)): one source at a time, a switch only once the one in
+use has been quiet for 15 ms, inside the 50 ms timeout, so a failover is no gap in the stream.
+Both paths dead is a silent stack, as it always was. The stack's own supervisor (`software/autonomy` `supervisor.hpp`, over Zenoh
 liveliness: sim/AUTONOMY.md "Supervision") lowers what the driver asks for when its
 perception goes away, and ends the run (`dv_abort`) when it can't go on. `dv_drive_command`
 goes out at 100 Hz, counter and CRC intact, in every mode: the supervisor never stands in
@@ -300,15 +303,16 @@ flowchart TD
 The Driverless System steps before the torque is worked out. A stack that's gone quiet, or
 a Finished accepted, gives no torque from that same pass.
 
-## On CAN
+## On CAN, and the Orin's link
 
-The stack's messages are on the DAQ bus. The actuators' command is on the inverter bus
-(`protocols/can/spec/messages.yaml`):
+The stack's messages are CAN frames (`protocols/can/spec/messages.yaml`), carried over the Orin's
+on-board UART first and mirrored on the DAQ bus, the backup; the VCU's replies the same way
+([onboard-link.md](onboard-link.md), #582). The actuators' command is on the inverter bus:
 
 ```mermaid
 flowchart LR
-    stack[Autonomy stack] -- "dv_drive_command 0x12, 100 Hz<br/>torque, steer angle, brake pressure,<br/>Finished asked for, abort + its reason;<br/>counter + CRC" --> vcu[VCU]
-    vcu -- "vcu_dv_status 0xCF, 100 Hz<br/>status, mission, reason, the stack's abort reason,<br/>relay, stack_drives, EBS, DSMS, remote stop" --> stack
+    stack[Autonomy stack] -- "dv_drive_command 0x12, 100 Hz<br/>torque, steer angle, brake pressure,<br/>Finished asked for, abort + its reason;<br/>counter + CRC<br/>(the Orin's UART first, DAQ CAN the backup)" --> vcu[VCU]
+    vcu -- "vcu_dv_status 0xCF, 100 Hz<br/>status, mission, reason, the stack's abort reason,<br/>relay, stack_drives, EBS, DSMS, remote stop<br/>(+ vcu_command_links 0xD1: each stream's source)" --> stack
     vcu -- "vcu_dv_actuators 0xD0, 100 Hz, inverter bus<br/>steering enable + target, brake target;<br/>counter + CRC" --> act[Steering actuator, DSB]
     hw[DSMS, mission switch, EBS, DSB,<br/>remote stop, steering] -. "not on CAN yet:<br/>VCU::dv_hardware" .-> vcu
 ```

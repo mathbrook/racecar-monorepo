@@ -34,6 +34,7 @@
 #include "ksu_autonomy/supervisor.hpp"
 #include "ksu_autonomy/transport.hpp"
 #include "ksu_can.hpp"  // the CAN codec (protocols/can)
+#include "ksu_daq/comms/onboard_link.hpp"
 #include "ksu_daq/comms/socket_can.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
 #include "ksu_daq/sim/track.hpp"
@@ -52,8 +53,18 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track
                            [--raw-pose] [--map] [--clock NAME] [--creep-mps V] [--lost-after SEC]
                            [--creep-budget-s SEC] [--creep-budget-m M]
                            [--run NAME] [--connect LOC] [--listen LOC] [--no-scout]
+                           [--link PATH] [--can-mirror N] [--link-fault KIND@SEC]
 
   --can IF       the DAQ bus (default vcan_daq)
+  --link PATH    the Orin's on-board link to the MCU (#582, firmware/vcu/docs/onboard-link.md): its
+                 UART, here a Unix socket the SIL VCU listens on. The commands go there first and on
+                 CAN too, the backup; the VCU's status comes back on it. Without it: CAN only
+  --can-mirror N with --link, 1 (default): every command frame also on CAN, the backup; 0: none
+                 (no backup). Nothing between: a mirror with gaps is no backup
+  --link-fault KIND@SEC  the sim's link faults, SEC after the VCU first reports Driving: dead (the
+                 link), garbage (every packet's CRC broken), frozen (its last packet, valid, over and
+                 over), can-dead (the CAN mirror stops),
+                 both-dead (both: a silent stack, the EBS)
   --map          drive a track it hasn't been given: map the cones the sensors report, plan the
                  line as it goes, stop past the finish line it maps (autocross). --plan then
                  gives only the follower's gains
@@ -236,6 +247,9 @@ struct Heard {
   // it gives of the stack's (#557), so the hydraulics take the rest
   std::array<double, 4> vcu_motor_nm{};
   std::chrono::steady_clock::time_point motor_at{};
+  // The last good packet on the on-board link: while it's recent, the VCU's status is taken from
+  // there and CAN's copies are left (the same frames, the link first)
+  std::chrono::steady_clock::time_point link_at{};
   // The stack's own state, from what's on the bus
   std::unique_ptr<ksu_autonomy::StateEstimator> estimator;
   double wheel_mps[2] = {0, 0};  // the front wheels (the rear ones drive, and slip)
@@ -260,10 +274,14 @@ int main(int argc, char** argv) {
   std::string clock_name;
   bool raw_pose = false, map = false;
   SupervisorConfig supervision;
+  // The on-board link (#582): where, how often CAN mirrors it, and the sim's fault on it
+  std::string link_path, link_fault;
+  int can_mirror = 1;
+  double link_fault_at_s = 0;
   try {
     Args args(argc, argv,
               {"can", "track", "plan", "params", "laps", "for", "clock", "creep-mps", "lost-after",
-               "creep-budget-s", "creep-budget-m"},
+               "creep-budget-s", "creep-budget-m", "link", "can-mirror", "link-fault"},
               {"help", "inspection", "raw-pose", "map"});
     supervision.creep_mps = args.get_number("creep-mps", supervision.creep_mps);
     supervision.lost_after_s = args.get_number("lost-after", supervision.lost_after_s);
@@ -289,6 +307,24 @@ int main(int argc, char** argv) {
     clock_name = args.get("clock");
     session_opts.lossless = !clock_name.empty();
     raw_pose = args.has("raw-pose");
+    link_path = args.get("link");
+    can_mirror = int(args.get_number("can-mirror", 1));
+    if (can_mirror != 0 && can_mirror != 1) {
+      // Every Nth frame would leave gaps in the counter the VCU's backup needs whole
+      throw std::invalid_argument("--can-mirror is 1 (every frame, the backup) or 0 (none)");
+    }
+    if (const std::string f = args.get("link-fault"); !f.empty()) {
+      const auto at = f.find('@');
+      link_fault = f.substr(0, at);
+      link_fault_at_s = at == std::string::npos ? 2.0 : std::stod(f.substr(at + 1));
+      if (link_fault != "dead" && link_fault != "garbage" && link_fault != "frozen" &&
+          link_fault != "can-dead" && link_fault != "both-dead") {
+        throw std::invalid_argument("--link-fault: dead, garbage, frozen, can-dead or both-dead");
+      }
+      if (link_path.empty() && link_fault != "can-dead") {
+        throw std::invalid_argument("--link-fault " + link_fault + " needs --link");
+      }
+    }
     if (map && raw_pose) {
       throw std::invalid_argument("--map maps from the stack's own estimate: not with --raw-pose");
     }
@@ -327,11 +363,11 @@ int main(int argc, char** argv) {
       spdlog::critical("{}", error);
       return 1;
     }
-    spdlog::info("braking: {}", regen_car->any_hub()
-                                    ? "regen first on the hub motors, the hydraulics the rest"
-                                    : regen_car->rear_axle
-                                          ? "regen first at the rear axle (its balance share), the hydraulics the rest"
-                                          : "hydraulic only (no motor regenerates)");
+    spdlog::info("braking: {}",
+                 regen_car->any_hub() ? "regen first on the hub motors, the hydraulics the rest"
+                 : regen_car->rear_axle
+                     ? "regen first at the rear axle (its balance share), the hydraulics the rest"
+                     : "hydraulic only (no motor regenerates)");
     if (map) {
       // A plan may carry the planner's limits (kmslap export-dv --profile fast); else its own
       PlannerConfig planner;
@@ -393,12 +429,19 @@ int main(int argc, char** argv) {
   if (pacer_config) {
     heard.pacer = std::make_unique<Pacer>(*pacer_config);
   }
-  ksu_daq::comms::SocketCanReader reader(can_if, [&](const ksu_daq::comms::CanFrame& f) {
+  // A frame from the car: the DAQ bus's, or the on-board link's (from_link)
+  const auto on_frame = [&](const ksu_daq::comms::CanFrame& f, bool from_link) {
     if (f.extended) {
       return;
     }
     const auto now = now_fn();
     std::lock_guard lock(heard.mutex);
+    if (from_link) {
+      heard.link_at = now;
+    } else if (!link_path.empty() && now - heard.link_at < std::chrono::milliseconds(50) &&
+               (f.id == ksu::can::vcu_dv_status::kId || f.id == ksu::can::vcu_motor_torque_commands::kId)) {
+      return;  // the link's copy is the one taken
+    }
     if (ksu::can::vectornav_position m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.vn.lat_deg = m.vn_latitude;
       heard.vn.lon_deg = m.vn_longitude;
@@ -443,13 +486,40 @@ int main(int argc, char** argv) {
     } else if (ksu::can::MSGID_0X6B3 m; heard.pacer && f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.pacer->on_soc(heard.t(now), m.Pack_SOC / 100.0);
     }
-  });
+  };
+  ksu_daq::comms::SocketCanReader reader(can_if,
+                                         [&](const ksu_daq::comms::CanFrame& f) { on_frame(f, false); });
+  const auto link_frame = [&](const ksu_daq::comms::CanFrame& f) { on_frame(f, true); };
   if (stepped) {
     reader.open();
   } else {
     reader.start();
   }
   ksu_daq::comms::SocketCanSender sender(can_if);
+  // The Orin's UART to the MCU: the commands' first path (#582)
+  std::unique_ptr<ksu_daq::comms::OnboardLink> link;
+  if (!link_path.empty()) {
+    link = std::make_unique<ksu_daq::comms::OnboardLink>(
+        link_path, ksu_daq::comms::OnboardLink::Transport::kUart, "link_orin");
+    if (!link->connect(std::chrono::seconds(10))) {
+      return 1;
+    }
+    spdlog::info("the commands on the on-board link {} first, {} on {}", link_path,
+                 can_mirror == 0 ? "none mirrored" : "each mirrored", can_if);
+  }
+  bool can_dead = false;  // --link-fault can-dead, both-dead
+  std::optional<double> driving_since;
+  bool link_fault_in = false;
+  // A command frame out: on the link if there is one, and on CAN (every one, unless --can-mirror 0)
+  const auto send_command = [&](uint32_t id, const uint8_t* data, uint8_t len) {
+    if (link) {
+      link->add(id, data, len);
+    }
+    const bool mirror = !link || can_mirror == 1;
+    if (mirror && !can_dead) {
+      sender.send(id, false, data, len);
+    }
+  };
   ksu::can::Tx<ksu::can::dv_drive_command> tx;
   ksu::can::Tx<ksu::can::dv_regen_command> regen_tx;
   if (inspection) {
@@ -534,7 +604,11 @@ int main(int argc, char** argv) {
       // Lockstep: the last tick done, then the next; the bus read to the frames sent before it, at
       // its time; and on with the loop when its 10 ms are up
       if (tick) {
-        member->ack(*tick, tick->t_ns + lockstep::kStepNs, {{can_if, sender.sent()}});
+        lockstep::FrameCounts sent{{can_if, sender.sent()}};
+        if (link) {
+          sent[link->name()] = link->sent();
+        }
+        member->ack(*tick, tick->t_ns + lockstep::kStepNs, sent);
         tick.reset();
       }
       tick = member->next(std::chrono::milliseconds(100));
@@ -549,6 +623,11 @@ int main(int argc, char** argv) {
       }
       const auto it = tick->frames.find(can_if);
       reader.drain(it == tick->frames.end() ? 0 : it->second);
+      if (link) {
+        // The link's packets as the bus's frames: those the VCU sent before this tick
+        const auto l = tick->frames.find(link->name());
+        link->drain(l == tick->frames.end() ? 0 : l->second - link->sent(), link_frame);
+      }
       // The cones another member of the clock (the LiDAR's detector, #555) sent before this tick, by
       // their counts as the bus's frames are; the plant's own cones come before its tick on its link
       if (perception) {
@@ -572,6 +651,9 @@ int main(int argc, char** argv) {
     const auto now = now_fn();
     if (duration > 0 && now - start >= std::chrono::duration<double>(duration)) {
       break;
+    }
+    if (link && !member) {
+      link->poll(link_frame);
     }
     VectorNav vn;
     double rear_rpm = 0;
@@ -607,6 +689,29 @@ int main(int argc, char** argv) {
     }
 
     const double t = std::chrono::duration<double>(now - start).count();
+    // The sim's link fault (#582), so long after the VCU first says Driving
+    if (!link_fault.empty() && !link_fault_in) {
+      if (!driving_since && status == 2) {
+        driving_since = t;
+      }
+      if (driving_since && t - *driving_since >= link_fault_at_s) {
+        using F = ksu_daq::comms::OnboardLink::Fault;
+        if (link_fault == "dead" || link_fault == "both-dead") {
+          link->set_fault(F::kDead);
+        } else if (link_fault == "garbage") {
+          link->set_fault(F::kGarbage);
+        } else if (link_fault == "frozen") {
+          link->set_fault(F::kFrozen);
+        }
+        can_dead = link_fault == "can-dead" || link_fault == "both-dead";
+        spdlog::warn("t {:.2f} s: --link-fault {}: {}", t, link_fault,
+                     link_fault == "dead"       ? "the on-board link is dead"
+                     : link_fault == "garbage"  ? "the on-board link's packets are garbage"
+                     : link_fault == "can-dead" ? "the commands' CAN mirror is dead"
+                                                : "the link and the CAN mirror are dead");
+        link_fault_in = true;
+      }
+    }
     // The stack's own fault (#539): the VCU lets it drive and it has no pose to drive on. A short
     // gap is the estimate's to coast through (kCoast); past kNoPoseAbortS the run ends
     if (supervisor) {
@@ -808,7 +913,7 @@ int main(int argc, char** argv) {
     }
     uint8_t data_out[8];
     const uint8_t len = tx.encode(data_out);
-    sender.send(ksu::can::dv_drive_command::kId, false, data_out, len);
+    send_command(ksu::can::dv_drive_command::kId, data_out, len);
     if (regen_car && regen_car->any_regen()) {
       auto& r = regen_tx.msg;
       r.dv_regen_fl = brakes.regen_motor_nm[0];
@@ -816,7 +921,10 @@ int main(int argc, char** argv) {
       r.dv_regen_rl = brakes.regen_motor_nm[2];
       r.dv_regen_rr = brakes.regen_motor_nm[3];
       const uint8_t regen_len = regen_tx.encode(data_out);
-      sender.send(ksu::can::dv_regen_command::kId, false, data_out, regen_len);
+      send_command(ksu::can::dv_regen_command::kId, data_out, regen_len);
+    }
+    if (link) {
+      link->send();  // this period's commands, one packet
     }
 
     next += std::chrono::milliseconds(10);
