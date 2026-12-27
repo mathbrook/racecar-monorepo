@@ -87,7 +87,7 @@ public:
   // request can never be over, whatever the inverters say now
   double full_scale() const;
   // Full regen, the same way: what the regen-capable motors can take back
-  // at the wheels (positive; 0 on rwd_emrax)
+  // at the wheels (positive)
   double max_regen_request();
   // The driver's (or traction control's, or the Pi's) request, in those
   // units, out to the motors: on the hub cars split by torque_split.
@@ -115,6 +115,23 @@ public:
                      uint32_t now_ms);
   // The hydraulics' front share of the brake torque (vehicle::THIS's)
   void set_brake_bias(double front) { brake_bias_front = front; }
+  // The Cascadia regenerates (vehicle::THIS.rear_axle_regen: rwd_emrax
+  // only), its regen held against the hydraulics (set_hydraulic_brake) and
+  // the deceleration (set_motion)
+  void set_rear_axle_regen(bool on) { rear_axle_regen = on; }
+  // The hydraulic brakes' torque now on each axle, N m at the wheels: the
+  // stack's pressure in Driverless Mode, the AN1's line pressures otherwise
+  void set_hydraulic_brake(double front_nm, double rear_nm) {
+    hydraulic_front_nm = front_nm > 0 ? front_nm : 0; // and NaN
+    hydraulic_rear_nm = rear_nm > 0 ? rear_nm : 0;
+  }
+  // The most regen the rear axle may add (N m at the wheels) to hydraulics
+  // of front_nm and rear_nm, decelerating at decel_ms2: the rear's share of
+  // all of it at most s = car_model::ideal_rear_share(decel) less
+  // REGEN_REAR_SHARE_MARGIN, (s (F + R) - R) / (1 - s). 0 once the
+  // hydraulics alone are at s
+  static double rear_regen_room(double front_nm, double rear_nm,
+                                double decel_ms2);
   // What the last command put on all the wheels together, N m (hub cars)
   double total_wheel_torque() const;
   // ...and on drive i's motor
@@ -182,6 +199,8 @@ private:
   // front's (motor_nm and wheel, all negative or 0)
   void balance_regen();
   double brake_bias_front = 0.65;
+  bool rear_axle_regen = false;
+  double hydraulic_front_nm = 0, hydraulic_rear_nm = 0;
   double vx = 0, ax = 0;
   torque_split::Mode split_mode = torque_split::Mode::LOAD;
   double front_bias = 0.45;

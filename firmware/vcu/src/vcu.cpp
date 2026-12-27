@@ -434,6 +434,23 @@ void VCU::update_vehicle_sensors(const can_message &msg) {
     vn_accel = m.vn_accel_x;
     break;
   }
+  // The AN1's brake line pressures (rwd_emrax's regen, docs/regen.md)
+  case can::an1_front_brakepressure::kId: {
+    can::an1_front_brakepressure m;
+    if (from_frame(msg, m)) {
+      brake_front_kpa = m.pressure_kPa;
+      brake_pressure_heard.heard(now_ms);
+    }
+    break;
+  }
+  case can::an1_rear_brakepressure::kId: {
+    can::an1_rear_brakepressure m;
+    if (from_frame(msg, m)) {
+      brake_rear_kpa = m.pressure_kPa;
+      brake_rear_heard.heard(now_ms);
+    }
+    break;
+  }
   // The four wheels' frames share a layout
   case can::an1_fl_wheelspeed::kId: {
     can::an1_fl_wheelspeed m;
@@ -653,6 +670,10 @@ void VCU::send_motor_torque_message() {
     const auto p = size_t(drivetrain->drive(i).position);
     if (p < pi_frame::MOTORS)
       motor[p] = drivetrain->motor_torque(i);
+    // The rear axle's motor (the EMRAX): half its torque in each rear slot,
+    // as dv_regen_command asks of it (docs/regen.md, "rwd_emrax")
+    else if (drivetrain->drive(i).position == vehicle::Position::REAR_AXLE)
+      motor[2] = motor[3] = drivetrain->motor_torque(i) / 2;
   }
   // The codec saturates out of range values, and sends NaN as 0
   auto &m = out.motor_torque.msg;
@@ -753,6 +774,12 @@ double VCU::dv_regen_request(size_t i) const {
   case vehicle::Position::FR: nm = m.dv_regen_fr; break;
   case vehicle::Position::RL: nm = m.dv_regen_rl; break;
   case vehicle::Position::RR: nm = m.dv_regen_rr; break;
+  // The rear axle's motor (the EMRAX, docs/regen.md "rwd_emrax"): the two
+  // rear slots together, at its shaft
+  case vehicle::Position::REAR_AXLE:
+    nm = (m.dv_regen_rl > 0 ? m.dv_regen_rl : 0) +
+         (m.dv_regen_rr > 0 ? m.dv_regen_rr : 0);
+    break;
   default: return 0;
   }
   return nm > 0 ? nm : 0; // and NaN

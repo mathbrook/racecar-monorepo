@@ -1925,7 +1925,7 @@ messages:
     bus: daq
     senders: [vcu]
     every: 10ms
-    doc: 'Hub motor cars: the torque the VCU commands each hub motor (+ drive, - regen), 100 Hz'
+    doc: 'The torque the VCU commands each motor (+ drive, - regen), 100 Hz: each hub motor in its slot; a rear axle motor (rwd_emrax''s EMRAX, #580) half in each rear slot'
     signals:
       vcu_motor_torque_fl:
         bits: 0+16
@@ -1947,14 +1947,14 @@ messages:
         scale: 0.01
         range: [-327.68, 327.67]
         unit: Newton-meters
-        doc: Torque commanded to the rl hub motor (+ drive, - regen)
+        doc: Torque commanded to the rl hub motor (+ drive, - regen); half a rear axle motor's
       vcu_motor_torque_rr:
         bits: 48+16
         signed: true
         scale: 0.01
         range: [-327.68, 327.67]
         unit: Newton-meters
-        doc: Torque commanded to the rr hub motor (+ drive, - regen)
+        doc: Torque commanded to the rr hub motor (+ drive, - regen); half a rear axle motor's
   vcu_uds_request:
     id: 0x7E0
     length: 8
@@ -2047,7 +2047,7 @@ messages:
     every: 10ms
     stale_after: 50ms     # stale or unsettled: no regen, the stack's brakes all hydraulic; not a fault
     protect: {crc8: dv_regen_checksum, counter: dv_regen_counter}
-    doc: 'Hub motor cars: the regen the autonomy stack asks of each hub motor, 100 Hz, beside
+    doc: 'The regen the autonomy stack asks of each motor (a rear axle motor, rwd_emrax''s EMRAX: the rl and rr slots added, #580), 100 Hz, beside
       dv_drive_command (#557, firmware/vcu/docs/regen.md "Driverless"). Its braking, regen first:
       the VCU bounds each (the speed fade, the BMS''s charge limit and pack voltage, each motor''s
       limit, each wheel''s slip, the rear no more than the hydraulic bias''s share) and reports what
@@ -2072,13 +2072,13 @@ messages:
         scale: 0.01
         range: [0.0, 40.95]
         unit: Newton-meters
-        doc: Regen asked of the rl hub motor, at its shaft (generating; 0 none)
+        doc: Regen asked of the rl hub motor, at its shaft (generating; 0 none); half a rear axle motor's
       dv_regen_rr:
         bits: 36+12
         scale: 0.01
         range: [0.0, 40.95]
         unit: Newton-meters
-        doc: Regen asked of the rr hub motor, at its shaft (generating; 0 none)
+        doc: Regen asked of the rr hub motor, at its shaft (generating; 0 none); half a rear axle motor's
       dv_regen_counter:
         bits: 48+4
         range: [0, 15]

@@ -98,9 +98,62 @@ TEST(RegenBlend, NoneWhenNotAskedForOrNoHubs) {
   EXPECT_EQ(blend_brakes(c, 0, std::array<double, 4>{}, true).regen_motor_nm[0], 0);
   // rwd_emrax: no hub motors
   c.hub = {false, false, false, false};
-  const auto rwd = blend_brakes(c, 40, std::nullopt, true);
-  EXPECT_DOUBLE_EQ(rwd.brake_bar, 40);
-  EXPECT_EQ(rwd.regen_motor_nm[2], 0);
+  const auto none = blend_brakes(c, 40, std::nullopt, true);
+  EXPECT_DOUBLE_EQ(none.brake_bar, 40);
+  EXPECT_EQ(none.regen_motor_nm[2], 0);
+}
+
+namespace {
+
+// rwd_emrax: the EMRAX at the rear axle, through the chain (firmware/vcu docs/regen.md "rwd_emrax")
+RegenCar rwd_car() {
+  RegenCar c;
+  c.max_brake_torque = 1500;
+  c.full_brake_bar = 100;
+  c.brake_bias_front = 0.65;
+  c.rear_axle = true;
+  c.final_drive = 4.18;
+  c.driveline_eff = 0.95;
+  c.front_weight = 0.5;
+  c.cg_height = 0.2751;
+  c.wheelbase = 1.61544;
+  c.mass = 285;
+  c.tire_radius = 0.229;
+  return c;
+}
+
+}  // namespace
+
+TEST(RegenBlend, RearAxleMotorKeepsTheRearUnderItsIdealShare) {
+  const RegenCar c = rwd_car();
+  // 10 bar: 150 N m at the wheels, 0.234 g; the rear's most share 0.45 - 0.1703 x 0.234 = 0.410,
+  // so the EMRAX (0.410 - 0.35) / 0.65 of the brake and the hydraulics the rest
+  const double decel_g = 150.0 / (285 * 0.229) / 9.81;
+  const double s = 0.45 - 0.2751 / 1.61544 * decel_g;
+  const double k = (s - 0.35) / 0.65;
+  EXPECT_NEAR(c.rear_axle_share(150), k, 1e-9);
+  const double motor = 150 * k * 0.95 / 4.18;
+  // At the onset (the VCU giving nothing yet): a ramp step of it, the hydraulics all of the brake
+  const auto first = blend_brakes(c, 10, std::array<double, 4>{}, true);
+  EXPECT_NEAR(first.regen_motor_nm[2] + first.regen_motor_nm[3], ksu_autonomy::kRegenRamp * motor, 1e-9);
+  EXPECT_NEAR(first.regen_motor_nm[2], first.regen_motor_nm[3], 1e-12);
+  EXPECT_EQ(first.regen_motor_nm[0], 0);
+  EXPECT_DOUBLE_EQ(first.brake_bar, 10);
+  // The VCU gives all of it, halved in the rear slots: the hydraulics the rest, the rear's share s
+  const auto given = blend_brakes(c, 10, std::array<double, 4>{0, 0, -motor / 2, -motor / 2}, true);
+  EXPECT_NEAR(given.regen_motor_nm[2] + given.regen_motor_nm[3], motor, 1e-9);
+  const double hydraulic = given.brake_bar / 100 * 1500;
+  EXPECT_NEAR(hydraulic + given.regen_wheel_nm, 150, 1e-9);
+  EXPECT_NEAR((hydraulic * 0.35 + given.regen_wheel_nm) / 150, s, 1e-9);
+  // Medium braking asks less; hard (past 0.59 g, 30 bar here) none: the hydraulic bias alone
+  EXPECT_LT(c.rear_axle_share(250), k);
+  EXPECT_GT(c.rear_axle_share(250), 0);
+  EXPECT_EQ(c.rear_axle_share(0.6 * 9.81 * 285 * 0.229), 0);
+  EXPECT_EQ(blend_brakes(c, 40, std::array<double, 4>{}, true).regen_motor_nm[2], 0);
+  // Stale (nothing from the VCU) or not asked: all hydraulic
+  EXPECT_DOUBLE_EQ(blend_brakes(c, 10, std::nullopt, true).brake_bar, 10);
+  EXPECT_EQ(blend_brakes(c, 10, std::nullopt, true).regen_motor_nm[2], 0);
+  EXPECT_EQ(blend_brakes(c, 10, std::array<double, 4>{0, 0, -1, -1}, false).regen_motor_nm[2], 0);
 }
 
 TEST(RegenBlend, FromTheCarsParameters) {
@@ -115,5 +168,13 @@ TEST(RegenBlend, FromTheCarsParameters) {
     const std::string name = v;
     EXPECT_EQ(car->hub[0], name != "rwd_emrax") << v;
     EXPECT_EQ(car->hub[3], name == "ng_4wd_dti") << v;
+    EXPECT_EQ(car->rear_axle, name == "rwd_emrax") << v;
+    EXPECT_TRUE(car->any_regen()) << v;
+    if (car->rear_axle) {
+      EXPECT_GT(car->final_drive, 1) << v;
+      EXPECT_GT(car->driveline_eff, 0) << v;
+      EXPECT_DOUBLE_EQ(car->front_weight, 0.5) << v;
+      EXPECT_GT(car->cg_height, 0.2) << v;
+    }
   }
 }

@@ -216,8 +216,10 @@ TEST_CASE("[EV.3.3.1] power limit override over CAN: parked only, up to the "
   CHECK(fresh.last_reported_power_limit() == POWER_LIMIT_KW);
 }
 
-TEST_CASE("[EV.3.3.3] never asks for regen, at any speed (x28: 7 speeds x 4 requests)") {
-  // No regen at all, so none between 0 and 5 km/h either
+TEST_CASE("[EV.3.3.3] an inverter with no regen limit never regenerates, at any speed (x28: 7 speeds x 4 requests)") {
+  // Without a regen limit (out of ready to drive) no regen at all, so none
+  // between 0 and 5 km/h either; the speed rule in ready to drive:
+  // test_regen_rwd
   Car car;
   enable(car);
   for (int16_t rpm : {0, 10, 50, 100, 300, 1000, 5000}) {
@@ -233,26 +235,6 @@ TEST_CASE("[EV.3.3.3] never asks for regen, at any speed (x28: 7 speeds x 4 requ
 
 //
 //// Current limit
-
-TEST_CASE("[EV.3.3.3] rwd_emrax has no regen: the brake at speed asks for "
-          "nothing, the throttle still works off it") {
-  Car car;
-  car.bms_charge_limit(200, 600);
-  car.drive_to_rtd();
-  REQUIRE(vehicle::THIS.regen_brake_travel == 0);
-  CHECK(car.pedals.regen_fraction() == 0);
-  car.inverter_motor_rpm(3000);
-  for (double brake : {0.2, 0.5, 0.9}) {
-    car.set_brake(brake);
-    for (int t = 0; t < 10; t++) {
-      car.vectornav(20, 0, -8);
-      car.run_for(10);
-    }
-    Car::InverterCommand cmd;
-    REQUIRE(car.last_inverter_command(&cmd));
-    CHECK(cmd.torque_nm >= 0);
-  }
-}
 
 TEST_CASE("instant current limit is power over voltage") {
   Car car;

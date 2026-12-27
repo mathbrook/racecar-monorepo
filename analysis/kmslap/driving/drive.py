@@ -120,12 +120,16 @@ def drive(driver, car: Car = None, motor: MotorMap | str = "228HV",
         iaxf, iayf, ibusv = S.index("ax_filt"), S.index("ay_filt"), S.index("bus_v")
         ifz = [O.index(f"fz_{w}") for w in vehicle.WHEELS]
     first = regen is not None and getattr(regen, "blend", "add") == "first"
+    # blend="first" on a car whose only motor is the EMRAX at the rear axle (rwd_emrax, #580)
+    first_rear = first and split is None
+    rear_cmd = 0.0
     if first:
-        from kmslap.car.drivetrain import HubMotor
-        from kmslap.driving.policies import hub_regen, hydraulic_after
-        hub_motor = HubMotor(car.hub_motor)
-        iht = [O.index(f"hub_torque_{w}") for w in vehicle.WHEELS]
+        from kmslap.driving.policies import hub_regen, hydraulic_after, hydraulic_after_rear, rear_regen
         ivoc, irp = O.index("pack_v_oc"), O.index("pack_resistance")
+        if not first_rear:
+            from kmslap.car.drivetrain import HubMotor
+            hub_motor = HubMotor(car.hub_motor)
+            iht = [O.index(f"hub_torque_{w}") for w in vehicle.WHEELS]
     if inverters == "native":
         from kmslap.vcu.inverter import Inverters
         inverters = Inverters(car)
@@ -181,6 +185,14 @@ def drive(driver, car: Car = None, motor: MotorMap | str = "228HV",
                         hub_cmds = hub_regen(regen, brake, car, hub_motor, [state[i] for i in iw], state[ivx],
                                              out[ivoc], out[irp], state[ibusv], pack)
                     vcu_hub_cmds = hub_cmds
+                if first_rear:
+                    # the stack's braking on rwd_emrax (#580): the EMRAX's rear share first, the
+                    # VCU's bounds against the hydraulics it now has
+                    motor_rpm = 0.5 * (state[iw[2]] + state[iw[3]]) * gr * rpm_per_rads
+                    held = hydraulic_after_rear(brake, car, out[itq]) * car.max_brake_torque
+                    rear_cmd = rear_regen(regen, brake, car, motor, motor_rpm, state[ivx], out[ivoc],
+                                          out[irp], state[ibus], pack, held, -out[iax])
+                if split is not None:
                     if inverters is not None:
                         # each wheel's ground speed: the car's, +- the yaw rate times its half track
                         half = (car.track_front / 2, -car.track_front / 2, car.track_rear / 2, -car.track_rear / 2)
@@ -211,10 +223,14 @@ def drive(driver, car: Car = None, motor: MotorMap | str = "228HV",
                     t_cmd *= regen.slip_scale(slip, dt)
             if split is not None and central_cmd <= 0.0:
                 t_cmd = max(central_cmd, -regen.max_torque) if regen is not None else 0.0
+            if first_rear and brake > 0:
+                t_cmd = rear_cmd
             wing += max(-wing_rate, min(wing_rate, wing_target - wing))
             if inverters is not None:
                 hub_cmds = inverters(t, dt, [state[i] * hub_rpm for i in iw])
-            if first:
+            if first_rear:
+                hydraulic = hydraulic_after_rear(brake, car, out[itq])
+            elif first:
                 hydraulic = hydraulic_after(brake, car, [out[i] for i in iht])
             else:
                 hydraulic = regen.hydraulic(brake) if regen is not None else brake

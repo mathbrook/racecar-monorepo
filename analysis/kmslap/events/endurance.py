@@ -111,8 +111,8 @@ def trackdrive_endurance(drivetrain: str, laps: int | None = None, soc0: float =
     (D.12.1.3, D.12.8), so no 3 minute stop and no cooling in it. The VCU's load split
     (torque_mode "load", as big-sim's hub car without torque vectoring). regen: the stack's braking,
     regen first on the hub motors (#557: RegenPolicy blend="first", the VCU's bounds, the hydraulics
-    the rest); the EMRAX's Cascadia never regenerates, so rwd_emrax brakes on its hydraulics either
-    way. False: hydraulics only (#538's prediction).
+    the rest); on rwd_emrax the EMRAX at the rear, its share of the brake that keeps the rear's under
+    its ideal at the deceleration (#580, policies.rear_regen). False: hydraulics only (#538's prediction).
 
     plan: another plan on that line to drive instead (export_trackdrive.endurance_plan: the endurance
     plan, its speeds within an energy budget a lap, #575), driven open loop (no pacer).

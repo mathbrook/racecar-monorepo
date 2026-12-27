@@ -24,5 +24,24 @@ constexpr double CDA = 1.3;         // drag coefficient x area, m^2
 constexpr double RHO = 1.226;       // air, kg/m^3
 constexpr double CRR = 0.015;       // rolling resistance
 constexpr double AERO_FRONT = 0.45; // share of downforce on the front axle
+// The hydraulic brakes' torque at full pressure, all four wheels (kmslap's
+// max_brake_torque, vehicle_params' car.max_brake_torque: an ESTIMATE on both
+// cars), and that pressure: the stack's dv_brake_pressure scale (its
+// RegenCar.full_brake_bar), and the line pressure the AN1's sensors read at it.
+// Each axle's torque is its line pressure over FULL_BRAKE_KPA times its share
+// at the bias. The one place the firmware has them: the rear-only regen
+// balance (docs/regen.md, "rwd_emrax") reads the hydraulics' torque from these
+constexpr double MAX_BRAKE_TORQUE_NM = 1500.0;
+constexpr double FULL_BRAKE_BAR = 100.0;
+constexpr double FULL_BRAKE_KPA = FULL_BRAKE_BAR * 100.0;
+
+// The rear axle's share of the braking at which both axles reach their grip
+// together, decelerating at decel_ms2 on a flat road, no aero (its downforce
+// is mostly rear-neutral at 0.45 front, and gone at low speed, the worst
+// case): the static rear weight less the load the deceleration moves forward,
+// (1 - w_f) - (h / L) a / g. More rear braking than this locks the rear first
+constexpr double ideal_rear_share(double decel_ms2) {
+  return (1.0 - FRONT_WEIGHT) - CG_HEIGHT_M / WHEELBASE_M * decel_ms2 / G;
+}
 
 } // namespace car_model
