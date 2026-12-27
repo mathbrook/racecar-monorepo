@@ -261,3 +261,37 @@ def test_combined_speed_profile_leaves_corners_to_cornering():
     acc = D.acceleration(CAR).line
     straight = speed_profile(acc, a_lat, a_long, brake, v_start=0.0)
     assert np.allclose(straight, speed_profile(acc, a_lat, a_long, brake, v_start=0.0, combined=True))
+
+
+def test_combined_speed_profile_holds_an_arcs_steady_speed():
+    # #532: no slower than the ellipse needs. On a constant-radius arc the profile is the steady
+    # state sqrt(a_lat R), the whole arc, braked into from the straight before it
+    from kmslap.driving.paths import Path, speed_profile
+    a_lat, a_long, brake, radius = 12.0, 10.0, 11.0, 30.0
+    line = Path.from_segments([("straight", 60.0), ("arc", radius, 180.0), ("straight", 60.0)])
+    v = speed_profile(line, a_lat, a_long, brake, combined=True)
+    arc = (line.s > 61.0) & (line.s < 60.0 + math.pi * radius - 1.0)
+    assert np.allclose(v[arc], math.sqrt(a_lat * radius), rtol=1e-5)    # the chords' curvature
+
+
+def test_combined_speed_profile_brakes_on_a_curve_as_late_as_the_ellipse_allows():
+    # #532: a long gentle arc into a hairpin. Braking on the arc trades lateral for longitudinal
+    # grip: with w = v^2 k / a_lat, d(arcsin w)/ds = -2 a_brake k / a_lat, so from the arc's steady
+    # speed (w = 1) down to the hairpin's takes (pi/2 - arcsin w_end) a_lat / (2 a_brake k). The
+    # braking pass used to read each point's lateral load at its forward-pass speed (the limit),
+    # allowed no braking on the arc, and took the whole arc at the hairpin's speed
+    from kmslap.driving.paths import Path, speed_profile
+    a_lat, a_long, brake, big, small = 12.0, 10.0, 11.0, 40.0, 6.0
+    line = Path.from_segments([("arc", big, 120.0), ("arc", small, 150.0)], step=0.05)
+    v = speed_profile(line, a_lat, a_long, brake, combined=True)
+    s_hairpin = big * math.radians(120.0)
+    k = 1.0 / big
+    w_end = (a_lat * small) * k / a_lat
+    distance = (math.pi / 2 - math.asin(w_end)) * a_lat / (2 * brake * k)
+    steady = math.sqrt(a_lat * big)
+    on_arc = (line.s > 0.5) & (line.s < s_hairpin - 0.5)    # the ends' one-sided curvature aside
+    assert np.allclose(v[on_arc & (line.s < s_hairpin - distance - 1.0)], steady, rtol=1e-5)
+    # Along the braking zone, the analytic curve (within the hairpin's curvature blend, a step or two)
+    zone = on_arc & (line.s > s_hairpin - distance + 1.0)
+    w = np.sin(math.asin(w_end) + 2 * brake * k / a_lat * (s_hairpin - line.s[zone]))
+    assert np.allclose(v[zone], np.sqrt(w * a_lat / k), rtol=0.02)
