@@ -1701,7 +1701,11 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 | `05_1_Analog_In_A`, `05_2_Analog_In_B` | B | APPS1/2, BSE, steering; front/rear brake and EBS pressure: divider, RC, BAT54S clamp, test point per channel |
 | `05_3_Spare_Analog_A`, `05_4_Spare_Analog_B` | B | spare analog channels 1-6 and the SDC sense dividers (`ADC_SDC_IN`, `ADC_SDC_OUT`) |
 | `05_5_Digital_In_A`, `05_6_Digital_In_B` | B | DSMS, RES go/stop, EBS state, TS active input conditioning; U501-U503 buffers to the MCU |
-| `06_Safety_Outputs`, `07_CAN` | D (re-flow pending) | |
+| `06_Safety_Outputs` | B | block sheet: six pages; harnesses `SAFETY_ARM` (SAFE_EN and the 10 MCU arming lines, 06_1 to the gates on 06_2), `GATED_INV_EN` (06_2 to U606), `GATED_EBS` (06_2 to U607), `HS_DIAG` (diagnostic enable, SEH, SEL, FAULT: 06_1 and all four high sides), single link `G_DV_RELAY` (06_2 drives U608); the block's 40 ports to `00_Top` |
+| `06_1_Watchdog_Inputs` | B | U601 watchdog, U602 arming latch, MCU inputs (series R and pull-downs) |
+| `06_2_Gating_Low_Sides` | B | U603-U605 AND gates on `SAFE_EN`, low-side drivers Q601/Q602 |
+| `06_3_High_Side_U606` ... `06_6_High_Side_U609` | B | one TPS4H160B-Q1 each: U606 inverter enables, U607 EBS valves and `STEER_EN`, U608 DV relay, RTD buzzer, DV alert, U609 ASSI lamps |
+| `07_CAN` | D (re-flow pending) | |
 | `08_CM5` | B | block sheet: four pages, harnesses `CM5_CAN` (TCAN4550 SPI, INT, RST), `CM5_PCIE` (PCIe lane, clock, CLKREQ, PERST, NVME_EN), `CM5_HOLDUP` (LTC3350 I2C, SMBALERT, PFO, CAPGD), `CM5_VN` (VN UART2 and SYNC_OUT buffer nets); the block's 30 ports to `00_Top` |
 | `08_1_CM5_Module` | B | U801A/B/E power, ground and unused MIPI/HDMI, U801D GPIO, U801C Ethernet/PCIe/USB, MCU links (U805) |
 | `08_2_CM5_NVMe_CAN` | B | J801 M.2 NVMe with the 3V3_NVME buck (U802), U803 TCAN4550 DAQ CAN controller |

@@ -1,0 +1,10 @@
+{"pages":{
+ "a":{"file":"07_1_CAN_ACC.SchDoc","title":"CAN ACC (U701)","x":12700,"top":4700},
+ "i":{"file":"07_2_CAN_INV.SchDoc","title":"CAN INV (U702)","x":12700,"top":5000},
+ "f":{"file":"07_3_CAN_FRONT_DAQ_Supply.SchDoc","title":"CAN FRONT (U703), DAQ_VSUP LDO","x":10500,"top":4900},
+ "d":{"file":"07_4_CAN_DAQ_Controller.SchDoc","title":"DAQ CAN FD controller (U704)","x":1000,"top":1700}},
+ "rails":["5V_MCU","3V3_MCU"],
+ "single":["DAQ_VSUP"],
+ "io":{"DAQ_VSUP":{"f":"output","d":"input"}},
+ "extra_ports":{"a":["CAN_STB"],"i":["CAN_STB"]},
+ "order":["a","i","f","d"]}

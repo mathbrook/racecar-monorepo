@@ -186,7 +186,7 @@ def blk(sheet, blkfile):
 def links(key, new):
     """place work/x_KEY.json (harness connectors, stubs, labels, ports, harness lines) on page NEW"""
     dp = doc(new); x = json.load(open(w(f"x_{key}.json"))); X = {"length_units": "mil"}
-    for k, tool in (("conns", "sch_place_harness_connector"), ("wires", "sch_place_wires"), ("labels", "sch_place_net_label"), ("ports", "sch_place_port"), ("harn", "sch_place_signal_harness")):
+    for k, tool in (("conns", "sch_place_harness_connector"), ("wires", "sch_place_wires"), ("labels", "sch_place_net_label"), ("ports", "sch_place_port"), ("harn", "sch_place_signal_harness"), ("pp", "sch_place_power_port")):
         if x.get(k):
             place(dp, tool, x[k], X)
     print(call("app_save_document", {"file_path": dp}).get("saved"), "links", key)
