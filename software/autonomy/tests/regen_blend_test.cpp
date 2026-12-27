@@ -58,9 +58,54 @@ TEST(RegenBlend, NoneWhenNotAskedForOrNoHubs) {
   EXPECT_EQ(blend_brakes(c, 0, std::nullopt, true).regen_motor_nm[0], 0);
   // rwd_emrax: no hub motors
   c.hub = {false, false, false, false};
-  const auto rwd = blend_brakes(c, 40, std::nullopt, true);
-  EXPECT_DOUBLE_EQ(rwd.brake_bar, 40);
-  EXPECT_EQ(rwd.regen_motor_nm[2], 0);
+  const auto none = blend_brakes(c, 40, std::nullopt, true);
+  EXPECT_DOUBLE_EQ(none.brake_bar, 40);
+  EXPECT_EQ(none.regen_motor_nm[2], 0);
+}
+
+namespace {
+
+// rwd_emrax: the EMRAX at the rear axle, through the chain (firmware/vcu docs/regen.md "rwd_emrax")
+RegenCar rwd_car() {
+  RegenCar c;
+  c.max_brake_torque = 1500;
+  c.full_brake_bar = 100;
+  c.brake_bias_front = 0.65;
+  c.rear_axle = true;
+  c.final_drive = 4.18;
+  c.driveline_eff = 0.95;
+  c.max_rear_brake_share = 0.55;
+  return c;
+}
+
+}  // namespace
+
+TEST(RegenBlend, RearAxleMotorTakesTheRearShareThatKeepsTheBalance) {
+  const RegenCar c = rwd_car();
+  // (0.55 - 0.35) / 0.65 of the brake: the hydraulics on the rest, the rear's share of all 0.55
+  const double k = 0.2 / 0.65;
+  EXPECT_NEAR(c.rear_axle_share(), k, 1e-12);
+  const auto s = blend_brakes(c, 40, std::nullopt, true);  // 600 N m at the wheels
+  const double motor = 600 * k * 0.95 / 4.18;
+  EXPECT_NEAR(s.regen_motor_nm[2] + s.regen_motor_nm[3], motor, 1e-9);
+  EXPECT_NEAR(s.regen_motor_nm[2], s.regen_motor_nm[3], 1e-12);
+  EXPECT_EQ(s.regen_motor_nm[0], 0);
+  EXPECT_EQ(s.regen_motor_nm[1], 0);
+  EXPECT_DOUBLE_EQ(s.brake_bar, 40);  // nothing from the VCU yet
+  // The VCU gives all of it, halved in the rear slots: the hydraulics the rest, and the rear's
+  // share of the total (hydraulic rear plus regen) is 0.55
+  const auto given = blend_brakes(c, 40, std::array<double, 4>{0, 0, -motor / 2, -motor / 2}, true);
+  EXPECT_NEAR(given.regen_wheel_nm, 600 * k, 1e-9);
+  const double hydraulic = given.brake_bar / 100 * 1500;
+  EXPECT_NEAR(hydraulic + given.regen_wheel_nm, 600, 1e-9);
+  EXPECT_NEAR((hydraulic * 0.35 + given.regen_wheel_nm) / 600, 0.55, 1e-9);
+  // Stale (nothing from the VCU) or not asked: all hydraulic
+  EXPECT_DOUBLE_EQ(blend_brakes(c, 40, std::nullopt, true).brake_bar, 40);
+  EXPECT_EQ(blend_brakes(c, 40, std::array<double, 4>{0, 0, -5, -5}, false).regen_motor_nm[2], 0);
+  // A share no bigger than the hydraulics' own rear share: no regen
+  RegenCar tight = c;
+  tight.max_rear_brake_share = 0.35;
+  EXPECT_EQ(blend_brakes(tight, 40, std::nullopt, true).regen_motor_nm[2], 0);
 }
 
 TEST(RegenBlend, FromTheCarsParameters) {
@@ -75,5 +120,11 @@ TEST(RegenBlend, FromTheCarsParameters) {
     const std::string name = v;
     EXPECT_EQ(car->hub[0], name != "rwd_emrax") << v;
     EXPECT_EQ(car->hub[3], name == "ng_4wd_dti") << v;
+    EXPECT_EQ(car->rear_axle, name != "ng_4wd_dti") << v;
+    EXPECT_TRUE(car->any_regen()) << v;
+    if (car->rear_axle) {
+      EXPECT_GT(car->final_drive, 1) << v;
+      EXPECT_GT(car->driveline_eff, 0) << v;
+    }
   }
 }

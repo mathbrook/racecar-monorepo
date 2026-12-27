@@ -87,7 +87,7 @@ public:
   // request can never be over, whatever the inverters say now
   double full_scale() const;
   // Full regen, the same way: what the regen-capable motors can take back
-  // at the wheels (positive; 0 on rwd_emrax)
+  // at the wheels (positive)
   double max_regen_request();
   // The driver's (or traction control's, or the Pi's) request, in those
   // units, out to the motors: on the hub cars split by torque_split.
@@ -115,6 +115,20 @@ public:
                      uint32_t now_ms);
   // The hydraulics' front share of the brake torque (vehicle::THIS's)
   void set_brake_bias(double front) { brake_bias_front = front; }
+  // A car with regen at the rear axle only (vehicle::THIS's
+  // max_rear_brake_share, 0 for none): the rear's hydraulics and regen
+  // together at most this share of all the braking, against the hydraulics'
+  // torque now (set_hydraulic_brake)
+  void set_max_rear_brake_share(double share) { max_rear_share = share; }
+  // The hydraulic brakes' torque now, all four wheels, N m: the stack's
+  // pressure in Driverless Mode, the brake pedal's travel otherwise
+  void set_hydraulic_brake(double wheel_nm) {
+    hydraulic_nm = wheel_nm > 0 ? wheel_nm : 0; // and NaN
+  }
+  // The most regen the rear axle may add to hydraulics of wheel_nm (N m at
+  // the wheels) within max_rear_brake_share: ((s - (1 - b)) / (1 - s)) x
+  // wheel_nm, b the bias, s the share. 0 without a share
+  double rear_regen_room(double wheel_nm) const;
   // What the last command put on all the wheels together, N m (hub cars)
   double total_wheel_torque() const;
   // ...and on drive i's motor
@@ -175,6 +189,7 @@ private:
   // front's (motor_nm and wheel, all negative or 0)
   void balance_regen();
   double brake_bias_front = 0.65;
+  double max_rear_share = 0, hydraulic_nm = 0;
   double vx = 0, ax = 0;
   torque_split::Mode split_mode = torque_split::Mode::LOAD;
   double front_bias = 0.45;

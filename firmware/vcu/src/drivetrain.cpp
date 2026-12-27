@@ -83,10 +83,10 @@ double Drivetrain::torque_limit_for(size_t i) const {
 void Drivetrain::set_torque_limits(bool on) {
   for (size_t i = 0; i < n; i++) {
     inverters[i]->set_torque_limit(on ? torque_limit_for(i) : 0);
-    // Regen on the hub motors only: the Cascadia's never been set up for
-    // it, so rwd_emrax (and the EMRAX on the awd cars) never regenerates
-    const bool can_regen = drives[i].inverter != InverterKind::CASCADIA_PM100;
-    inverters[i]->set_regen_limit(on && can_regen ? torque_limit_for(i) : 0);
+    // Every motor regenerates up to its torque limit, the Cascadia too
+    // (docs/regen.md, "rwd_emrax"): the EMRAX's curve and the pack's limits
+    // bound it below that
+    inverters[i]->set_regen_limit(on ? torque_limit_for(i) : 0);
   }
 }
 
@@ -176,7 +176,12 @@ void Drivetrain::set_current_limits(uint16_t charge_limit,
       n ? inverters[0]->get_instant_current_limit(pack_voltage) : 0;
   for (size_t i = 0; i < n; i++) {
     if (n == 1) {
-      inverters[i]->set_current_limits(charge_limit, uint16_t(total));
+      // The Cascadia's charge limit (its 0x202) is the BMS's too, so it
+      // holds regen's current itself (0 while the BMS isn't heard).
+      // `charge_limit` only if it's lower
+      const double ccl = std::floor(charge_limit_a);
+      inverters[i]->set_current_limits(
+          ccl < charge_limit ? uint16_t(ccl) : charge_limit, uint16_t(total));
       continue;
     }
     const double s = power_share(i);
@@ -263,6 +268,24 @@ double Drivetrain::max_regen_request() {
 
 void Drivetrain::command(double request, uint32_t now_ms) {
   if (n == 1) {
+    // rwd_emrax: N m at the motor. Regen (docs/regen.md, "rwd_emrax") down
+    // to what the EMRAX can take back at its speed, then the pack's limits,
+    // the slip and the rear-only balance, as the hub cars' and the stack's
+    if (request < 0 && std::isfinite(request)) {
+      const double cap =
+          regen_wheel_cap(0) * drives[0].gear_eff / drives[0].gear_ratio;
+      motor_nm[0] = request < -cap ? -cap : request;
+      wheel[0] = motor_nm[0] * drives[0].gear_ratio / drives[0].gear_eff;
+      limit_regen(now_ms);
+      balance_regen();
+      inverters[0]->command_torque(motor_nm[0]);
+      last_command_ms = now_ms;
+      return;
+    }
+    slip_keep[0] = 1;
+    last_command_ms = now_ms;
+    motor_nm[0] = request > 0 ? request : 0; // and NaN
+    wheel[0] = motor_nm[0] * drives[0].gear_ratio * drives[0].gear_eff;
     inverters[0]->command_torque(request);
     return;
   }
@@ -312,6 +335,14 @@ void Drivetrain::command_regen(const double *asked_motor_nm, double fade,
   last_command_ms = now_ms;
 }
 
+double Drivetrain::rear_regen_room(double wheel_nm) const {
+  const double b = brake_bias_front, s = max_rear_share;
+  if (!(b > 0 && b < 1) || !(s > 0 && s < 1) || !(wheel_nm > 0))
+    return 0;
+  const double k = (s - (1 - b)) / (1 - s);
+  return k > 0 ? k * wheel_nm : 0;
+}
+
 void Drivetrain::balance_regen() {
   const double b = brake_bias_front;
   if (!(b > 0 && b < 1))
@@ -321,6 +352,25 @@ void Drivetrain::balance_regen() {
     const bool is_front = drives[i].position == Position::FL ||
                           drives[i].position == Position::FR;
     (is_front ? front : rear) += -wheel[i];
+  }
+  // Rear-only regen (rwd_emrax): there's no front regen to hold it to, so
+  // against the hydraulics. Their rear share (1 - b) of H plus the regen R,
+  // over H + R, at most s: R <= (s - (1 - b)) / (1 - s) x H. The rear can't
+  // take more of the braking than that whatever the driver or the stack
+  // asks, so it doesn't lock before the front
+  if (max_rear_share > 0) {
+    const double rear_max = rear_regen_room(hydraulic_nm);
+    if (!(rear > rear_max)) // and NaN
+      return;
+    const double scale = rear > 0 ? rear_max / rear : 0;
+    for (size_t i = 0; i < n; i++) {
+      if (drives[i].position == Position::FL ||
+          drives[i].position == Position::FR)
+        continue;
+      motor_nm[i] *= scale;
+      wheel[i] *= scale;
+    }
+    return;
   }
   // The rear's at most (1 - b) / b of the front's: the hydraulics' balance
   // or more to the front (more understeer, never less stable)

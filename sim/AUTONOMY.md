@@ -687,8 +687,11 @@ FSAE 2027's D.12 and D.13 on the driverless car:
   I^2 R heat) and its CCL (0x1806E5F4) is the cells' continuous charge rating held to keep the
   highest cell under its maximum voltage. 0x6B1's Pack_Current is the Orion's sign, + discharging.
   The scorer's energy is the Energy Meter's signed integral, so net: D.13.4.2 gives regen full
-  credit; each lap's regen is reported apart. rwd_emrax's Cascadia never regenerates (the firmware's
-  decision): it brakes on its hydraulics alone.
+  credit; each lap's regen is reported apart. rwd_emrax (#580): the EMRAX regenerates at the rear
+  alone, the stack asking it for (s - (1 - b)) / b of the brake (b the hydraulic bias 0.65, s the
+  rear's most share of all the braking, 0.55: 0.31) in `dv_regen_command`'s two rear slots, the VCU
+  bounding it as the hub cars' and against the hydraulics it has, the hydraulics the rest; the plant's
+  EMRAX generates through its datasheet efficiency map and the 0.97 inverter estimate.
 - **Not modelled:** the motors' and inverters' temperatures and derating (neither the plant nor the
   VCU has them).
 - **The pacing (#575): the stack's, the VCU's bounds unchanged.** The pack is big enough if the car

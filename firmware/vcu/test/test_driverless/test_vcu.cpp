@@ -311,21 +311,6 @@ TEST_CASE("Driving: the stack's torque in place of the pedal") {
     CHECK(request_nm() == 0);
     CHECK(commanded_nm(car) == 0);
   }
-  SUBCASE("rwd_emrax: the stack's regen (dv_regen_command) asks nothing of "
-          "the Cascadia, which never regenerates; its torque stands") {
-    ksu::can::Tx<ksu::can::dv_regen_command> regen;
-    regen.msg.dv_regen_fl = regen.msg.dv_regen_fr = 20;
-    regen.msg.dv_regen_rl = regen.msg.dv_regen_rr = 20;
-    for (int i = 0; i < 20; i++) {
-      can_message m;
-      m.id = ksu::can::dv_regen_command::kId;
-      m.length = regen.encode(m.buf.byte);
-      sim::bus(TEENSY_CAN3).inject(m);
-      stack.run(car, 10);
-    }
-    CHECK(request_nm() == doctest::Approx(40).epsilon(0.01));
-    CHECK(commanded_nm(car) >= 0);
-  }
   SUBCASE("the stack going quiet: no torque from the pass it's stale") {
     stack.talking = false;
     uint32_t waited = 0;
@@ -834,6 +819,83 @@ TEST_CASE("[DO.1.1.1] the VectorNav quiet at the end: the motors' speed is "
     car.vcu.dv_hardware.ebs = dv::Ebs::ACTIVATED;
     stack.run(car, 50);
     CHECK(car.vcu.dv_out.status == dv::Status::FINISHED);
+  }
+}
+
+namespace {
+
+// The stack's dv_regen_command: rl and rr (the EMRAX's two halves), now
+void send_regen(double rl, double rr) {
+  static ksu::can::Tx<ksu::can::dv_regen_command> regen; // its counter runs on
+  regen.msg.dv_regen_rl = rl;
+  regen.msg.dv_regen_rr = rr;
+  can_message m;
+  m.id = ksu::can::dv_regen_command::kId;
+  m.length = regen.encode(m.buf.byte);
+  sim::bus(TEENSY_CAN3).inject(m);
+}
+
+// What the VCU reports it commands, fl fr rl rr (vcu_motor_torque_commands)
+ksu::can::vcu_motor_torque_commands motor_report() {
+  ksu::can::vcu_motor_torque_commands m;
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN3), &m));
+  return m;
+}
+
+} // namespace
+
+TEST_CASE("rwd_emrax in Driving: the stack's regen at the rear axle "
+          "(docs/regen.md, \"rwd_emrax\"), bounded against its hydraulics") {
+  const double ratio = vehicle::THIS.drives[0].gear_ratio;
+  const double eff = vehicle::THIS.drives[0].gear_eff;
+  const double b = vehicle::THIS.brake_bias_front;
+  const double s = vehicle::THIS.max_rear_brake_share;
+  Car car;
+  FakeStack stack;
+  driving(car, stack);
+  stack.speed_ms = 20;
+  stack.motor_rpm = int(20 * 60 / WHEEL_CIRCUMFRANCE_M * ratio);
+  stack.torque_nm = 0;
+  stack.brake_bar = 40; // 600 N m of hydraulics
+  // The stack's regen with its drive command, the BMS's limits every 800 ms
+  auto run = [&](double rl, double rr, uint32_t ms, bool regen = true) {
+    for (uint32_t t = 0; t < ms; t += 10) {
+      if (t % 800 == 0)
+        car.bms_charge_limit(200, 600);
+      if (regen)
+        send_regen(rl, rr);
+      stack.run(car, 10);
+    }
+  };
+  const double room_motor = (s - (1 - b)) / (1 - s) * 600 * eff / ratio;
+  REQUIRE(room_motor > 60);
+
+  // The two rear halves together, at the EMRAX
+  run(25, 25, 300);
+  CHECK(commanded_nm(car) == doctest::Approx(-50).epsilon(0.01));
+  // ...reported back halved, as the stack asks
+  CHECK(motor_report().vcu_motor_torque_rl == doctest::Approx(-25).epsilon(0.01));
+  CHECK(motor_report().vcu_motor_torque_rr == doctest::Approx(-25).epsilon(0.01));
+  CHECK(motor_report().vcu_motor_torque_fl == 0);
+
+  SUBCASE("more than the balance allows on 600 N m of hydraulics: cut to it") {
+    run(40, 40, 300);
+    CHECK(commanded_nm(car) == doctest::Approx(-room_motor).epsilon(0.01));
+  }
+  SUBCASE("the stack's pressure gone: no hydraulics, so no room for regen") {
+    stack.brake_bar = 0;
+    run(25, 25, 300);
+    CHECK(commanded_nm(car) == 0);
+  }
+  SUBCASE("its regen frame quiet: none within its stale_after, not a fault") {
+    run(0, 0, ksu::can::dv_regen_command::kStaleAfterMs + 30, false);
+    CHECK(commanded_nm(car) == 0);
+    CHECK(car.vcu.dv_out.stack_drives);
+  }
+  SUBCASE("the stack aborts: no regen, the hydraulics stop the car") {
+    stack.abort = true;
+    run(25, 25, 100);
+    CHECK(commanded_nm(car) >= 0);
   }
 }
 #endif

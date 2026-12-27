@@ -329,7 +329,9 @@ int main(int argc, char** argv) {
     }
     spdlog::info("braking: {}", regen_car->any_hub()
                                     ? "regen first on the hub motors, the hydraulics the rest"
-                                    : "hydraulic only (no hub motors)");
+                                    : regen_car->rear_axle
+                                          ? "regen first at the rear axle (its balance share), the hydraulics the rest"
+                                          : "hydraulic only (no motor regenerates)");
     if (map) {
       // A plan may carry the planner's limits (kmslap export-dv --profile fast); else its own
       PlannerConfig planner;
@@ -807,7 +809,7 @@ int main(int argc, char** argv) {
     uint8_t data_out[8];
     const uint8_t len = tx.encode(data_out);
     sender.send(ksu::can::dv_drive_command::kId, false, data_out, len);
-    if (regen_car && regen_car->any_hub()) {
+    if (regen_car && regen_car->any_regen()) {
       auto& r = regen_tx.msg;
       r.dv_regen_fl = brakes.regen_motor_nm[0];
       r.dv_regen_fr = brakes.regen_motor_nm[1];

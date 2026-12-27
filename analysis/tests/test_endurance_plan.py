@@ -78,7 +78,8 @@ def test_the_packs_usable_energy():
 
 
 def test_the_endurance_plan_file(tmp_path):
-    p = endurance_plan("rwd_emrax", calibrate=False)
+    # Without regen (rwd_emrax's is on by default since #580): e_cum only rises
+    p = endurance_plan("rwd_emrax", calibrate=False, regen=False)
     write_endurance("rwd_emrax", tmp_path, plan=p)
     doc = json.loads((tmp_path / "plans" / "ac18_endurance_rwd_emrax.json").read_text())
     plan, pacer = doc["plan"], doc["plan"]["pacer"]

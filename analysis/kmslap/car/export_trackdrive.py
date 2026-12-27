@@ -173,8 +173,8 @@ def endurance_plan(drivetrain: str, soc_end: float = SOC_END, laps: int = ENDURA
     left on the car (or the big sim) the stack's pacer closes, from the BMS.
 
     regen: the driverless car's regen first (#557, RegenPolicy blend="first": the stack asks the hub
-    motors first, the VCU bounds them, the hydraulics take the rest); None: the car's own (the hub
-    cars regenerate, the EMRAX's Cascadia never does). With it the OCP counts regen_eff of the braking
+    motors first, the VCU bounds them, the hydraulics take the rest; rwd_emrax's EMRAX its rear
+    share, #580); None: on (every car regenerates). With it the OCP counts regen_eff of the braking
     work back (a first guess), and the calibration lap measures it (what came back over the OCP's
     braking work) for the final solve. Returns trackdrive_plan's fields with the budgeted speeds (v),
     trackdrive's as v_max (the pacer's ceiling), the energy along the lap (e_cum, kWh) and the
@@ -184,7 +184,7 @@ def endurance_plan(drivetrain: str, soc_end: float = SOC_END, laps: int = ENDURA
     from kmslap.models.mintime import solve_on_line
     tp = trackdrive_plan(drivetrain)
     if regen is None:
-        regen = bool(tp.car.hub_front or tp.car.hub_rear)
+        regen = True  # the hub motors, and rwd_emrax's EMRAX at the rear (#580)
     r_eff = regen_eff if regen else None
     a_long = power_limited_accel(tp.car, PathFollower.accel_max)
     _, usable, floor = pack_energy(soc_end, [1.0])

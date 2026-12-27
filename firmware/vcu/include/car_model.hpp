@@ -24,5 +24,11 @@ constexpr double CDA = 1.3;         // drag coefficient x area, m^2
 constexpr double RHO = 1.226;       // air, kg/m^3
 constexpr double CRR = 0.015;       // rolling resistance
 constexpr double AERO_FRONT = 0.45; // share of downforce on the front axle
+// The hydraulic brakes' torque at full pressure, all four wheels (kmslap's
+// max_brake_torque, an ESTIMATE on both cars), and that pressure: the stack's
+// dv_brake_pressure scale (its RegenCar.full_brake_bar). The rear-only regen
+// balance (docs/regen.md, "rwd_emrax") reads the hydraulics' torque from these
+constexpr double MAX_BRAKE_TORQUE_NM = 1500.0;
+constexpr double FULL_BRAKE_BAR = 100.0;
 
 } // namespace car_model

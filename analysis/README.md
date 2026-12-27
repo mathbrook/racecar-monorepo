@@ -287,8 +287,12 @@ its speed, the 5-8 km/h fade, the BMS's continuous charge limit at the VCU's 0.9
 efficiency estimate, the fade to 595 V, the rear no more than the bias's share); and
 `hydraulic_after` gives the hydraulics the rest, less what the motors delivered. The hub
 motors' and inverters' losses generating are the model's own map (DTI's F-MOT iron and
-copper losses, `HubMotor.efficiency`, both ways). The EMRAX's Cascadia never regenerates, so
-on rwd_emrax it's the hydraulics alone. `kmslap endurance-trackdrive -d CAR` uses it by
+copper losses, `HubMotor.efficiency`, both ways). On rwd_emrax (#580) the EMRAX regenerates at
+the rear alone: `rear_axle_share` of the brake ((s - (1 - b)) / b, so the rear's share of all
+the braking, its hydraulics and the regen, is `max_rear_brake_share` s, 0.55), bounded by
+`policies.rear_regen` as the VCU bounds it (also against the hydraulics now), the hydraulics the
+rest (`hydraulic_after_rear`); its generating losses are the EMRAX datasheet's efficiency map and
+the 0.97 inverter estimate. `kmslap endurance-trackdrive -d CAR` uses it by
 default (`--no-regen`: #538's hydraulics only) and prints each lap's regen.
 
 **Strategy tuning:** `kmslap strategy [--regen]` (into `out/strategy/`) searches pace
