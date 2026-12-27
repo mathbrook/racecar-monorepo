@@ -897,25 +897,26 @@ the walk's ends.
   VCU's load split alone. The mapping stack's planner takes 15 m/s, 8 lateral, 7 accelerating, 8
   braking from the fast plans (its own: 12, 5.5, 4.5, 6), further inside: its line is laid from a map
   still being built.
-- `big-sim --fast`, 0 cones unless said (the fast columns with the plans as re-exported after the
-  review, 6950dac). Time; peak body slip; peak yaw rate; lateral error from the track's middle
+- `big-sim --fast`, 0 cones unless said (the fast columns with the plans as re-exported with the
+  fixed-point braking, #532; skidpad and given-line autocross re-run, their lateral error not
+  re-measured). Time; peak body slip; peak yaw rate; lateral error from the track's middle
   (rms / peak, the plant's truth); qp's yaw rate error (rms / peak):
 
   | run | fixed, conservative | fixed, fast | qp, conservative | qp, fast |
   |---|---|---|---|---|
   | acceleration | 4.44 s; 0.0 deg | 3.60 s; 0.0 deg | 4.44 s; 0.8 deg | 3.66 s; 0.7 deg |
-  | skidpad | 5.76 s; 2.4 deg; 78 deg/s; 0.04/0.11 m | 5.61 s; 5.7; 93; 0.07/0.22 | 5.76 s; 2.5; 74; 0.04/0.09; 0.10/0.87 rad/s | 5.61 s; 3.5; 83; 0.06/0.11; 0.11/0.71 |
-  | autocross | 30.68 s; 4.6; 74; 0.11/0.32 | 31.34 s, **1 cone (FAIL)**; 7.9; 81; 0.24/1.00 | 30.90 s; 5.0; 83; 0.06/0.16; 0.17/1.05 | 31.48 s; 6.3; 90; 0.09/0.32; 0.17/1.33 |
+  | skidpad | 5.76 s; 2.4 deg; 78 deg/s; 0.04/0.11 m | 5.43 s; 5.7; 92 | 5.76 s; 2.5; 74; 0.04/0.09; 0.10/0.87 rad/s | 5.42 s; 3.6; 81; 0.11/0.82 |
+  | autocross | 30.68 s; 4.6; 74; 0.11/0.32 | 29.31 s; 6.7; 71 | 30.90 s; 5.0; 83; 0.06/0.16; 0.17/1.05 | 29.61 s; 5.6; 86; 0.18/1.21 |
   | autocross `--map` | 43.48 s; 4.3; 74; 0.14/0.51 | 38.08 s; 3.2; 87; 0.12/0.42 | 43.60 s; 3.4; 87; 0.14/0.50; 0.17/0.76 | 37.98 s; 4.1; 97; 0.12/0.41; 0.27/1.13 |
   | dv_autocross_2 `--map --sensor-noise` | 40.02 s; 6.2; 78; 0.17/0.65 | 34.76 s; 4.4; 88; 0.15/0.60 | 40.08 s; 6.0; 86; 0.17/0.64; 0.19/0.81 | 34.53 s; 3.6; 102; 0.15/0.57; 0.29/1.15 |
   | dv_autocross_3 `--map --sensor-noise` | 35.84 s; 4.8; 80; 0.21/0.62 | 31.04 s; 5.1; 86; 0.17/0.57 | 35.92 s; 4.2; 98; 0.21/0.62; 0.19/0.91 | 31.40 s; 4.1; 116; 0.18/0.57; 0.28/1.19 |
   | `--laps 1` (ac18, not a DV plan) | 57.76 s; 14.2; 111 | | 58.24 s; 14.6; 112 | |
 
-  The mapped runs and acceleration are the same as before the re-export (the mapping stack plans its
-  own speeds; acceleration is a straight). The fast plans take 0.15-5.4 s off, but the given-line
-  autocross only 0.6 s on qp and it fails on fixed; qp holds the fast plans' slip lower (skidpad 3.5
-  against 5.7 deg). Before the re-export: skidpad 5.43 s both, autocross 29.30 (fixed) / 29.63 s (qp),
-  both clean.
+  The mapped runs and acceleration are the same as before either re-export (the mapping stack plans
+  its own speeds; acceleration is a straight). The fast plans take 0.3-5.4 s off, given-line
+  autocross 1.3-1.4 s, and every run is clean; qp holds the fast plans' slip lower (skidpad 3.6
+  against 5.7 deg, autocross 5.6 against 6.7). With 6950dac's plans (braking at the forward pass's
+  lateral load): skidpad 5.61 s both, autocross 31.34 s and 1 cone (fixed) / 31.48 s (qp).
 - **The yaw rate request** (above), `--controller qp --yaw-request`: every request taken (none stale,
   out of order or out of range). Path following does not measurably improve: lateral error rms within
   0.005 m of qp without it on every run (autocross 0.063 against 0.060, fast 0.078 against 0.074;
@@ -929,13 +930,18 @@ the walk's ends.
   step's two lateral loads (the ellipse now holds to 1 + 1e-13 per step, entry included). The fast
   plans were re-exported (the table's fast columns). dv_autocross_1 `--plans fast --controller qp
   --yaw-request`: 31.54 s, 0 cones, 6.5 deg, every request taken.
-- **Why the re-exported fast autocross is 1.9-2.0 s slower:** the braking pass reads a point's
-  lateral load at its speed after the forward pass, an upper bound on its final speed. Where that
-  bound is at the lateral limit (the long gentle curves, curvature 0.013-0.023 1/m, capped near
-  25 m/s) no braking is allowed there, so the speed must already be down before it: the plan is up to
-  7.5 m/s lower over 218 m of dv_autocross_1 (20.6 to 15.3 m/s at 24-49 m, 20.1 to 12.6 at 165-196 m,
-  23.3 to 16.8 at 269-321 m). Conservative, not wrong; the plan's own run time rises 2.5 s.
-- **Why fixed now puts down a cone** (cone 33, blue, at s 160 m): not the follower over-driving the
+- **Why 6950dac's fast autocross was 1.9-2.0 s slower, and the fix (#532):** the braking pass read a
+  point's lateral load at its speed after the forward pass, an upper bound on its final speed. Where
+  that bound is at the lateral limit (the long gentle curves, curvature 0.013-0.023 1/m, capped near
+  25 m/s) no braking was allowed there, so the speed had to be down before it: the plan was up to
+  7.5 m/s lower over 218 m of dv_autocross_1. Now each braking step's near end is solved for at its
+  own final speed (`_brake_entry` in kmslap/driving/paths.py: the larger root of the ellipse's
+  quadratic in v^2, the far end's share at its final speed too), so the profile is the ellipse's
+  fixed point and still holds it to 1 + 1e-9 per step. A constant-radius arc keeps sqrt(a_lat R) and
+  a curve into a hairpin brakes on the analytic curve (tests in analysis/tests/test_dv_tracks.py).
+  Plan time: dv_autocross_1 31.90 to 29.36 s, dv_autocross_2 30.88 to 28.89, dv_autocross_3 29.43
+  to 26.73, dv_skidpad 25.50 to 24.63; acceleration and the EBS test unchanged.
+- **Why fixed put down a cone with 6950dac's plans** (cone 33, blue, at s 160 m; clean again with #532's): not the follower over-driving the
   speed. Through the corner before it the car is within 0.7 m/s of the plan (0.4 under at its peak
   slip, off the throttle and
   the brake), but 1.0 m off the line, at 13.3 m/s^2 lateral (the plan's limit is 12.7) and 7.9 deg of
@@ -944,4 +950,5 @@ the walk's ends.
   6.7 deg) and missed the cone. The plan's speed at the cone is the same in both (17.7 m/s, then
   9.1 m/s^2 out of the corner). So it is the fast plan's thin lateral margin on the fixed split,
   which the changed approach exposed, rather than the speed profile or the follower's speed control.
-  Nothing was tuned: the fast plans want qp on this car until the load split is looked at again.
+  Nothing was tuned. With #532's plans fixed is clean (29.31 s, 6.7 deg against qp's 5.6), but the
+  margin on the fixed split is still thinner than qp's.
