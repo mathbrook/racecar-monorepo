@@ -86,3 +86,8 @@ CAN driver. No answers yet.
   (0-100 bar sensor, check FSAE brake-light rule before drawing).
 - `5V_MCU` gets more headroom: U202 LMR36015-Q1 (1.5 A) -> LM61460-Q1 (6 A), the same 5 V/400 kHz design as `5V_CM5`
   (4.7 uH SRP1265A, 6 x 22 uF). Fifth LM61460 on the BOM; 3V3_DBG can then come off `5V_MCU` with no separate buck.
+- Status LEDs everywhere (spec section 9, 6b78ce7). Extras approved (user, all 10): FRAM fault log; keep LSE + RTC backup
+  (move ORIN_ATTN off PC14 if the pin budget allows); board temperature sensors; read existing current-sense outputs;
+  bench buttons; board ID; test points per rail; enclosure humidity/water sensor (rain test); MCU update over CAN (firmware,
+  tq note only); spare-pin header. To be specced as step-4 sections 10-19.
+- Power sequencing: stays MCU domain-level + hardware PG chains inside each domain; no PMIC (see reply 2026-12-27).
