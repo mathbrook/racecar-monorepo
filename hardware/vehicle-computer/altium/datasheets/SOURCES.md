@@ -25,7 +25,7 @@ working copy and stay out of Git (`.gitignore`; the PcbLib embeds the models it 
 | TPS7B81-Q1.pdf | 40 V 150 mA LDO, 5V_BSPD (U201, TPS7B8150-Q1); DGN0008G land pattern p. 28 | TI SBVS370F, September 2025 | https://www.ti.com/lit/ds/symlink/tps7b81-q1.pdf |
 | TPS1H200A-Q1.pdf | 40 V smart high-side switch, FRONT_PWR and VN_PWR (U102, U103); DGN0008K land pattern p. 28 | TI SLVSEE0E, May 2026 | https://www.ti.com/lit/ds/symlink/tps1h200a-q1.pdf |
 | TPS1663.pdf | 60 V 6 A eFuse considered for LIDAR_PWR (not used yet: its symbol is held by the pin-table check) | TI SLVSET9G, April 2026 | https://www.ti.com/lit/ds/symlink/tps1663.pdf |
-| LM61460-Q1.pdf | 36 V 6 A buck, 5V_CM5 (U207); RJR0014A land pattern p. 56; component table p. 31 | TI SNVSB70F, June 2021 | https://www.ti.com/lit/ds/symlink/lm61460-q1.pdf |
+| LM61460-Q1.pdf | 36 V 6 A buck, 5V_CM5 (U207), 5V_MCU (U202); RJR0014A land pattern p. 56; component table p. 31 | TI SNVSB70F, June 2021 | https://www.ti.com/lit/ds/symlink/lm61460-q1.pdf |
 | LM5176-Q1.pdf | 55 V 4-switch buck-boost controller for VIN_ORIN (U902, 09_Orin): PWP0028V land pattern p. 39; design procedure 8.2 (Eq. 11-46) | TI SNVSB46B, August 2021 | https://www.ti.com/lit/ds/symlink/lm5176-q1.pdf |
 | NVMFS6H836NL.pdf | 80 V N-MOSFET, AEC-Q101, DFN5 5x6 (Q101, Q102; Q901-Q904, the LM5176 power stage); soldering footprint p. 6 | onsemi NVMFS6H836NL/D Rev. 1, May 2022 (case 488AA issue N) | https://www.onsemi.com/download/data-sheet/pdf/nvmfs6h836nl-d.pdf |
 | Bourns_SMBJ.pdf | TVS SMBJ40A, SMBJ28A (input, back to back), SMBJ36A (ACT_IN); recommended footprint p. 3 | Bourns SMBJ, REV. 09/20 | https://www.bourns.com/docs/Product-Datasheets/smbj.pdf |
