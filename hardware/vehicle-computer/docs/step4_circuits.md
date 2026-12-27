@@ -597,6 +597,36 @@ lines back on EXTI pins), give the switch its own SPI again if wanted, and the s
 The SDC senses stay on the internal ADC (independent of the SPI ADCs, read-only, P-13).
 Section 10's `ADC_APPS2` move (PA1 -> PA6) is void.
 
+## 12. Telemetry radio on switch port 5 with 24 V passive PoE (user, 2026-12-27)
+
+**Radio.** Ubiquiti Bullet AC (B-DB-AC / BulletAC-IP67), datasheet read 2026-12-27: Gigabit
+Ethernet port; **24 V passive PoE, pairs 4,5 + and 7,8 return**; supply 24 VDC 0.3 A minimum;
+max 8 W (B-DB-AC) / 7 W (IP67); -40 to 70 °C.
+
+**Switch ports after this:** P1 CM5, P2 Orin, P3 OS1, P4 debug laptop (J1213, M12 X-coded),
+**P5 telemetry radio (new)**, P6 MCU RMII (section 10), P7 unused (SGMII on the KSZ9477*; no
+cheap use).
+
+**Circuit (page 10_5_Telemetry_PoE, new; connector on 12).**
+- P5 through PoE-rated magnetics with the line-side centre taps brought out (TG111-E001J24 is
+  not rated for DC on the taps*; pick a 1000BASE-T PoE part, ≥ 0.5 A a tap).
+- `POE_24V`: buck-boost from `LV_PROT` to 24.0 V (LV is 9-32 V, so both directions are needed),
+  ≥ 0.5 A. Candidate: LM5176-Q1 (U902's part, reused) or a smaller 1 A buck-boost*.
+- `POE_OUT`: TPS1H200A-Q1 eFuse, 0.5 A limit, IN on `EN_POE` (100k pull-down: off by default,
+  P-3), FAULT to an expander input; status LED (section 9); TVS on the output.
+- Injection: `POE_OUT` on the pair C centre tap (pins 4,5), GND return on pair D (pins 7,8),
+  as the radio's spec; 1000BASE-T data still on all four pairs.
+- Connector: new M12 X-coded 8-pin (as J1212/J1213; HARTING X-coding carries PoE*), Bob Smith
+  termination on pairs A/B only, shell to `CHASSIS`.
+- Power: up to 8 W + converter loss on `LV_PROT`; add to the power budget and U101's breaker.
+- R-19: off-car telemetry one way, enforced in the CM5/switch config (VLAN/ACL), not hardware.
+
+**Laptop access.** Ethernet: J1213 (P4) with an M12-X to RJ45 cable. USB: the debug USB-C
+already reaches the CM5's USB boot port through the hub (#574); with the CM5 in USB device
+mode (NCM/RNDIS gadget) the laptop gets a network link through the CM5 into the switch. That
+is software only and works while the CM5 runs; a hardware USB-Ethernet NIC on the hub would
+need a free switch port (none left after P5).
+
 ## Open questions (with a recommendation each)
 
 1. **J1218 VBUS rating** (TE 2340901-1: 1.5 A a contact vs 5 A family figure). Recommend: get

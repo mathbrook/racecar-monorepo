@@ -92,3 +92,4 @@ CAN driver. No answers yet.
   tq note only); spare-pin header. To be specced as step-4 sections 10-19.
 - Power sequencing: stays MCU domain-level + hardware PG chains inside each domain; no PMIC (see reply 2026-12-27).
 - Analog inputs move to external SPI ADCs on a dedicated SPI5 (user); APPS1/APPS2 on different chips. Spec section 11.
+- Telemetry: Bullet AC on switch P5 with 24 V passive PoE (pins 4,5+ / 7,8-), MCU-switched eFuse; spec section 12.
