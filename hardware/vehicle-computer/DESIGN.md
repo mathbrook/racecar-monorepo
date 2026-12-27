@@ -66,6 +66,15 @@ The user (binding):
   and boots first. Only the MCU drives safety outputs (DV relay, EBS, inverter enables,
   steering enable). The modules reach the MCU over CAN or SPI, as requests it checks. The MCU
   has a watchdog over each module and controls its power and reset.
+- **The Pi decides, the MCU executes** (2026-12-26). Every driving decision is the modules':
+  vehicle control on the CM5, and on the Orin the autonomy stack's mission, its torque,
+  steering and brakes, when a run is done (it asks for Finished) and when it must end (it asks
+  for Emergency, `dv_abort`). The MCU is a thin safety executor: the watchdog on each module,
+  the safety outputs, the hard bounds on every request (torque, steering), the rules' timings
+  (DD.3.2.2's 5 s before Go, DD.3.2.3's 3 s hold) and the safety reactions that act whatever a
+  module says (the remote stop, the DSMS, the mission switch, the EBS and DSB checks, the TS
+  lost). A request that a rule conditions, it checks before acting: Finished only at a
+  standstill (DO.1.1.1). `firmware/vcu/docs/driverless.md` "Who decides what" has the list.
 - **The BSPD is on this board** (the motherboard approach), as a hardware island: discrete
   comparators and a latch, its own regulator, its trip opens the shutdown circuit directly.
   The MCU reads its state lines only (P-13, [The BSPD](#the-bspd)).
@@ -253,6 +262,12 @@ the parts the firmware owns). "DV" is the FSAE Driverless Supplement 2026 as
 | R-41 | On a sudden LV loss the logger syncs and unmounts its storage: about 1 s of hold-up on the CM5 domain. | Q13 decided |
 
 ## Partitioning rules
+
+The split they serve: the Pi decides, the MCU executes. The modules make every driving
+decision and send it as a request; the MCU checks it, bounds it and acts on it, and keeps only
+what must work whatever the modules do (the watchdogs, the safety outputs, the rules' timings
+and safety reactions). Nothing below gives a module a path to a safety output except through a
+request the MCU checks.
 
 Each rule is a requirement with its test. "Safety outputs" are: the DV relay drive, the EBS
 outputs, the four inverter enables, the steering enable (IF-28 to IF-35 below). The BSPD's

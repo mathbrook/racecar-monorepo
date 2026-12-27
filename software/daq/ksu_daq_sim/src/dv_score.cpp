@@ -244,7 +244,8 @@ void DvScore::observe_reason(int reason, int abort_reason) {
 const char* DvScore::reason_name(int reason) {
   static constexpr const char* kNames[] = {"none",          "remote stop",     "stack silent", "dsb fault",
                                            "steering fault", "dsms off",        "mission changed",
-                                           "brake released", "ebs triggered",   "ts lost",      "stack abort"};
+                                           "brake released", "ebs triggered",   "ts lost",      "stack abort",
+                                           "inspection overrun"};
   return reason >= 0 && reason < int(std::size(kNames)) ? kNames[reason] : "?";
 }
 

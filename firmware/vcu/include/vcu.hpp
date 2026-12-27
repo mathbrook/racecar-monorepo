@@ -245,6 +245,12 @@ public:
   void send_dv_actuators_message();
   // dv_drive_command's torque, held to the drivetrain's most (its units)
   double dv_torque_request() const;
+  // The Driverless System's standstill while the VectorNav is quiet (#543):
+  // every motor's speed heard within MOTOR_SPEED_STALE_MS, each under
+  // dv::STANDSTILL_SPEED_MS at its wheel
+  bool motors_stopped() const;
+  static constexpr uint32_t MOTOR_SPEED_STALE_MS = 100;
+  Freshness motor_speed_heard[Drivetrain::MAX_DRIVES];
   // The hub cars: what each motor was sent (vcu_motor_torque_commands)
   void send_motor_torque_message();
   // Which of FL, FR, RL, RR the car has: bit n for vehicle::Position n

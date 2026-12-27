@@ -22,7 +22,7 @@ the sim's clock (`--fast`, The clock below): each scored, in seconds. CI runs:
 - smoke tests that take seconds: the stack starts, a message round-trips through Zenoh
   into an MCAP and back out through replay, and the sim reaches Ready, then Driving;
 - the missions, `big-sim --fast --mission NAME --check` (acceleration, skidpad, autocross, the
-  EBS test, inspection, autocross on the stack's own map, two laps of trackdrive) and three faults to Emergency
+  EBS test, inspection, autocross on the stack's own map, two laps of trackdrive, two of endurance) and three faults to Emergency
   (`remote-stop`, `stack-silent`, and `off-course` on autocross: the stack's own abort), and one of them run twice to show it's the same run
   (`sim/determinism.sh`). In `_sim.yml`; real time stays on the laptop.
 
@@ -130,14 +130,39 @@ their signals so the VCU's state machine can be tested against them.
   wheel speeds, the VCU's status. Ground truth (the car's true pose, where the cones really
   are) goes to the scorer and Foxglove, never to the stack. Each step below removes a piece
   of ground truth the stack starts out with.
-- **The stack drives; the VCU executes and supervises.** Every driving decision is the
-  stack's, including ending a run it can't go on with (`dv_abort`, #539). The VCU checks
-  what it asks for, as with the Pi supervisor (`firmware/vcu/docs/pi-supervisor.md`):
-  bounded requests, a rolling counter and a CRC, a timeout. It runs the Driverless System
-  Status and its safety reactions (the remote stop, the DSMS, the EBS and DSB checks, the
-  rules' timings), and only it commands the actuators. If the stack goes quiet while
-  driving, or asks to end the run, the VCU opens the shutdown circuit and the EBS stops
-  the car.
+- **The stack decides, the VCU executes** (decided 2026-12-26, #543). Every driving
+  decision is the stack's: the mission (the line, the laps, the stop, the inspection's
+  sweep and its length), the torque, steering and brakes, stopping the car at the end and
+  asking for Finished (`dv_mission_finished`), and ending a run it can't go on with
+  (`dv_abort`, #539). The VCU is a thin safety executor. It checks what the stack asks for,
+  as with the Pi supervisor (`firmware/vcu/docs/pi-supervisor.md`): bounded requests, a
+  rolling counter and a CRC, a timeout. It accepts Finished only on DO.1.1.1's conditions (in
+  Driving, at a standstill). It keeps the safety reactions that act whatever the stack says
+  (the remote stop, the DSMS, the mission switch, the EBS and DSB checks, the TS lost), the
+  rules' timings (5 s before Go, DD.3.2.2; the 3 s hold, DD.3.2.3) and the hard bounds, and
+  only it commands the actuators and the shutdown circuit. If the stack goes quiet while
+  driving, or asks to end the run, the VCU opens the shutdown circuit and the EBS stops the
+  car. Who decides what, with the rules: `firmware/vcu/docs/driverless.md`, "Who decides
+  what".
+
+```mermaid
+flowchart LR
+    subgraph stack["the stack decides (car computer)"]
+        mission["the mission: line, laps, stop,<br/>the inspection's 26 s"] --> drive["torque, steering, brakes"]
+        mission --> fin["Finished asked for<br/>(stopped by its own brakes)"]
+        sup["supervisor"] --> abort["dv_abort + reason"]
+    end
+    subgraph vcu["the VCU executes (MCU)"]
+        bounds["hard bounds: torque, ±30 deg,<br/>20 bar held before Driving"]
+        accept["Finished accepted: Driving, past the 3 s hold,<br/>at a standstill (DO.1.1.1); the brake floor till then;<br/>the inspection's 29.5 s backstop (DO.1.3.2)"]
+        react["safety reactions, whatever the stack says:<br/>remote stop, DSMS, mission switch, EBS/DSB,<br/>TS lost, the stack silent; 5 s Go, 3 s hold"]
+        relay["DV relay / shutdown circuit"]
+    end
+    drive -- "dv_drive_command" --> bounds --> act["steering, DSB, inverters"]
+    fin -- "dv_mission_finished" --> accept -- "open" --> relay
+    abort -- "dv_abort" --> react -- "open" --> relay
+    relay --> ebs["EBS: Finished or Emergency"]
+```
 - **Same binaries, sim or car.** The stack doesn't know it's in a sim. What changes is where
   its sensor streams come from.
 
@@ -429,9 +454,10 @@ the buses the car has today, until the CAN FD car changes them:
   allows it.
 - **The dash -> the VCU:** the mission selection, and the DSMS's position.
 
-The VCU runs the Driverless System Status, the missions' start and finish, the startup
-check and the watchdogs. In Driving, the stack's torque request stands in for the pedal,
-inside the VCU's own limits. It's tested natively like everything else in
+The VCU runs the Driverless System Status, the start's rules (Go after 5 s, the 3 s hold),
+accepting the stack's Finished at a standstill, the startup check and the watchdogs; the
+missions themselves, and when they're done, are the stack's (#543). In Driving, the stack's
+torque request stands in for the pedal, inside the VCU's own limits. It's tested natively like everything else in
 `firmware/vcu`.
 
 ### Stub actuators
@@ -534,6 +560,40 @@ sequenceDiagram
   (each event at its sim time, the score). CI runs it on the mapped autocross.
 - The course sweep (#441, done 2026-12-25): `nix run .#sweep` (sim/README.md, "The course sweep").
 
+### Rendered sensors on the clock (#555)
+
+`big-sim --fast --mission autocross --map --sensors rendered-lidar`: Gazebo renders the OS1 and
+the stack's detector finds the cones in its scans. Gazebo and the detector are members of the
+clock (`gz`, `lidar`), and Zenoh messages between members are counted on the clock as CAN frames
+are: a member's ack says how many it has published on a topic (`perception/os1/points=N`), the
+tick carries the sums, and a member waits until it has received that many on the topic before it
+steps (`Subscriber::wait_received`). Whatever link a message takes, each step sees exactly the
+messages sent before it. A scan reaches the driver two ticks after its time.
+
+```mermaid
+sequenceDiagram
+    participant P as plant (the clock)
+    participant G as gz (ksu_autonomy_gz_lidar + Gazebo)
+    participant L as lidar (ksu_autonomy_lidar_cones)
+    participant S as stack (ksu_autonomy_driver)
+    Note over G: due every 100 ms of sim time; L and S every tick
+    P->>G: sim/truth/pose (every 10 ms), then tick k "... sim/truth/pose=n"
+    G->>G: wait for pose n, send it down fd 3: ksu::PosePipe sets the car,<br/>steps the world, the gpu_lidar renders, the scan comes back on fd 4
+    G->>L: perception/os1/points (foxglove.PointCloud, stamped T_k)
+    G->>P: ack k "... perception/os1/points=m"
+    P->>L: tick k+1 "... perception/os1/points=m"
+    L->>L: wait for scan m: ground, clusters, cones, colours
+    L->>S: perception/os1/cones (ConeArray, stamped T_k)
+    L->>P: ack k+1 "... perception/os1/cones=c"
+    P->>S: tick k+2 "... perception/os1/cones=c"
+    S->>S: wait for cones c, map them at the pose of T_k, plan, drive
+```
+
+Gazebo steps only when asked: with no pose to render, `ksu::PosePipe` holds its world's loop, so a
+scan that takes 100 ms of wall time to render costs the run 100 ms and changes nothing else. The
+render is instantaneous at the tick's pose (a real OS1 sweeps its columns over the 100 ms), and
+the detector's own time isn't modelled (its cones reach the driver 2 ms after the scan's stamp).
+
 ## The yaw rate request (#445)
 
 On the hub motor car the stack's path follower can ask the Pi's torque vectoring
@@ -584,6 +644,57 @@ sequenceDiagram
   ticks, so which tick a request arrives on can differ run to run (as the perception faults). The
   runs with it are not in `sim/determinism.sh`.
 
+## Endurance (#538)
+
+`big-sim --fast --mission endurance --check`: the stack drives trackdrive's plan (ac18's smoothed
+centreline at the conservative DV limits, `kmslap export-trackdrive`) for about 22 km, and the run is
+scored for the energy and the pack as well as the laps. The rules have no driverless endurance (the DV
+supplement's dynamic events are acceleration, skidpad, autocross and, later, trackdrive), so this is
+FSAE 2027's D.12 and D.13 on the driverless car:
+
+- **The distance (D.12.2.1):** about 22 km: 19 laps of ac18 (1177 m), 22.4 km. ac18 is an endurance
+  course, not a DV one (its tightest turn, smoothed, is 4.2 m, short of DD.4.4.1's 4.5). The plan's
+  average, about 53 km/h, is inside D.12.2.2's 48-57.
+- **The mission switch:** trackdrive. The VCU knows nothing of endurance: same mission, more laps, the
+  stack stopping itself 15 m past the line after the last.
+- **The driver change (D.12.1.3, D.12.8): ignored.** There is no driver to change, and nothing a team
+  could do in it (D.12.7.2) applies. The run is one stint with no 3 minute stop. That is the harder
+  case for the pack (no rest to cool in; kmslap's driver-change stop cools it) and changes no time:
+  the driver change lap is deleted from the time anyway (D.12.8.3).
+- **The pack:** the BMS sim's (every cell's SOC and temperature, I^2 R heating against a lumped
+  cooling to 25 C ambient, with cell-to-cell spread in capacity, resistance and cooling), starting
+  full (D.13.2.2) at 25 C. The plant reads what the BMS says on CAN, as the car would: the SOC (0x6B3,
+  0.5 %), every cell sensor (`bms_cell_temps`, 0.5 C) and the lowest cell (0x6B2).
+- **Scored** (`software/daq` `ksu_daq/sim/endurance_score.hpp`, beside `dv_score.hpp`'s laps, time,
+  cones and stop): the energy as the Energy Meter integrates it (EV.3.2.6: the pack's voltage times its
+  current), net and each lap's; peak power and the Energy Meter's violations (EV.3.4.1: over 80 kW for
+  100 ms, or in the 500 ms average; 60 s each, EV.3.5.2); the corrected time (D.12.13.1: 2 s a cone);
+  energy per 100 km against efficiency's ceiling (D.13.4.5, 30.8 kWh / 100 km: over it, no efficiency
+  points; reported, not failed). It **fails** if a cell reaches the lower of its datasheet's continuous
+  discharge maximum and 60 C (EV.8.5.2; 45 C on the COSMX 95B0D0HD, whose intermittent figure is 70 C:
+  the conservative reading), a cell falls under its datasheet minimum (EV.8.4.2, 3.0 V), the pack
+  runs flat, or the car doesn't finish its laps (trackdrive's rules: a car standing short of them
+  ends the run).
+- **Not modelled:** the motors' and inverters' temperatures and derating (neither the plant nor the
+  VCU has them), and regen: the plant can (the hub cars' `regen_enabled`), but the stack asks the VCU
+  for torque of 0 or more and hydraulic brake pressure (`dv_torque_request` has no negative range), so
+  a driverless car brakes on its hydraulics alone. Both are gaps on the energy side, not the stack's.
+- **The prediction:** `kmslap endurance-trackdrive -d VEHICLE` drives the same plan in kmslap's
+  double-track model (`trackdrive_endurance`: the same line and speeds, one stint, the load split, no
+  regen, the lumped pack with no cell spread).
+
+```mermaid
+flowchart LR
+    stack["ksu_autonomy_driver<br/>trackdrive's plan, 19 laps"] -- "dv_drive_command<br/>(torque >= 0, brake bar)" --> vcu[VCU]
+    vcu -- "inverter commands" --> plant["ksu_daq_plant<br/>(the car)"]
+    plant -- "the inverters' DC current" --> bms["ksu_daq_bms_sim<br/>(every cell: SOC, heat)"]
+    bms -- "0x6B1 pack V, I<br/>0x6B2 lowest cell<br/>0x6B3 SOC<br/>bms_cell_temps" --> plant
+    plant --> dv["dv_score.hpp<br/>laps, time, cones, stop"]
+    plant -- "V x I each ms,<br/>each lap's end,<br/>the BMS's cells" --> en["endurance_score.hpp<br/>kWh, 80 kW, SOC,<br/>hottest cell, lowest cell"]
+    dv --> verdict["PASS: endurance,<br/>or FAIL and why"]
+    en --> verdict
+```
+
 ## Steps
 
 0. **A spike.** Check that Gazebo (gz Harmonic) runs from Nix. It isn't in nixpkgs;
@@ -619,7 +730,8 @@ sequenceDiagram
    - Gazebo, posed from the plant every step, with the world generated from the track,
      renders the ZED 2i pair and the OS1 (its `gpu_lidar`), bridged to Zenoh.
    - The lockstep clock, if the laptop can't render in real time.
-   - LiDAR cones: ground removal and clustering with PCL, not our own.
+   - LiDAR cones: ground removal and clustering with PCL, not our own. (The OS1, done
+     2026-12-26, #555: Progress below. The ZED 2i is a later task.)
    - Camera cones: an FSOCO-trained detector, ONNX on the CPU in the sim, TensorRT on
      the Orin.
    - Check, on a laptop: the step 3 missions on rendered sensors, cone recall against
@@ -669,7 +781,8 @@ where the stub actuators live with the Cascadia and ACU models.
 - `firmware/vcu/include/driverless.hpp`: the Driverless System Status (DO.1.1.1's
   flowchart) and the VCU's half of a run. It closes the DV relay once the brakes hold
   pressure, and takes Go only after 5 s in Ready. It hands the actuators to the stack
-  only in Driving, and ends the inspection mission at 26 s. A mission is finished at a
+  only in Driving, and ends the inspection mission at 26 s (since #543 the stack's to end; the
+  VCU keeps a 29.5 s backstop). A mission is finished at a
   standstill (by opening the relay, so the EBS activating is Finished). It also drives
   the status lights and the alert sound.
 - Every fault opens the relay and ends in Emergency, with the reason kept for
@@ -1094,7 +1207,7 @@ the walk's ends.
   abort, `vcu_dv_abort_reason` (19-22) and `vcu_dv_abort_held` (23) in `vcu_dv_status`. The logger's
   field numbers stay: signals added later take theirs from the spec (`proto: N`, past the others).
 - **The VCU** (`driverless.cpp`): the abort, read from any fresh good frame, opens the relay in any
-  state with it closed (Off before Ready, Ready, Driving, finishing): Emergency, latched as every
+  state with it closed (Off before Ready, Ready, Driving, then "finishing", #543's Finished asked for): Emergency, latched as every
   fault is; the relay won't close while the stack aborts; after Finished it changes nothing. Tests in
   `test_driverless` (mid-run, in Ready and before, finishing, repeated, after Finished, a corrupt
   frame, a reason without the bit, through the firmware over CAN).
@@ -1112,3 +1225,163 @@ the walk's ends.
   on the mapped autocross agrees.
 - Merged with #511's 3 s hold (DD.3.2.3): the abort during the hold opens the relay like any
   fault (test_driverless; big-sim `--fault off-course@SEC` in the hold).
+
+### 2026-12-26: endurance, about 22 km on trackdrive's plan, the energy and the pack scored (#538)
+
+- Design as built: Endurance, above. `big-sim --mission endurance` (trackdrive on the switch, 19 laps of
+  ac18, the pack full at 25 C); the plant's `--endurance` scores `endurance_score.hpp` beside `dv_score.hpp`;
+  CI runs two laps (165.8 s, 0.82 kWh, PASS). `kmslap endurance-trackdrive` predicts it on the same plan.
+- **Neither car finishes: both run the pack flat.** `big-sim --fast --mission endurance --check`, the
+  conservative plan, the load split, no regen:
+
+  | | ng_4wd_dti | rwd_emrax |
+  |---|--:|--:|
+  | laps (of 19) | 15, 17.7 km | 16, 18.9 km |
+  | lap times | 83.95, 81.05, then 79.3-80.4 s | 85.86, 82.92, then 81.2-82.1 s; the 16th 83.60 |
+  | energy, each lap | 0.413-0.422 kWh | 0.397-0.422 kWh (0.343 the 16th) |
+  | energy from the pack | 6.39 kWh (36.1 kWh / 100 km) | 6.38 kWh (33.8 kWh / 100 km) |
+  | SOC | 100 to 5.0 % | 100 to 5.0 % |
+  | the hottest cell | 39.0 C (limit 45) | 39.0 C |
+  | peak power, violations | 79.2 kW, 0 | 79.8 kW, 0 |
+  | the end | stood 572 m into lap 16, DNF | stood 249 m into lap 17, DNF |
+
+  Both fail for the energy, not the heat: at 5 % SOC the pack's open-circuit voltage is at the cells'
+  3.0 V floor, the plant's pack gives no more, the car stands in Driving and the scorer ends the run
+  (DD.2.1.3 b) with a cell at 2.789 V (EV.8.4.2: the BMS sim's weakest cell, whose spread the plant's
+  lumped pack limit doesn't see). Both also exceed efficiency's ceiling (30.8 kWh / 100 km, D.13.4.5).
+  No fade from heat: the laps get faster over the first five (the pack warming, its resistance falling)
+  and hold to 0.1 s until the pack is nearly flat. Nothing was tuned.
+- **kmslap's prediction** (`kmslap endurance-trackdrive`, the same line and speeds, the lumped pack):
+  ng_4wd_dti 17 laps (20.0 km), 0.381-0.383 kWh a lap, laps 79.9-81.6 s, 6.43 kWh, 35.9 C; rwd_emrax 16
+  laps (18.8 km), 0.398-0.424 kWh a lap, laps 81.0-85.6 s, 6.40 kWh, 37.7 C. Both run flat at 5.0 % too.
+  rwd_emrax agrees within 0.5 % a lap on energy and 0.1 s on lap time. ng_4wd_dti uses 10 % more a lap
+  in big-sim (0.42 against 0.38 kWh) at 0.6 s a lap faster: two laps fewer. Not root-caused; the
+  differences between the two are the stack (its own estimate, CAN, the stub steering, the VCU's torque
+  path and the DTI command model) against kmslap's follower on the truth. The hottest cell is 1-3 C over
+  kmslap's lumped pack: the BMS sim's cell spread (resistance 3.5 %, cooling 10 %) puts one cell above
+  the average.
+- Left: regen for a driverless car (the stack can't ask for negative torque) and the motors' and
+  inverters' temperatures, neither modelled (#557).
+
+### 2026-12-26: the OS1 rendered in the loop, cones from its scans (#555)
+
+`big-sim --private --fast --mission autocross --map --check --sensors rendered-lidar` (ng_4wd_dti,
+dv_autocross_1): **PASS, 50.44 s, 0 cones**, stopped 18.29 m past the finish, Finished 0.22 s after.
+The stack mapped all 214 cones from its own detections; the plant sent no cones at all.
+
+- **What renders** (sim/gazebo, "The OS1 in the loop"): the track's world from its file
+  (`gen_world.py`: every cone as DD.1.1 has it, its stripes as their own meshes with their
+  `laser_retro`), and the OS1-128 (128 x 1024, 45 degrees, 10 Hz, 0.5-90 m, 1 cm noise) as a
+  `gpu_lidar` on the nose where analysis/kmslap/chassis puts it. Gazebo does no physics: the
+  `ksu::PosePipe` plugin puts the car where the plant's true pose says before each scan.
+- **How it's synced:** "Rendered sensors on the clock", above. Gazebo's scans and the detector's
+  cones are counted on the sim's clock like CAN frames, so the run is the same run however slow the
+  render.
+- **The detector** (`ksu_autonomy_lidar_cones`, `lidar_cones.hpp`): crop to 25 m, PCL's RANSAC
+  plane (within 10 degrees of level, 3 cm) for the ground, Euclidean clusters (0.2 m), a cone's
+  size (at most 0.5 m wide, 0.08-0.6 m tall), the axis 5 cm behind the returns' centroid, and the
+  colour from the stripes: the returns at the stripe's height against those above and below, a
+  white stripe (blue or orange; the body's brightness tells which), a black one (yellow), taller
+  than 0.4 m large orange. Without the stripe's band (too few rings), the body's brightness alone at
+  confidence 0.4; else the colour is unknown, which the mapper doesn't take (driver.cpp
+  `to_colour`): the cone is mapped once it's near enough. The mapper and planner are unchanged.
+- **Against the truth** (`tools/cone_recall.py` on the run's 703 scans: every cone on the track,
+  hidden or not, from the car's true pose at each scan's stamp):
+
+  | range from the sensor | recall | precision | error mean / RMS | colour right | unknown |
+  |---|---|---|---|---|---|
+  | 0-5 m | 100.0% | 100.0% | 3 / 5 mm | 99.0% | 0.0% |
+  | 5-10 m | 99.5% | 100.0% | 9 / 11 mm | 93.1% | 0.1% |
+  | 10-15 m | 92.5% | 100.0% | 15 / 18 mm | 88.3% | 12.9% |
+  | 15-20 m | 67.2% | 100.0% | 25 / 29 mm | 97.5% | 5.4% |
+  | 20-25 m | 15.3% | 99.0% | 33 / 38 mm | 100.0% | 6.0% |
+
+  With the OS1 236 mm off the ground a cone past 15 m is 1-3 rings tall and the cones in front
+  hide more of the row. Gazebo's world is ideal (a flat, featureless ground, a perfect intensity per
+  part), so these are an upper bound, not the car's.
+- **Wall time per scan on the laptop** (AMD Ryzen 5 7640U, its Radeon 760M through Mesa's radeonsi, EGL
+  headless, with other sims running; 703 scans): Gazebo, pose in to points out, mean 29.2 ms (median
+  27.7, p95 34.2; the first 649 ms); the detector mean 8.3 ms (p95 11.2): unpack 0.3, crop 0.5, ground
+  1.4, clusters 6.0, shape and colour 0.01. The whole run takes 101 s of wall time against 46 s on the
+  synthetic cones, so rendering costs about 0.08 s a scan across all the members; both well inside the
+  OS1's 100 ms. On the Pi it's still to be measured (from recordings of the points: the recorder
+  leaves them out by default, `--exclude`).
+- **Deterministic:** `sim/determinism.sh --private --mission autocross --map --check --sensors
+  rendered-lidar` runs it twice: every plant line the same.
+- **Slower than on the synthetic cones** (43.64 s on the same build): the coloured cones end about 10-15 m
+  ahead instead of the synthetic sensor's 25 m, so the line the planner lays is shorter and the car
+  brakes for its end more often. More rings (an OS1-128 mounted higher, or pitched down) or the
+  camera's colours (the next task) would lengthen it.
+- **Not modelled:** the OS1's sweep over the 100 ms (each scan is at one pose), the detector's own
+  latency (its cones reach the driver 2 ms after the scan), rain and sunlight.
+- **Checks:** `lidar_cones_test` (CI) on two scans Gazebo rendered of dv_autocross_1, saved in
+  `tests/data`; `test_gen_world.py` (CI, `.#checks.x86_64-linux.gazebo-world`) on every track's
+  world. CI renders nothing: `--sensors rendered-lidar` needs `KSU_GZ_OS1` and runs on a laptop.
+
+### 2026-12-26: the stack decides, the VCU executes (#543)
+
+The user's decision: the stack makes every driving decision, the VCU is a thin safety executor.
+What the VCU still decided, and where it went:
+
+- **The inspection's length** (the VCU ended it 26 s into Driving): now the stack's
+  `InspectionDriver::kDriveS`; after it the stack stops (no torque, steering straight, 50 bar) and
+  asks for Finished. The VCU ends nothing on a timer.
+- **Braking to the stop** (the VCU took the brakes, 20 bar, and stopped the stack driving once it
+  said it was done): the stack brakes the car itself, as its drivers already did, and asks for
+  Finished. Asked for while rolling, nothing changes: the stack still drives, and going silent is
+  still a fault (it wasn't while "finishing").
+- **Finished**: the stack's request (`dv_mission_finished`, unchanged on CAN, its doc reworded); the
+  VCU accepts it only in Driving, the relay closed and no fault that pass, at a standstill that lasts
+  (0.2 s under 0.1 m/s): DO.1.1.1's "mission finished and vehicle at standstill".
+- **Stayed on the VCU**, whatever the stack says: the watchdog on the stack (DT.3.2: a silent stack
+  stops by the EBS), the DV relay and every safety output (DT.4, DO.2.3), Ready's conditions
+  (DO.1.1.1, DT.3.1.3), Go only from the remote stop after 5 s (DD.3.2.2), the 3 s hold (DD.3.2.3),
+  steering only when ready to drive (DT.2.2.2), the remote stop (DT.3.3), the DSMS (DT.1.1), the
+  mission switch (DO.1.2.1), the TS lost, the torque and steering bounds, the lights and the sound
+  (DO.1.1.3, DT.1.4.2).
+- Tests: `test_driverless` (inspection runs on until the stack asks; Finished while rolling: the
+  stack drives on, silence is Emergency, a request taken back, a fault the pass it would stand;
+  only from Driving; through the firmware: the stack's brakes and steering pass while it asks),
+  `driver_test` (the inspection asks after 26 s). The big sim's runs are the regression: every
+  mission's Finished now comes from the stack's request at its own stop.
+- Run (`--fast`, both cars where named): acceleration 4.44 s, skidpad 5.77 s, autocross 30.68 s,
+  mapped 43.64 / 40.00 / 35.79 s, trackdrive 803.43 s (ng_4wd_dti) and 821.28 s (rwd_emrax), each
+  Finished 0.22-0.23 s after the stack's stop; ebs-test; inspection Finished 26.03 s after Go on the
+  stack's request; remote-stop, stack-silent, off-course (and @1, in the hold), perception-lost and
+  -long; `sim/determinism.sh` on the mapped autocross agrees.
+- **Review follow-up, the VCU's floors** (the rules' timings and floors stay the VCU's): the
+  inspection's backstop (`INSPECTION_END_MS`, 29.5 s after Go: Finished at a standstill, else
+  Emergency `inspection overrun`, `vcu_dv_reason` 11; DO.1.3.2), no Finished in the 3 s hold
+  (DD.3.2.3), a brake floor of 20 bar once the stack asks for Finished until accepted, and the
+  standstill from the motors' speeds while the VectorNav is quiet. A stack that exits right
+  after asking for Finished is Emergency (stack silent): conservative, kept. Tests in
+  `test_driverless`; the big sim's inspection, ebs-test, autocross and trackdrive `--check` and
+  `sim/determinism.sh` unchanged.
+
+### 2026-12-26: the endurance replay's oddities, checked (#569)
+
+- **0x6B1 Pack_Current is filled and right.** Over the whole ng_4wd_dti run the logged frame follows the
+  plant's bus current (correlation 0.9991, both 12.309 Ah); it reads 0 only when nothing is drawn (37 % of
+  frames, 35 % for the plant). The replay's extractor never read 0x6B1. Every other BMS field the sim
+  sends checked the same way: the voltages, SOC (0.5 %), the cell voltages (0.1 mV) and temperatures.
+- **The hub torque was the demand, not a cap.** The VCU passes the stack's request through 1:1 (median
+  commanded / requested 1.000); the plan's 6 m/s^2 and, at the top, the 80 kW at the pack ask at most
+  ~13.4 N m a motor (kmslap's own follower on the same plan: 11.5). The extractor's ×0.492 ÷ √2 is
+  the plant's own scaling; its zeros while the pack gives power are the inverters' torque lag after a
+  command drops (the plant's `torque_tau`), which a torque rebuilt from the commands doesn't have.
+  Fixed: the plant now logs each hub's torque after the lag, the hub and drive power and the drag on
+  `/plant/state` (no more rebuilding), and fills the DTIs' `Actual_ACCurrent`, which was 0, so the VCU
+  read every hub motor's torque as 0 (its log and traction control's readback; traction control only
+  reads a rear-axle motor, which the hub car hasn't, so nothing drove differently).
+- **The 4WD's 10 % over kmslap a lap is not a unit or a cap.** Lap 1, ng_4wd_dti: pack 0.420 kWh in
+  big-sim against 0.393 in kmslap, at the same efficiency from the pack to the motors (both 1.066),
+  so 7 % more work at the motors (0.394 against 0.368 kWh): 0.014 more of it braking (0.223 against
+  0.209 kWh; the brakes on 53 % of the time at the wheels against 40 %), the rest drag and the tyres.
+  The stack brakes as kmslap's follower does (44 brake applications against 43, the brake asked for
+  40 % of the time, never with torque); the difference is the chain the stack drives through (its
+  estimate, CAN, the VCU, the DSB's 50 ms, the inverters' lag) at each change between driving and
+  braking. Not tuned. The fixes above don't change the energy.
+- **The hottest cell in whole degrees is the Orion's frame:** 0x6B2's High_Temperature is 8 bits at
+  1 C (the Orion DBC), and the BMS sim rounds to it as the Orion would. Our own cell frame
+  (`bms_cell_temps`) carries 0.5 C, and the endurance score reads that. The plant's `pack_temp` (the
+  replay's temperature series) is 0x6B2's Average_Temperature, so it moves in whole degrees too.

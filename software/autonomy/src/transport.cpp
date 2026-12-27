@@ -139,12 +139,13 @@ Subscriber::Subscriber(const Session& session, const std::vector<std::string>& t
                       sample.get_payload().as_string()};
     {
       std::lock_guard lock(queue->mutex);
+      ++queue->received[envelope.topic];
       queue->messages.push_back(std::move(envelope));
       if (queue->messages.size() > kDepth) {
         queue->messages.pop_front();
       }
     }
-    queue->ready.notify_one();
+    queue->ready.notify_all();  // a receive and a wait_received may both be waiting
   };
   // One subscriber per topic, each an exact key
   std::vector<std::string> keys;
@@ -162,6 +163,20 @@ Subscriber::Subscriber(const Session& session, const std::vector<std::string>& t
 
 Subscriber::~Subscriber() {
   subscribers_.clear();  // undeclared first: no callback runs once they're gone
+}
+
+uint64_t Subscriber::received(const std::string& topic) const {
+  std::lock_guard lock(queue_->mutex);
+  const auto it = queue_->received.find(topic);
+  return it == queue_->received.end() ? 0 : it->second;
+}
+
+bool Subscriber::wait_received(const std::string& topic, uint64_t n, std::chrono::milliseconds timeout) {
+  std::unique_lock lock(queue_->mutex);
+  return queue_->ready.wait_for(lock, timeout, [&] {
+    const auto it = queue_->received.find(topic);
+    return (it == queue_->received.end() ? 0 : it->second) >= n;
+  });
 }
 
 std::optional<Envelope> Subscriber::receive_now() {

@@ -27,7 +27,9 @@ writeShellApplication {
   name = "gz";
   text = ''
     GZ_CONFIG_PATH=$(< ${paths}/config)''${GZ_CONFIG_PATH:+:$GZ_CONFIG_PATH}
-    LD_LIBRARY_PATH=${mesa}/lib:$(< ${paths}/libs)''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+    # Not the caller's LD_LIBRARY_PATH: what a desktop puts there (alsa, pipewire) is built against
+    # the system's glibc, newer than Gazebo's, and stops Gazebo loading its own libraries
+    LD_LIBRARY_PATH=${mesa}/lib:$(< ${paths}/libs)
     # WSL: mesa's d3d12 driver reaches the GPU through Windows' libraries
     if [[ -d /usr/lib/wsl/lib ]]; then
       LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/lib/wsl/lib

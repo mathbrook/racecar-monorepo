@@ -40,7 +40,7 @@ torque until the throttle is back under 5% (EV.4.7).
     nix run .#big-sim -- --mission autocross                  # a generated course
     nix run .#big-sim -- --mission autocross --track dv_autocross_2   # another, or ac18
     nix run .#big-sim -- --mission ebs-test                   # 40 km/h, then the remote stop
-    nix run .#big-sim -- --mission inspection                 # steering swept, drivetrain slow, about 28 s
+    nix run .#big-sim -- --mission inspection                 # steering swept, drivetrain slow, about 26 s
     nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
     nix run .#big-sim -- --private --mission skidpad --check  # scored: pass or fail
     nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
@@ -69,6 +69,15 @@ scored on their own terms:
   drives `plans/ac18_trackdrive_VEHICLE` (`kmslap export-trackdrive`: ac18's centreline, smoothed, as a loop
   at the conservative DV plans' limits), not autodrive's minimum-time racing line, and stops
   itself 15 m past the line after its laps. DD.4.6: no trackdrive event in 2027.
+- **endurance (#538):** trackdrive on the mission switch for about 22 km (D.12.2.1: 19 laps of ac18,
+  22.4 km; `--laps N` for fewer, CI runs two), the pack starting full (D.13.2.2), scored as trackdrive
+  and with the energy and the pack too (`ksu_daq/sim/endurance_score.hpp`): the pack's V x I as the
+  Energy Meter integrates it and each lap's share, its 80 kW (EV.3.3.1, EV.3.4.1's violations, 60 s
+  each), and the BMS sim's SOC, every cell's temperature and the lowest cell voltage from its CAN
+  frames. It fails if a cell reaches the lower of the datasheet's continuous discharge maximum and
+  60 C (EV.8.5.2: 45 C on the COSMX cells) or falls under its minimum voltage (EV.8.4.2), or the pack
+  runs flat, as well as for what fails trackdrive (a car stopped short of its laps). No driver change:
+  there is no driver (sim/AUTONOMY.md, "Endurance"). `kmslap endurance-trackdrive -d VEHICLE` predicts it.
 - **ebs-test (DI.2.2):** the plant presses Stop once the car is past 20 m at 40 km/h. It
   passes if the car reached 40 km/h within 20 m of where it was staged, stopped within 8.5 m
   of where Stop was pressed, and the VCU ended in Emergency: the remote stop opening the
@@ -132,10 +141,11 @@ Each mission runs on its event's track, built to the rules by kmslap (`kmslap ex
 |---|---|---|
 | acceleration | `dv_acceleration`: 75 m, 4.9 m wide, a 75 m exit lane | 22 m/s through the finish, stopped 37 m past it |
 | ebs-test | `dv_ebs_test`: a straight laid as acceleration, 50 m, cones to 8.5 m past | 40 km/h at 17 m, Stop at 20 m, stopped 4.5 m after it, Emergency |
-| inspection | `dv_inspection`: a place to stand, no cones | Driving 26 s, Finished about 28 s after Go (DO.1.3.2: 25-30 s), steering swept 25 deg either way, wheels at 0.7 m/s, the car where it was |
+| inspection | `dv_inspection`: a place to stand, no cones | the stack's sweep for 26 s of Driving, then its Finished, 26.0 s after Go (DO.1.3.2: 25-30 s), steering swept 25 deg either way, wheels at 0.7 m/s, the car where it was |
 | skidpad | `dv_skidpad`: the figure of eight, 17 cones inside each inner circle | two laps right and two left at about 10 m/s, out the way it came in, stopped 12 m past the line |
 | autocross | `dv_autocross_1` (and `_2`, `_3`): generated, 200-500 m, no turn under a 9 m diameter | a lap in about 35 s within 0.35 m of the line, stopped on the track |
 | trackdrive | `ac18`: the Assetto Corsa Michigan coned course, 1177 m a lap on the smoothed line | 10 laps of 80-86 s, 0 cones, stopped 14.5 m past the line |
+| endurance | `ac18`, 19 laps (22.4 km) | the pack flat at 5 % SOC after 15 laps (ng_4wd_dti) or 16 (rwd_emrax), about 0.4 kWh a lap, the hottest cell 39 C: a DNF (sim/AUTONOMY.md) |
 
 ```mermaid
 flowchart LR
@@ -147,12 +157,17 @@ flowchart LR
     plant -- "VectorNav, wheel speeds<br/>(CAN, exact or with noise)" --> stack
     stack -- "state/estimate<br/>(its own pose and speed)" --> rec["stack_TIME.mcap"]
     plant -- "cones in view, as a sensor<br/>would report them (Zenoh,<br/>perception/NAME/cones)" --> stack
+    plant -- "--sensors rendered-lidar:<br/>sim/truth/pose" --> gz["Gazebo's OS1<br/>(ksu_autonomy_gz_lidar)"]
+    gz -- "perception/os1/points" --> lidar["ksu_autonomy_lidar_cones"]
+    lidar -- "perception/os1/cones" --> stack
     stack -- "--map: map/cones, planner/path<br/>(the line it laid itself)" --> rec
     stack -- dv_drive_command --> vcu[VCU]
     vcu -- vcu_dv_status --> stack
     vcu -- vcu_dv_status --> plant
     vcu -- "LOAD split: DTI SetAcCurrent x4<br/>(rwd: Cascadia M192)" --> plant
     plant -- "--check: scored<br/>(dv_score.hpp)" --> verdict["pass or fail"]
+    bms["ksu_daq_bms_sim<br/>(every cell: SOC, heat, spread)"] -- "Orion 0x6B1-0x6B3,<br/>bms_cell_temps (CAN)" --> plant
+    plant -- "endurance: V x I, laps,<br/>cells (endurance_score.hpp)" --> verdict
 ```
 
 With `--mission` the plant also runs two cone sensors (the ZED 2i and the OS1), a filter
@@ -161,7 +176,14 @@ the car's frame, with position noise growing with range, missed cones, colour mi
 strays. Their numbers are all in `software/daq/sensors/cone_sensors.toml`. They publish
 `ksu.autonomy.v1.ConeArray` on `perception/NAME/cones` (Zenoh, key `ksu/<run>/...`) at each
 sensor's rate. With `--map` (autocross only) the stack reads them and is not given the track
-(below); otherwise it still knows the track. Each big-sim run has its own run name and loopback port (`--run`, `--listen`/`--connect`) for these and for the
+(below); otherwise it still knows the track. With `--map --fast --sensors rendered-lidar` (a laptop,
+never CI) the cones come from the OS1 rendered instead: the plant runs no cone sensor and sends its
+true pose (`sim/truth/pose`) to Gazebo, which renders each scan on the track's world from there
+(sim/gazebo, "The OS1 in the loop"), and the stack's LiDAR detector finds the cones in it
+(`ksu_autonomy_lidar_cones`), all on the sim's clock (sim/AUTONOMY.md "Rendered sensors on the
+clock"). It needs Gazebo built: `KSU_GZ_OS1=$(nix build ./sim/gazebo#os1 --print-out-paths)`.
+`software/autonomy/tools/cone_recall.py stack_<time>.mcap TRACK.json` then scores the detections
+against the track's cones by range. Each big-sim run has its own run name and loopback port (`--run`, `--listen`/`--connect`) for these and for the
 state estimate, so two runs at once never meet.
 
 The autonomy stack's driver (`software/autonomy`'s `ksu_autonomy_driver`) runs on the DAQ

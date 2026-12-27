@@ -469,6 +469,19 @@ int main(int argc, char** argv) {
       }
       const auto it = tick->frames.find(can_if);
       reader.drain(it == tick->frames.end() ? 0 : it->second);
+      // The cones another member of the clock (the LiDAR's detector, #555) sent before this tick, by
+      // their counts as the bus's frames are; the plant's own cones come before its tick on its link
+      if (perception) {
+        for (const char* topic : kConeTopics) {
+          const auto sent = tick->frames.find(topic);
+          if (sent != tick->frames.end() &&
+              !perception->wait_received(topic, sent->second, std::chrono::seconds(10))) {
+            spdlog::critical("{} {} on {} never came: the sim's clock can't go on", sent->second,
+                             "cone messages", topic);
+            return 3;
+          }
+        }
+      }
       if (first_tick) {
         start = next = next_map_at = now_fn();
         first_tick = false;
@@ -528,6 +541,10 @@ int main(int argc, char** argv) {
     DriveCommand cmd;
     if (inspection) {
       cmd = inspector.step(t, drives, rear_rpm);
+      if (inspector.finished() && !was_finished) {
+        spdlog::info("the inspection's drive is done: Finished asked for");
+        was_finished = true;
+      }
       if (drives && ++status_ticks % 200 == 0) {
         spdlog::info("sweeping: {:.1f} N m at {:.0f} rpm, {:.1f} deg", cmd.torque_nm, rear_rpm,
                      cmd.steer_deg);

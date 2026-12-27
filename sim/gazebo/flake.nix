@@ -25,6 +25,8 @@
         default = gz;
         inherit gz;
         spike = pkgs.callPackage ./spike.nix { inherit gz; };
+        # The OS1 rendered on a track's world, posed from the plant (big-sim --sensors rendered-lidar)
+        os1 = pkgs.callPackage ./os1.nix { inherit gz; };
       };
     };
 }
