@@ -59,6 +59,12 @@
         os-virtual = os.packages.${system}.virtual;
         devices = devices.packages.${system}.default;
         devices-python = devices.packages.${system}.python;
+        # The Gazebo world made from each track (sim/gazebo/gen_world.py), checked without Gazebo:
+        # nothing rendered runs in CI (sim/AUTONOMY.md)
+        gazebo-world = pkgs.runCommand "gazebo-world-test" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+          python3 ${./sim/gazebo}/test_gen_world.py ${./software/daq/tracks}
+          touch $out
+        '';
       } // prefixed "daq" daq.checks.${system}
         // prefixed "autonomy" autonomy.checks.${system};
 
