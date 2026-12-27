@@ -37,6 +37,7 @@ struct Car {
   int fault_lap = -1;         // a lap that costs fault_extra more (a spin and its recovery)
   double fault_extra = 0;
   double soc_noise = 0, soc_step = 0;  // the SOC the BMS sends: noise (sd) and resolution
+  bool current_never = false;          // 0x6B1 never heard: the SOC alone
 };
 
 struct Outcome {
@@ -68,7 +69,7 @@ Outcome drive(const Car& car) {
     const double soc = 1 - spent / kUsable * (1 - kSocEnd);
     t += dt;
     laps += d_laps;
-    if (lap != car.current_lost_lap) {
+    if (lap != car.current_lost_lap && !car.current_never) {
       pacer.on_power(t, car.volts, d_kwh * 3.6e6 / dt / car.volts);
     }
     if (++step % 10 == 0) {  // the BMS's SOC every 100 ms
@@ -140,6 +141,48 @@ TEST(Pacer, ALapOfCurrentLostIsTakenFromTheSoc) {
   const Outcome run = drive({.factor = 1.1, .current_lost_lap = 5});
   EXPECT_TRUE(run.gap_seen);
   EXPECT_NEAR(run.soc_end, kSocEnd, 0.012);
+}
+
+TEST(Pacer, NoCurrentEverHeardPacesOnTheSoc) {
+  // Without 0x6B1 the integral stays at 0: taken alone it would say the pack is full and drive at
+  // pace_max. Every update is a gap, the SOC's energy taken
+  const Outcome run = drive({.factor = 1.2, .soc_step = 0.005, .current_never = true});
+  EXPECT_TRUE(run.gap_seen);
+  EXPECT_NEAR(run.soc_end, kSocEnd, 0.015);
+  EXPECT_LT(run.paces[run.paces.size() / 2], 1.0);
+}
+
+TEST(Pacer, AGapHoldsUntilTheSocReanchorsIt) {
+  Pacer pacer(config());
+  pacer.on_soc(0, 1.0);
+  for (int k = 0; k <= 100; ++k) {  // current heard to 1 s
+    pacer.on_power(k * 0.01, 550, 50);
+  }
+  ASSERT_TRUE(pacer.update(1.0, 0.25));  // a sector, the SOC heard: anchored, no gap
+  EXPECT_FALSE(pacer.state().gap);
+  // The current lost, and no SOC this sector either: the gap is reported, and kept
+  ASSERT_TRUE(pacer.update(30.0, 0.5));
+  EXPECT_TRUE(pacer.state().gap);
+  for (int k = 0; k <= 100; ++k) {
+    pacer.on_power(31 + k * 0.01, 550, 50);
+  }
+  // The current back but still no SOC: still a gap (the integral missed the silence)
+  ASSERT_TRUE(pacer.update(32.0, 0.75));
+  EXPECT_TRUE(pacer.state().gap);
+  // An SOC frame: the integral set to it; the gap ends after that update
+  pacer.on_soc(32.5, 0.98);
+  for (int k = 0; k <= 100; ++k) {
+    pacer.on_power(32.0 + k * 0.01, 550, 50);
+  }
+  ASSERT_TRUE(pacer.update(33.0, 1.0));
+  EXPECT_TRUE(pacer.state().gap);
+  EXPECT_NEAR(pacer.state().energy_used_kwh, kUsable * 0.02 / (1 - kSocEnd), 0.01);
+  pacer.on_soc(33.5, 0.979);
+  for (int k = 1; k <= 100; ++k) {
+    pacer.on_power(33.0 + k * 0.01, 550, 50);
+  }
+  ASSERT_TRUE(pacer.update(34.0, 1.25));
+  EXPECT_FALSE(pacer.state().gap);
 }
 
 TEST(Pacer, ALapLostToAFaultIsMadeUpOnTheRest) {
