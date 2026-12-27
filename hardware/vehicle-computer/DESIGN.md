@@ -1683,7 +1683,13 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 | `04_MCU` | B | block sheet: `MCU core` and `MCU GPIO`, harnesses `MCU_SWD` (SWDIO, SWCLK, SWO) and `MCU_IMU` (IMU SPI and INT1), the block's 101 ports to `00_Top` |
 | `04_1_MCU_Core` | B | U1A supply and decoupling, U1B reset, boot and 25 MHz clock, U2 IMU, J4 SWD |
 | `04_2_MCU_GPIO` | B | U1C to U1K: every MCU signal to the other blocks |
-| `05_MCU_Analog` ... `12_Connectors` | D (re-flow pending) | |
+| `05_MCU_Analog` ... `07_CAN` | D (re-flow pending) | |
+| `08_CM5` | B | block sheet: four pages, harnesses `CM5_CAN` (TCAN4550 SPI, INT, RST), `CM5_PCIE` (PCIe lane, clock, CLKREQ, PERST, NVME_EN), `CM5_HOLDUP` (LTC3350 I2C, SMBALERT, PFO, CAPGD), `CM5_VN` (VN UART2 and SYNC_OUT buffer nets); the block's 30 ports to `00_Top` |
+| `08_1_CM5_Module` | B | U801A/B/E power, ground and unused MIPI/HDMI, U801D GPIO, U801C Ethernet/PCIe/USB, MCU links (U805) |
+| `08_2_CM5_NVMe_CAN` | B | J801 M.2 NVMe with the 3V3_NVME buck (U802), U803 TCAN4550 DAQ CAN controller |
+| `08_3_CM5_Holdup` | B | U806 LTC3350 hold-up power stage, its dividers and timing, the step-up enable (Q805) |
+| `08_4_CM5_VN_DAQ_Supply` | B | U807 VN UART2/SYNC_OUT buffers, U804 DAQ_VSUP LDO |
+| `09_Orin` ... `12_Connectors` | D (re-flow pending) | |
 
 ## Layout setup
 
