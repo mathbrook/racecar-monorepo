@@ -33,7 +33,7 @@ std::optional<RegenCar> RegenCar::from(const ksu_daq::models::VehicleParams& par
   car.rear_axle = v.rfind("rwd", 0) == 0;
   if (car.rear_axle) {
     const std::pair<const char*, double*> rear[] = {
-        {"final_drive", &car.final_drive}, {"driveline_eff", &car.driveline_eff},
+        {"final_drive", &car.final_drive},   {"driveline_eff", &car.driveline_eff},
         {"front_weight", &car.front_weight}, {"cg_height", &car.cg_height},
         {"wheelbase", &car.wheelbase},       {"mass", &car.mass},
         {"tire_radius", &car.tire_radius}};
