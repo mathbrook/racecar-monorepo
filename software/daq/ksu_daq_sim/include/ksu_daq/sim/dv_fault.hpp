@@ -24,6 +24,9 @@ enum class FaultKind : uint8_t {
   kMissionChanged,
   kBrakeReleased,
   kEbsTriggered,
+  // The steering runs away to full lock, silently: the car leaves the line, the stack's supervisor
+  // ends the run (dv_abort, off course) and the VCU goes to Emergency for it (#539)
+  kOffCourse,
 };
 
 struct FaultInfo {
@@ -32,6 +35,10 @@ struct FaultInfo {
   bool while_ready;       // injected in Ready (else Driving): the brakes only matter before driving
   double default_at_s;
   std::string_view rule;  // what the VCU is held to
+  // The vcu_dv_abort_reason it must end with too (0: none to check), and how long from the fault
+  // to Emergency (0: FaultCheck::kEmergencyWithinS); the stack has to see the car leave the line
+  uint8_t abort_reason = 0;
+  double within_s = 0;
 };
 const FaultInfo& info(FaultKind k);
 
@@ -58,6 +65,7 @@ class FaultCheck {
     bool circuit_closed;  // the shutdown circuit
     bool ebs_activated;
     bool brakes_engaged;  // the hardware's pressure at or over its engaged level
+    uint8_t abort_reason = 0;  // vcu_dv_abort_reason
   };
   // True once, when the fault is to go in now
   bool inject_now(const Tick& tick);
@@ -75,6 +83,12 @@ class FaultCheck {
   static constexpr double kEmergencyWithinS = 0.25;
   // DT.3.2: deceleration starts within 200 ms of the shutdown circuit opening
   static constexpr double kBrakesWithinS = 0.2;
+
+  // This fault's: its own, or kEmergencyWithinS
+  double within_s() const {
+    const double w = info(spec_.kind).within_s;
+    return w > 0 ? w : kEmergencyWithinS;
+  }
 
  private:
   FaultSpec spec_;

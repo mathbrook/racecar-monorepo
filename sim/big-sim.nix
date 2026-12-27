@@ -47,7 +47,8 @@ writeShellApplication {
                      and is the same run each time (sim/AUTONOMY.md "The clock")
       --for SEC      stop after SEC seconds (of the wall clock)
       --laps N       autodrive N laps, then stop: exit 0 if they were clean (the VCU ready
-                     to drive and staying so, no cones, every lap inside --lap-window)
+                     to drive and staying so, no cones, every lap inside --lap-window). With
+                     --mission trackdrive: its laps (default 10)
       --lap-window MIN:MAX  the lap times --laps accepts, s
       --mission NAME a driverless run, nobody driving: the DSMS on and NAME on the mission
                      switch (inspection, ebs-test, acceleration, skidpad, autocross,
@@ -55,7 +56,7 @@ writeShellApplication {
                      docs/driverless.md). A gamepad is then only the remote stop: button 0
                      Go, button 2 Stop. The stack drives the mission's track: dv_acceleration
                      (and for inspection), dv_ebs_test, dv_skidpad, dv_autocross_1, ac18
-                     (trackdrive, 10 laps)
+                     (trackdrive, 10 laps, on plans/ac18_trackdrive_VEHICLE: kmslap export-trackdrive)
       --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
       --courses DIR  look for the track and its plan in DIR/tracks and DIR/plans (kmslap export-dv --out DIR)
                      instead of the ones built in, for --track names not in the repo (sim/sweep.py)
@@ -63,7 +64,8 @@ writeShellApplication {
       --stop-at SEC  press Stop SEC into the run (the EBS test on its own track decides for
                      itself: once it's at 40 km/h past 20 m, unless this is given)
       --check        score the run as the officials would (ebs-test, acceleration, skidpad, autocross
-                     on their DV tracks): Ready in time, the time, cones, off course, the
+                     on their DV tracks, trackdrive's laps of ac18): Ready in time, the time, the
+                     laps, cones, off course, the
                      stop and Finished (the EBS test: 40 km/h within 20 m, stopped within 8.5 m
                      of the remote stop, ended Emergency). Stop when it's over: exit 0 if it passed
       --smoke        only that the VCU goes Ready, then Driving (about 7 s): exit 0 if it
@@ -72,7 +74,9 @@ writeShellApplication {
                      the VCU ends in Emergency with its reason, the EBS braking within
                      200 ms (DT.3.2): exit 0 if so. NAME: remote-stop, stack-silent,
                      dsb-fault, steering-fault, dsms-off, mission-changed, brake-released,
-                     ebs-triggered. Each run takes about 10 s. With --map: perception-lost (the
+                     ebs-triggered, off-course (default 5 s in: the steering runs to full lock
+                     silently, the stack ends the run, stack abort: off course, within 6 s (3 s after the 3 s hold); on a
+                     mission with a line, e.g. autocross). Each run takes about 10 s. With --map: perception-lost (the
                      sensors silent 2.5 s: the car must slow, then resume) or perception-lost-long
                      (their nodes dead 10 s: it must stop, then resume), with no Emergency
       --sensor-noise the VectorNav and the wheel speeds with noise and bias, as the car's
@@ -154,8 +158,8 @@ writeShellApplication {
       echo "--fast is the sim's own clock: not with --gamepad" >&2
       exit 1
     fi
-    if (( laps )) && [[ -n $pad || -n $mission ]]; then
-      echo "--laps is for autodrive, not with --gamepad or --mission" >&2
+    if (( laps )) && [[ -n $pad || ( -n $mission && $mission != trackdrive ) || -n $lap_window && -n $mission ]]; then
+      echo "--laps is for autodrive or --mission trackdrive (its laps), not with --gamepad or another mission" >&2
       exit 1
     fi
     if (( ''${#dv_args[@]} + ''${#raw_pose[@]} + sensor_noise + map )) && [[ -z $mission ]]; then
@@ -180,8 +184,15 @@ writeShellApplication {
       exit 1
     fi
 
-    # Each mission's track, and its lap plan for the stack's driver (kmslap export-dv)
+    # Each mission's track, and its lap plan for the stack's driver (kmslap export-dv; trackdrive's
+    # kmslap export-trackdrive: ac18's centreline as a loop at the DV plans' limits, not autodrive's
+    # racing line, which spun the stack's car every lap, #537)
     stack_laps=1
+    if [[ $mission == trackdrive ]]; then
+      stack_laps=''${laps:-0}
+      (( stack_laps )) || stack_laps=10
+      laps=0  # the stack's laps and the scorer's, not autodrive's
+    fi
     if [[ -n $mission && -z $track ]]; then
       case "$mission" in
         acceleration) track=dv_acceleration ;;
@@ -189,9 +200,14 @@ writeShellApplication {
         ebs-test) track=dv_ebs_test ;;
         skidpad) track=dv_skidpad ;;
         autocross) track=dv_autocross_1 ;;
-        trackdrive) track=ac18; stack_laps=10 ;;
+        trackdrive) track=ac18 ;;
         *) echo "--mission: inspection, ebs-test, acceleration, skidpad, autocross or trackdrive" >&2; exit 1 ;;
       esac
+    fi
+    plan_name=$track
+    if [[ $mission == trackdrive ]]; then
+      plan_name=''${track}_trackdrive
+      dv_args+=(--mission-laps "$stack_laps")
     fi
     plan_suffix=""
     [[ $plans == conservative ]] || plan_suffix=_$plans
@@ -206,8 +222,8 @@ writeShellApplication {
       echo "--track $track: no $tracks_dir/$track.json" >&2
       exit 1
     fi
-    if [[ -n $track && $mission != inspection && ! -e $plans_dir/''${track}_${vehicle}$plan_suffix.json ]]; then
-      echo "--plans $plans: no $plans_dir/''${track}_${vehicle}$plan_suffix.json (kmslap export-dv --profile $plans -d ${vehicle})" >&2
+    if [[ -n $track && $mission != inspection && ! -e $plans_dir/''${plan_name}_${vehicle}$plan_suffix.json ]]; then
+      echo "--plans $plans: no $plans_dir/''${plan_name}_${vehicle}$plan_suffix.json (kmslap export-dv --profile $plans -d ${vehicle})" >&2
       exit 1
     fi
 
@@ -339,7 +355,7 @@ writeShellApplication {
       if [[ $mission == inspection ]]; then
         stack_args=(--inspection)
       else
-        stack_args=(--track "$tracks_dir/$track.json" --plan "$plans_dir/''${track}_${vehicle}$plan_suffix.json" --laps "$stack_laps"
+        stack_args=(--track "$tracks_dir/$track.json" --plan "$plans_dir/''${plan_name}_${vehicle}$plan_suffix.json" --laps "$stack_laps"
           --params "$share/vehicle_params/${vehicle}.toml")
         (( ! map )) || stack_args+=(--map)
       fi

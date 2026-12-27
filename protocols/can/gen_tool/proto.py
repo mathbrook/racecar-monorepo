@@ -9,6 +9,8 @@ software/daq's dbc_to_proto.py made from the DBC, kept the same so old logs stil
 - float: a scaled signal (scale not 1) or a float one;
 - string: a signal with choices (the logger writes the choice's name);
 - bool: 1 bit; uint32: unsigned 32 bits; int32: up to 32 bits; uint64 / int64: wider.
+A signal added to a message later says its own field number in the spec (`proto: N`, past
+the message's others), so the fields old logs were written with keep their numbers.
 """
 import argparse
 import os
@@ -36,14 +38,39 @@ def field_type(s) -> str:
     return "int64" if s.is_signed else "uint64"
 
 
-def schema(db) -> str:
-    # The fields' numbers are the DBC file's order, which isn't the spec's
+def appended(messages: dict) -> dict:
+    """{message: {signal: field number}}: the signals the spec numbers itself (`proto: N`),
+    added to a message after the logger's schema had numbered its fields"""
+    return {
+        name: {s: sig["proto"] for s, sig in m.get("signals", {}).items() if "proto" in sig}
+        for name, m in messages.items()
+        if any("proto" in sig for sig in m.get("signals", {}).values())
+    }
+
+
+def schema(db, messages: dict | None = None) -> str:
+    # The fields' numbers are the DBC file's order, which isn't the spec's. A signal added
+    # later takes the number the spec gives it (`proto: N`), past the others, so adding one
+    # never renumbers the fields old logs were written with
+    if messages is None:
+        messages = spec.load_messages()
+    fixed = appended(messages)
     db = cantools.database.load_string(db.as_dbc_string(), strict=False)
     out = ['syntax = "proto3";', ""]
     for m in db.messages:
+        given = fixed.get(m.name, {})
+        rest = [s for s in m.signals if s.name not in given]
+        fields = {i: s for i, s in enumerate(rest, 1)}
+        for s in m.signals:
+            if s.name in given:
+                n = given[s.name]
+                if n <= len(rest) or n in fields:
+                    raise ValueError(f"{m.name}.{s.name}: proto {n} isn't past the message's other fields")
+                fields[n] = s
         out.append(f"message {m.name.lower()} {{")
-        for i, s in enumerate(m.signals, 1):
-            out.append(f"    {field_type(s)} {field_name(s.name)} = {i};")
+        for n in sorted(fields):
+            s = fields[n]
+            out.append(f"    {field_type(s)} {field_name(s.name)} = {n};")
         out += ["}", ""]
     return "\n".join(out) + "\n"
 
@@ -60,7 +87,7 @@ def main():
         os.makedirs(os.path.join(args.out, car), exist_ok=True)
         path = os.path.join(args.out, car, "ksu_can.proto")
         with open(path, "w") as f:
-            f.write(schema(db))
+            f.write(schema(db, messages))
         print(f"{car}: {len(db.messages)} messages -> {path}")
 
 

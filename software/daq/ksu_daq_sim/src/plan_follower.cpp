@@ -184,12 +184,21 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
       best = j;
     }
   }
+  const double dt = t_last_ ? t - *t_last_ : 0.0;
+  // Continuity: on along the line no further than the car could have gone (round the loop's end
+  // on a closed plan). The first step on a plan has nothing to compare with
+  if (placed_) {
+    const double along = best >= i_ ? p.s[best] - p.s[i_] : p.s[best] + p.length - p.s[i_];
+    if (along > std::hypot(o.vx, o.vy) * dt + kJumpMarginM) {
+      continuity_lost_ = true;
+    }
+  }
+  placed_ = true;
   if (p.closed && best + n / 2 < i_) {
     ++laps_done_;
     lap_times_.push_back(t);
   }
   i_ = best;
-  const double dt = t_last_ ? t - *t_last_ : 0.0;
   t_last_ = t;
   const size_t i = i_;
 
@@ -202,6 +211,7 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
   const double beta = lr * p.k[i] + (p.beta_ff[i] - lr * p.k[i]) * slip;
   h = h - beta;  // the body's planned heading
   const double e_head = pymod(o.psi - h + kPi, 2 * kPi) - kPi;
+  e_head_ = e_head;
   // A minimum-time plan's steer already leads (steer_preview 0); a DV plan's is kinematic, and
   // looks ahead by the steering's lag
   const size_t j = ahead(i, p.steer_preview * o.vx);
@@ -249,7 +259,17 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
       break;
     }
   }
-  const double a_ff = p.a_target[end];
+  double a_ff = p.a_target[end];
+  // A stop set (set_stop): the target held to what braking at its rate leaves, from the end of
+  // the preview, and that rate as the feedforward while it's the lower
+  if (stop_at_ >= 0) {
+    const double to_go = stop_at_ - (distance() + p.speed_preview * std::max(o.vx, 0.0));
+    const double cap = to_go > 0 ? std::sqrt(2 * stop_decel_ * to_go) : 0.0;
+    if (cap < target) {
+      target = cap;
+      a_ff = cap > 0 ? -stop_decel_ : std::min(a_ff, 0.0);
+    }
+  }
   const double err = target - o.vx;
   double a_des = a_ff + p.speed_kp * err + integral_;
   if (std::abs(a_ff) < 0.5 && -p.brake_max < a_des && a_des < p.accel_max) {

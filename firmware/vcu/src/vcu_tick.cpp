@@ -65,6 +65,17 @@ void VCU::tick(uint32_t now) {
     dvi.stack_alive = in.dv_command.valid(now);
     dvi.stack_finished =
         dvi.stack_alive && in.dv_command.msg.dv_mission_finished;
+    // The stack's abort (#539) from any good frame still fresh, settled or
+    // not: an abort is acted on at once, never held back for the run of good
+    // frames that valid() wants. A reason without the bit is an abort too
+    {
+      const auto &cmd = in.dv_command.msg;
+      dvi.stack_abort = in.dv_command.fresh(now) &&
+                        (cmd.dv_abort || cmd.dv_abort_reason != 0);
+      dvi.stack_abort_reason = dv::AbortReason(cmd.dv_abort_reason);
+    }
+    const dv::Status dv_before = driverless.status();
+    const bool held_before = driverless.abort_holds_relay();
     dvi.ts_active = current_state == TRACTIVE_SYSTEM_ENERGIZED ||
                     current_state == TRACTIVE_SYSTEM_ENABLED ||
                     current_state == READY_TO_DRIVE;
@@ -72,6 +83,20 @@ void VCU::tick(uint32_t now) {
     dvi.standstill = vn_fresh && vn_speed < dv::STANDSTILL_SPEED_MS &&
                      vn_speed > -dv::STANDSTILL_SPEED_MS;
     dv_out = driverless.step(dvi, now);
+    if (dv_out.status == dv::Status::EMERGENCY &&
+        dv_before != dv::Status::EMERGENCY) {
+      hal::log("Driverless: Emergency, reason ");
+      hal::log(long(driverless.reason()));
+      hal::log(", the stack's ");
+      hal::log(long(driverless.abort_reason()));
+      hal::logln("");
+    }
+    if (driverless.abort_holds_relay() && !held_before) {
+      hal::log("Driverless: the stack's abort holds the DV relay open, the "
+               "stack's reason ");
+      hal::log(long(driverless.held_reason()));
+      hal::logln("");
+    }
 
     // In Driverless Mode ready to drive is only by Go (DD.3.2.2): a car
     // that got there by the RTD button before the DSMS went on, or whose Go

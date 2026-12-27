@@ -6,10 +6,10 @@
 // has it (ksu_autonomy_driver --raw-pose). Step 3 swaps the VectorNav's pose for the stack's
 // own estimate (state_estimator.hpp), which is what it drives on now.
 //
-// It drives only while the VCU says so (vcu_dv_status's stack_drives). On a lap plan, after
-// its laps it says the mission is finished and asks for the brakes; the VCU stops the car and
-// finishes it. On a DV event's line (kmslap export-dv: open, from the staging point to past
-// the stop), the plan itself brakes to a stop in the event's stop zone; once past the finish
+// It drives only while the VCU says so (vcu_dv_status's stack_drives). On a lap plan
+// (trackdrive), after its laps it brakes to a stop kStopPastM past the line and then says the
+// mission is finished; the VCU finishes it. On a DV event's line (kmslap export-dv: open, from the staging
+// point to past the stop), the plan itself brakes to a stop in the event's stop zone; once past the finish
 // and stopped, it says the mission is finished, and the VCU finishes it.
 
 #include <optional>
@@ -47,6 +47,10 @@ struct DriveCommand {
   double steer_deg = 0;  // the front wheels, + left
   double brake_bar = 0;
   bool mission_finished = false;
+  // The run ended by the stack (#539, the supervisor's): the VCU goes to Emergency. Its reason is
+  // dv_abort_reason's number (supervisor.hpp AbortReason)
+  bool abort = false;
+  int abort_reason = 0;
   // The yaw rate request for torque vectoring (#445, control/yaw_request): while the follower
   // drives a plan, the plan's road wheel angle (rad, + left) and yaw rate (rad/s) where the car is
   bool yaw_request = false;
@@ -70,11 +74,16 @@ class Driver {
   int laps_done() const { return follower_.laps_done(); }
   const ksu_daq::sim::PlanFollower& follower() const { return follower_; }
 
+  // A lap plan (trackdrive): after its laps the car stops this far past the line (half the
+  // 30 m a DV run's stop zone allows, DD.4.5, as the DV plans stop), braking at this rate
+  static constexpr double kStopPastM = 15;
+  static constexpr double kStopDecel = 6;  // m/s^2, the DV plans' accelerating limit
+
  private:
   ksu_daq::sim::PlanFollower follower_;
   double steer_ratio_;
   int laps_;
-  bool finished_ = false;
+  bool finished_ = false, stop_set_ = false;
 };
 
 // The planner's limits a DV plan may carry for a stack that maps (kmslap export-dv --profile fast,

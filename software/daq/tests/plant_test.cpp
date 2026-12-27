@@ -254,3 +254,37 @@ TEST(PlanFollower, LapsMichigan2026AsKmslap) {
   EXPECT_NEAR(r.lap, 59.85, 0.5);
   EXPECT_LT(r.p90, 0.5);
 }
+
+// The nearest point may only move on as far as the car could go (#537 review): a jump further
+// along (the forward search snapping to a section of the course that comes back near) is
+// continuity lost, and stays so until a new plan
+TEST(PlanFollower, ANearestPointJumpingFurtherThanTheCarCouldGoIsContinuityLost) {
+  const std::string data(KSU_DAQ_DATA);
+  std::string error;
+  auto plan = ksu_daq::sim::Plan::load(data + "/plans/ac18_trackdrive_rwd_emrax.json", error);
+  const auto params = ksu_daq::models::VehicleParams::load(data + "/vehicle_params/rwd_emrax.toml", error);
+  ASSERT_TRUE(plan && params) << error;
+  auto f = ksu_daq::sim::PlanFollower::create(*plan, *params, error);
+  ASSERT_TRUE(f) << error;
+  const auto at = [&](double s, double v) {
+    const size_t i = std::min(size_t(std::lower_bound(plan->s.begin(), plan->s.end(), s) - plan->s.begin()),
+                              plan->s.size() - 1);
+    return ksu_daq::sim::DriverObs{plan->x[i], plan->y[i], plan->heading[i], v, 0, 0, 0};
+  };
+  // Along the line at 20 m/s, 0.2 m a step, a lap and 20 m: on it, and over the loop's end too
+  double t = 0, s = 0;
+  const int steps = int((plan->length + 20) / 0.2);
+  for (int k = 0; k < steps; ++k, t += 0.01, s = std::fmod(s + 0.2, plan->length)) {
+    (*f)(t, at(s, 20));
+  }
+  EXPECT_FALSE(f->continuity_lost());
+  EXPECT_EQ(f->laps_done(), 1);
+  // 60 m on in one step at 20 m/s: lost
+  (*f)(t, at(s + 60, 20));
+  EXPECT_TRUE(f->continuity_lost());
+  (*f)(t + 0.01, at(s + 60.2, 20));
+  EXPECT_TRUE(f->continuity_lost());  // stays lost
+  f->set_plan(*plan);
+  (*f)(t + 0.02, at(5, 0));
+  EXPECT_FALSE(f->continuity_lost());  // a new plan starts afresh
+}

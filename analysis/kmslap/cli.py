@@ -361,6 +361,18 @@ def export_dv(seed: Annotated[Optional[list[int]], typer.Option("--seed", help="
     write_dv(seed or [1, 2, 3], drivetrain.value, grip, Path(_into(dirs.out("export-dv", out))), profile.value)
 
 
+@app.command("export-trackdrive")
+def export_trackdrive(drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
+                      grip: Annotated[Optional[float], typer.Option(help="the plan's fraction of the tires' grip "
+                                                                    "(default: the conservative DV plans' 0.7)")] = None,
+                      out: Out = None):
+    """The driverless trackdrive plan on ac18 (big-sim --mission trackdrive): the course's centreline
+    as a loop, at the conservative DV plans' limits (plans/ac18_trackdrive_<drivetrain>.{csv,json})."""
+    from pathlib import Path
+    from kmslap.car.export_trackdrive import write_trackdrive
+    write_trackdrive(drivetrain.value, Path(_into(dirs.out("export-trackdrive", out))), grip)
+
+
 @app.command("torque-bench")
 def torque_bench(car: Annotated[list[Drivetrain], typer.Option("--car", "-c", help="variants (repeatable)")] = [],
                  mode: Annotated[list[TorqueMode], typer.Option("--mode", "-m", help="modes (repeatable)")] = [],

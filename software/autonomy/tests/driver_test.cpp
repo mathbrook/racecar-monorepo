@@ -97,14 +97,55 @@ TEST(Driver, DrivesOffTheLineWhenItCan) {
 TEST(Driver, AfterItsLapsTheMissionsDoneAndItBrakes) {
   Driver driver = make_driver(0);
   const auto& plan = driver.follower().plan();
-  ksu_daq::sim::DriverObs at_start{plan.x[0], plan.y[0], plan.heading[0], 5, 0, 0, 0};
-  const auto cmd = driver.step(0, true, at_start);
+  // Its laps done (none), still rolling: braking to the stop past the line, not yet done
+  ksu_daq::sim::DriverObs rolling{plan.x[0], plan.y[0], plan.heading[0], 5, 0, 0, 0};
+  auto rolling_cmd = driver.step(0, true, rolling);
+  EXPECT_FALSE(driver.finished());
+  EXPECT_FALSE(rolling_cmd.mission_finished);
+  ksu_daq::sim::DriverObs at_start{plan.x[0], plan.y[0], plan.heading[0], 0, 0, 0, 0};
+  const auto cmd = driver.step(0.01, true, at_start);
   EXPECT_TRUE(driver.finished());
   EXPECT_TRUE(cmd.mission_finished);
   EXPECT_EQ(cmd.torque_nm, 0);
   EXPECT_GT(cmd.brake_bar, 0);
   // ...and stays done, whatever the VCU says
-  EXPECT_TRUE(driver.step(0.01, false, at_start).mission_finished);
+  EXPECT_TRUE(driver.step(0.02, false, at_start).mission_finished);
+}
+
+// Trackdrive (#537): a lap plan has no stop of its own. After its laps the driver brakes to a stop
+// kStopPastM past the line, inside the 30 m zone, and only then says the mission is done
+TEST(Driver, TrackdriveStopsPastTheLineAfterItsLaps) {
+  std::string error;
+  auto plan = ksu_daq::sim::Plan::load(kData + "/plans/ac18_trackdrive_" KSU_VEHICLE ".json", error);
+  const auto params =
+      ksu_daq::models::VehicleParams::load(kData + "/vehicle_params/" KSU_VEHICLE ".toml", error);
+  ASSERT_TRUE(plan && params) << error;
+  ASSERT_TRUE(plan->closed);
+  auto follower = ksu_daq::sim::PlanFollower::create(std::move(*plan), *params, error);
+  ASSERT_TRUE(follower) << error;
+  Driver driver(std::move(*follower), params->find("steer_ratio")->value, 1);
+  const auto& p = driver.follower().plan();
+  const auto at = [&](size_t i, double v) {
+    return ksu_daq::sim::DriverObs{p.x[i], p.y[i], p.heading[i], v, 0, 0, 0};
+  };
+  // Round the lap on the line at the plan's speed, then over the line
+  double t = 0;
+  for (size_t i = 0; i < p.s.size(); i += 20, t += 0.1) {
+    EXPECT_FALSE(driver.step(t, true, at(i, p.v[i])).mission_finished);
+  }
+  const size_t past = size_t(std::lower_bound(p.s.begin(), p.s.end(), 5.0) - p.s.begin());
+  auto cmd = driver.step(t, true, at(past, 15));
+  EXPECT_EQ(driver.laps_done(), 1);
+  // 5 m past the line at 15 m/s, 10 m from the stop: braking, no torque, not done
+  EXPECT_EQ(cmd.torque_nm, 0);
+  EXPECT_GT(cmd.brake_bar, 0);
+  EXPECT_FALSE(cmd.mission_finished);
+  // Stopped at the stop: done, braking
+  const size_t stop = size_t(std::lower_bound(p.s.begin(), p.s.end(), Driver::kStopPastM) - p.s.begin());
+  cmd = driver.step(t + 0.01, true, at(stop, 0));
+  EXPECT_TRUE(cmd.mission_finished);
+  EXPECT_GT(cmd.brake_bar, 0);
+  EXPECT_LE(Driver::kStopPastM, 30 / 2);  // half the stop zone (DD.4.5), as the DV plans stop
 }
 
 TEST(InspectionDriver, NothingUntilTheVcuLetsItDrive) {

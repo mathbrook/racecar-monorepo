@@ -21,6 +21,8 @@ constexpr FaultInfo kFaults[] = {
     {"mission-changed", 6, false, 2, "DO.1.2.2: the mission can't change in a run"},
     {"brake-released", 7, true, 1, "DT.4: the relay stays closed only while the brakes hold pressure"},
     {"ebs-triggered", 8, false, 2, "DT.3.2.2: the EBS brakes on a loss of power, with the VCU opening nothing"},
+    {"off-course", 10, false, 5,
+     "#539: the stack ends a run off its line (dv_abort), and the VCU opens the circuit for it", 1, 6.0},  // 3 s to see it, after up to DD.3.2.3's 3 s hold (the steering waits it out)
 };
 
 }  // namespace
@@ -57,6 +59,7 @@ bool inject(FaultKind k, DvHardware& hw, int stack_pid) {
     case FaultKind::kMissionChanged: hw.select(Mission::kManual); return true;
     case FaultKind::kBrakeReleased: hw.faults.brake_released = true; return true;
     case FaultKind::kEbsTriggered: hw.faults.ebs_power_loss = true; return true;
+    case FaultKind::kOffCourse: hw.faults.steering_runaway = true; return true;
   }
   return false;
 }
@@ -102,12 +105,16 @@ void FaultCheck::step(const Tick& tick) {
     if (tick.reason != i.reason) {
       failures_.push_back(fmt::format("Emergency with vcu_dv_reason {}, not {} ({})", tick.reason, i.reason, i.name));
     }
-    if (*emergency_t_ - *injected_t_ > kEmergencyWithinS) {
+    if (i.abort_reason != 0 && tick.abort_reason != i.abort_reason) {
+      failures_.push_back(fmt::format("Emergency with vcu_dv_abort_reason {}, not {} ({})", tick.abort_reason,
+                                      i.abort_reason, i.name));
+    }
+    if (*emergency_t_ - *injected_t_ > within_s()) {
       failures_.push_back(fmt::format("Emergency {:.0f} ms after the fault, over {:.0f} ms",
-                                      (*emergency_t_ - *injected_t_) * 1e3, kEmergencyWithinS * 1e3));
+                                      (*emergency_t_ - *injected_t_) * 1e3, within_s() * 1e3));
     }
   }
-  if (!emergency_t_ && tick.t - *injected_t_ > kEmergencyWithinS + 1) {
+  if (!emergency_t_ && tick.t - *injected_t_ > within_s() + 1) {
     failures_.push_back(fmt::format("no Emergency {:.1f} s after the fault (status {})", tick.t - *injected_t_,
                                     int(tick.status)));
     done_ = true;

@@ -607,3 +607,230 @@ TEST_CASE("[DT.3.2.2] the EBS activating with its cause: the cause is why") {
   CHECK(b.dv.status() == Status::EMERGENCY);
   CHECK(b.dv.reason() == Reason::DSB_FAULT);
 }
+
+// The stack ends the run (#539, dv_abort): the stack decides every driving
+// matter, the VCU only supervises. Its abort is one more fault: the relay
+// opens, the EBS brakes, Emergency until the EBS is released (DO.1.1.1, its
+// flowchart: the EBS activated without the mission finished is Emergency)
+TEST_CASE("[DO.1.1.1] the stack's abort mid-run: Emergency, the stack's reason") {
+  Bench b;
+  b.drive(Mission::TRACKDRIVE);
+  b.run(3000);
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::OFF_COURSE;
+  b.tick();
+  CHECK_FALSE(b.out.close_relay); // the same pass
+  CHECK_FALSE(b.out.stack_drives);
+  b.tick(); // the EBS answers the circuit
+  REQUIRE(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::STACK_ABORT);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::OFF_COURSE);
+  CHECK(b.out.light == Light::BLUE);
+  CHECK(b.out.alert_sound); // DT.1.4.2
+  CHECK_FALSE(b.out.ready_to_drive);
+
+  SUBCASE("it holds: stopped, the abort gone, the stack finished") {
+    b.in.standstill = true;
+    b.in.stack_abort = false;
+    b.in.stack_abort_reason = dv::AbortReason::NONE;
+    b.in.stack_finished = true;
+    b.run(2000);
+    CHECK(b.dv.status() == Status::EMERGENCY);
+    CHECK(b.dv.reason() == Reason::STACK_ABORT);
+    CHECK(b.dv.abort_reason() == dv::AbortReason::OFF_COURSE);
+    CHECK_FALSE(b.out.close_relay);
+  }
+  SUBCASE("Go again does nothing") {
+    b.in.stack_abort = false;
+    b.run(dv::READY_BEFORE_GO_MS);
+    b.press_go();
+    CHECK(b.dv.status() == Status::EMERGENCY);
+    CHECK_FALSE(b.out.close_relay);
+  }
+  SUBCASE("Off once the EBS is released; the stack still aborting: no new run") {
+    b.reset();
+    CHECK(b.dv.status() == Status::OFF);
+    b.stage(Mission::TRACKDRIVE); // a new DSMS cycle
+    CHECK_FALSE(b.out.close_relay);
+    CHECK(b.dv.status() == Status::OFF);
+    b.in.stack_abort = false; // the stack restarted
+    b.in.stack_abort_reason = dv::AbortReason::NONE;
+    b.run(100);
+    CHECK(b.out.close_relay);
+    CHECK(b.dv.status() == Status::READY);
+    CHECK(b.dv.reason() == Reason::NONE);
+    CHECK(b.dv.abort_reason() == dv::AbortReason::NONE);
+  }
+}
+
+TEST_CASE("[DO.1.1.1] the stack's abort in Ready and before it: Emergency") {
+  Bench b;
+  SUBCASE("in Ready, before Go") {
+    b.stage(Mission::AUTOCROSS);
+    REQUIRE(b.dv.status() == Status::READY);
+    b.run(2000);
+  }
+  SUBCASE("the relay closed, the TS not yet active (Off)") {
+    b.in.mission = Mission::AUTOCROSS;
+    b.in.dsms_on = true;
+    b.in.dsb_ok = true;
+    b.in.ebs = Ebs::ARMED;
+    b.run(100);
+    REQUIRE(b.out.close_relay);
+    REQUIRE(b.dv.status() == Status::OFF);
+  }
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::STACK_FAULT;
+  b.run(20);
+  CHECK_FALSE(b.out.close_relay);
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::STACK_ABORT);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::STACK_FAULT);
+  b.in.stack_abort = false;
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.press_go();
+  CHECK(b.dv.status() == Status::EMERGENCY);
+}
+
+TEST_CASE("the stack aborting before the relay closes: it never closes") {
+  Bench b;
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::PERCEPTION_LOST;
+  b.stage(Mission::ACCELERATION);
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.press_go();
+  CHECK_FALSE(b.out.close_relay);
+  CHECK(b.dv.status() == Status::OFF);
+  CHECK_FALSE(b.out.ready_to_drive);
+  CHECK(b.out.hold_brakes); // the DSB still holds the car
+  // Said, so the DSO knows why the car never reaches Ready
+  CHECK(b.dv.abort_holds_relay());
+  CHECK(b.dv.held_reason() == dv::AbortReason::PERCEPTION_LOST);
+  CHECK(b.dv.reason() == Reason::NONE); // no run to have ended
+  // The stack restarted: the relay closes, nothing held
+  b.in.stack_abort = false;
+  b.in.stack_abort_reason = dv::AbortReason::NONE;
+  b.run(100);
+  CHECK(b.out.close_relay);
+  CHECK(b.dv.status() == Status::READY);
+  CHECK_FALSE(b.dv.abort_holds_relay());
+  CHECK(b.dv.held_reason() == dv::AbortReason::NONE);
+}
+
+TEST_CASE("the stack's abort while finishing, before the standstill: Emergency") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(1000);
+  b.in.stack_finished = true;
+  b.run(500); // braking, still rolling
+  REQUIRE(b.out.close_relay);
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::OFF_COURSE;
+  b.in.standstill = true; // stopping as it aborts
+  b.run(500);
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::STACK_ABORT);
+}
+
+TEST_CASE("repeated aborts: one Emergency, the first reason kept") {
+  Bench b;
+  b.drive(Mission::TRACKDRIVE);
+  b.run(1000);
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::PERCEPTION_LOST;
+  b.run(20);
+  REQUIRE(b.dv.status() == Status::EMERGENCY);
+  const uint32_t at = b.now - 10;
+  // The abort coming and going, with other reasons: nothing changes, and the
+  // alert sound runs its 9 s once, not restarted by each
+  for (int i = 0; i < 1500; i++) {
+    b.in.stack_abort = i % 7 < 3;
+    b.in.stack_abort_reason =
+        i % 2 ? dv::AbortReason::OFF_COURSE : dv::AbortReason::STACK_FAULT;
+    b.tick();
+    CHECK(b.dv.status() == Status::EMERGENCY);
+    CHECK_FALSE(b.out.close_relay);
+  }
+  CHECK(b.dv.reason() == Reason::STACK_ABORT);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::PERCEPTION_LOST);
+  CHECK(b.now - at > dv::ALERT_MS);
+  CHECK_FALSE(b.out.alert_sound);
+}
+
+TEST_CASE("an earlier fault stays the reason: the remote stop, then the abort") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(1000);
+  b.in.remote_stop = true;
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::OFF_COURSE;
+  b.run(50);
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::REMOTE_STOP);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::NONE);
+}
+
+TEST_CASE("[DO.1.1.1] the stack's abort after Finished: Finished holds") {
+  // The relay is open, the EBS activated, the mission finished at a
+  // standstill and the remote stop didn't open the circuit: still the
+  // flowchart's Finished. There's no run left to end
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(1000);
+  b.in.stack_finished = true;
+  b.in.standstill = true;
+  b.run(500);
+  REQUIRE(b.dv.status() == Status::FINISHED);
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::STACK_FAULT;
+  b.run(1000);
+  CHECK(b.dv.status() == Status::FINISHED);
+  CHECK(b.dv.reason() == Reason::NONE);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::NONE);
+  CHECK_FALSE(b.out.alert_sound);
+}
+
+// DD.3.2.3's 3 s hold (#511) with the stack's abort (#539): the hold only keeps
+// the stack from driving; the faults and the abort are checked all through it
+TEST_CASE("[DD.3.2.3] the stack's abort during the 3 s hold: the relay opens, "
+          "Emergency") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.in.standstill = true; // the car stands through the hold
+  b.run(dv::DRIVING_HOLD_MS / 2);
+  REQUIRE(b.dv.status() == Status::DRIVING);
+  REQUIRE_FALSE(b.out.stack_drives); // in the hold
+  REQUIRE(b.out.hold_brakes);
+  // The stack's post-abort command is 0 torque and 50 bar: what the hold
+  // wants anyway, so it mustn't be taken as the hold being kept
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::STACK_FAULT;
+  b.tick();
+  CHECK_FALSE(b.out.close_relay); // the same pass, mid-hold
+  b.tick();
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::STACK_ABORT);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::STACK_FAULT);
+  // The hold running out changes nothing: no Driving, the stack never drives
+  b.run(dv::DRIVING_HOLD_MS);
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK_FALSE(b.out.stack_drives);
+  CHECK_FALSE(b.out.close_relay);
+}
+
+TEST_CASE("[DD.3.2.3] the stack's abort after the 3 s hold, mid-run: "
+          "Emergency") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(dv::DRIVING_HOLD_MS + 500);
+  REQUIRE(b.out.stack_drives); // past the hold, driving
+  b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::OFF_COURSE;
+  b.tick();
+  CHECK_FALSE(b.out.close_relay);
+  CHECK_FALSE(b.out.stack_drives);
+  b.tick();
+  CHECK(b.dv.status() == Status::EMERGENCY);
+  CHECK(b.dv.reason() == Reason::STACK_ABORT);
+  CHECK(b.dv.abort_reason() == dv::AbortReason::OFF_COURSE);
+}

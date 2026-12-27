@@ -22,11 +22,13 @@ struct Timeline {
   FaultCheck check;
   double open, emergency, brakes;
   uint8_t reason;
+  uint8_t abort_reason = 0;  // vcu_dv_abort_reason from the Emergency
 
   void go(double end = 3) {
     for (double t = 0; t < end && !check.done(); t += 0.001) {
       const auto status = t < emergency ? DvStatus::kDriving : DvStatus::kEmergency;
-      const Tick k = tick(t, status, t < emergency ? 0 : reason, t < open, false, t >= brakes);
+      Tick k = tick(t, status, t < emergency ? 0 : reason, t < open, false, t >= brakes);
+      k.abort_reason = t < emergency ? 0 : abort_reason;
       if (check.inject_now(k)) {
         EXPECT_NEAR(t, 0.5, 0.002);
       }
@@ -80,6 +82,47 @@ TEST(DvFault, InjectingBreaksTheStubHardware) {
   EXPECT_TRUE(inject(FaultKind::kMissionChanged, hw, 0));
   EXPECT_NE(hw.mission(), Mission::kSkidpad);
   EXPECT_FALSE(inject(FaultKind::kStackSilent, hw, 0)) << "no stack to silence";
+}
+
+// off-course (#539): the steering runs away silently, and only the stack can see the car leave
+// its line: Emergency for the stack's abort, vcu_dv_reason stack abort (10), off course (1)
+TEST(DvFault, OffCourseRunsTheSteeringAwaySilently) {
+  const auto s = parse_fault("off-course@7");
+  ASSERT_TRUE(s);
+  EXPECT_EQ(s->kind, FaultKind::kOffCourse);
+  EXPECT_DOUBLE_EQ(s->at_s, 7);
+  EXPECT_EQ(info(FaultKind::kOffCourse).reason, 10);
+  EXPECT_EQ(info(FaultKind::kOffCourse).abort_reason, 1);
+  DvHardware hw;
+  VcuCommands vcu;
+  vcu.actuators_fresh = true;
+  vcu.steering_enable = true;
+  vcu.steering_target_deg = -5;
+  for (int i = 0; i < 500; ++i) hw.step(0.001, vcu);
+  EXPECT_NEAR(hw.steering_deg(), -5, 0.01);
+  ASSERT_TRUE(inject(FaultKind::kOffCourse, hw, 0));
+  EXPECT_TRUE(hw.faults.steering_runaway);
+  for (int i = 0; i < 1000; ++i) hw.step(0.001, vcu);
+  EXPECT_NEAR(hw.steering_deg(), Params{}.steer_max_deg, 0.01);
+  EXPECT_TRUE(hw.vcu_inputs()[1] & 32) << "the steering still says it's fine";
+}
+
+TEST(DvFault, OffCourseWantsTheStacksReasonAndHasLonger) {
+  // Emergency 2 s after the fault (the stack had to see the car leave the line): in time
+  Timeline ok{FaultCheck({FaultKind::kOffCourse, 0.5}), 2.49, 2.5, 2.52, 10, 1};
+  ok.go();
+  EXPECT_TRUE(ok.check.passed()) << (ok.check.failures().empty() ? "" : ok.check.failures()[0]);
+  // ...but the VCU must say it was the stack's abort for being off course
+  FaultCheck c({FaultKind::kOffCourse, 0.5});
+  for (double t = 0; t < 4 && !c.done(); t += 0.001) {
+    const bool em = t >= 1.0;
+    Tick k = tick(t, em ? DvStatus::kEmergency : DvStatus::kDriving, em ? 10 : 0, !em, em, em);
+    k.abort_reason = em ? 3 : 0;
+    c.inject_now(k);
+    c.step(k);
+  }
+  ASSERT_EQ(c.failures().size(), 1u);
+  EXPECT_NE(c.failures()[0].find("abort_reason 3, not 1"), std::string::npos) << c.failures()[0];
 }
 
 TEST(DvFault, BrakeReleasedLosesThePressureButNotTheMonitoring) {

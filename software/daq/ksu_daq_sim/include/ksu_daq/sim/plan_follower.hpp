@@ -65,10 +65,31 @@ class PlanFollower {
   void set_plan(Plan plan) {
     plan_ = std::move(plan);
     i_ = 0;
+    placed_ = false;
+    continuity_lost_ = false;
   }
   const Plan& plan() const { return plan_; }
   size_t index() const { return i_; }
   double lateral_error() const { return e_lat_; }
+  // The last step's heading error, rad: the car's heading less the plan's (its body slip taken
+  // off), in -pi..pi
+  double heading_error() const { return e_head_; }
+  // The nearest point has jumped along the line further than the car could have gone since the
+  // last step (its speed times the step, and kJumpMarginM): it has snapped to another part of the
+  // course that passes near (a forward search of 200 points finds a returning section first), and
+  // where the follower thinks the car is means nothing. Stays so until the next set_plan
+  bool continuity_lost() const { return continuity_lost_; }
+  static constexpr double kJumpMarginM = 2.0;
+  // How far along the plan the car is, m: on a closed plan, its laps done and where it is on this
+  // one
+  double distance() const { return laps_done_ * plan_.length + (plan_.s.empty() ? 0.0 : plan_.s[i_]); }
+  // From now on, slow to a stop at `distance` (as distance() counts it), braking at `decel` m/s^2:
+  // the speed target is held to sqrt(2 decel (stop - distance)) and is 0 past it. A closed plan's
+  // stop after its laps (trackdrive's stop zone), which the plan itself doesn't have
+  void set_stop(double distance, double decel) {
+    stop_at_ = distance;
+    stop_decel_ = decel;
+  }
   // The last step's feedforward: the road wheel angle (rad, + left) and the yaw rate (rad/s) the
   // plan has here at the car's speed. What the stack asks torque vectoring to aim for (#445)
   double steer_feedforward() const { return steer_ff_; }
@@ -87,7 +108,9 @@ class PlanFollower {
   Plan plan_;
   Car car_;
   size_t i_ = 0;
-  double integral_ = 0, lat_integral_ = 0, e_lat_ = 0, steer_ff_ = 0, yaw_rate_ff_ = 0;
+  double integral_ = 0, lat_integral_ = 0, e_lat_ = 0, e_head_ = 0, steer_ff_ = 0, yaw_rate_ff_ = 0;
+  double stop_at_ = -1, stop_decel_ = 0;  // set_stop (stop_at_ < 0: none)
+  bool placed_ = false, continuity_lost_ = false;  // the nearest point found once on this plan; jumped
   std::optional<double> t_last_;
   int laps_done_ = 0;
   std::vector<double> lap_times_;

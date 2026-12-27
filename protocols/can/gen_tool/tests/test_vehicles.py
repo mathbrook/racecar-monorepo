@@ -284,8 +284,34 @@ def test_protos_are_as_recorded(dbs, name):
 
     with open(os.path.join(HERE, "proto.sha256")) as f:
         recorded = dict(line.split()[::-1] for line in f if line.strip())
-    text = proto.schema(dbs[name]).encode()
+    text = proto.schema(dbs[name], MESSAGES).encode()
     assert hashlib.sha256(text).hexdigest() == recorded[f"{name}.proto"], name
+
+
+def test_signals_added_later_keep_the_old_fields_numbers(dbs):
+    """A signal added to a message after the logger's schema numbered it (`proto: N`) goes past
+    the others: dv_abort and dv_abort_reason (#539) leave dv_drive_command's six fields where
+    old logs have them, and vcu_dv_abort_reason vcu_dv_status's twelve."""
+    import re
+
+    import proto
+
+    text = proto.schema(dbs["rwd_emrax"], MESSAGES)
+
+    def fields(msg):
+        body = re.search(rf"message {msg} \{{(.*?)\}}", text, re.S).group(1)
+        return {n: (int(i), t) for t, n, i in re.findall(r"(\w+) (\w+) = (\d+);", body)}
+
+    f = fields("dv_drive_command")
+    assert f["dv_mission_finished"] == (4, "bool")
+    assert f["dv_counter"] == (5, "int32") and f["dv_checksum"] == (6, "int32")
+    assert f["dv_abort"] == (7, "bool") and f["dv_abort_reason"] == (8, "string")
+    s = fields("vcu_dv_status")
+    assert s["vcu_dv_rejected_frames"] == (12, "int32") and s["vcu_dv_abort_reason"] == (13, "string")
+    # A number that isn't past the others is refused
+    bad = {"dv_drive_command": {"signals": {"dv_abort": {"proto": 5}}}}
+    with pytest.raises(ValueError, match="isn't past"):
+        proto.schema(dbs["rwd_emrax"], bad)
 
 
 def _protected(crc: dict, counter: dict) -> dict:

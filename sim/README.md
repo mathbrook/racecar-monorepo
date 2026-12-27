@@ -56,11 +56,19 @@ Driverless System's hardware as stubs (`software/daq` `ksu_daq/sim/dv_hardware.h
   is Go and button 2 is Stop.
 - **The car:** the steering is the actuator's, the brakes the DSB's or the EBS's.
 
-With `--check` (every mission but trackdrive, on its DV track), the plant scores the run as the
+With `--check` (every mission, on its DV track; trackdrive on ac18), the plant scores the run as the
 officials would (`ksu_daq/sim/dv_score.hpp`): Ready within a minute of staging, the time
 between the lines (skidpad's laps 2 and 4), cones down or out, off course, the stop inside
-the zone and Finished within 30 s of it. It stops when the run's over and exits 0 if it
-passed, the way `--laps` does. Two missions are scored on their own terms:
+the zone and Finished within 30 s of it. A car standing in Driving short of the finish (stopped
+by the stack's supervisor, below) ends the run once Finished would have been due, and fails. It
+stops when the run's over and exits 0 if it passed, the way `--laps` does. Three missions are
+scored on their own terms:
+- **trackdrive (#537):** ten laps (`--laps N` for fewer: CI runs two) of ac18 from where the car
+  is staged on the line, timed from moving off; each lap, cones, off course, and the stop within
+  30 m past the line after the last lap (DD.4.5's, as ac18 has no zone), then Finished. The stack
+  drives `plans/ac18_trackdrive_VEHICLE` (`kmslap export-trackdrive`: ac18's centreline, smoothed, as a loop
+  at the conservative DV plans' limits), not autodrive's minimum-time racing line, and stops
+  itself 15 m past the line after its laps. DD.4.6: no trackdrive event in 2027.
 - **ebs-test (DI.2.2):** the plant presses Stop once the car is past 20 m at 40 km/h. It
   passes if the car reached 40 km/h within 20 m of where it was staged, stopped within 8.5 m
   of where Stop was pressed, and the VCU ended in Emergency: the remote stop opening the
@@ -76,9 +84,12 @@ With `--fault NAME[@SEC]` the plant injects one fault SEC into Driving (`brake-r
 Ready) and checks the VCU ends in Emergency with that fault's `vcu_dv_reason`, quickly, and
 the EBS brakes within 200 ms of the shutdown circuit opening (DT.3.2): exit 0 if so
 (`ksu_daq/sim/dv_fault.hpp`). NAME is `remote-stop`, `stack-silent` (the stack is killed),
-`dsb-fault`, `steering-fault`, `dsms-off`, `mission-changed`, `brake-released` or
-`ebs-triggered`. Each run takes about 10 s of sim time; CI runs `remote-stop` and `stack-silent`
-with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.yml`).
+`dsb-fault`, `steering-fault`, `dsms-off`, `mission-changed`, `brake-released`,
+`ebs-triggered` or `off-course` (#539: the stub steering runs to full lock and says nothing, the
+stack's supervisor sees the car leave its line and ends the run with `dv_abort`, and the VCU must be
+in Emergency within 6 s (3 s, after up to the 3 s hold) with `vcu_dv_reason` stack abort and `vcu_dv_abort_reason` off course; on a
+mission with a line, e.g. `--mission autocross`, default 5 s in). Each run takes about 10 s of sim
+time; CI runs `remote-stop`, `stack-silent` and `off-course` with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.yml`).
 
 Two more faults are not Emergencies, for the stack that maps (`--mission autocross --map`): the
 perception goes away and the driver's supervisor (sim/AUTONOMY.md "Supervision") must slow the car,
@@ -124,13 +135,14 @@ Each mission runs on its event's track, built to the rules by kmslap (`kmslap ex
 | inspection | `dv_inspection`: a place to stand, no cones | Driving 26 s, Finished about 28 s after Go (DO.1.3.2: 25-30 s), steering swept 25 deg either way, wheels at 0.7 m/s, the car where it was |
 | skidpad | `dv_skidpad`: the figure of eight, 17 cones inside each inner circle | two laps right and two left at about 10 m/s, out the way it came in, stopped 12 m past the line |
 | autocross | `dv_autocross_1` (and `_2`, `_3`): generated, 200-500 m, no turn under a 9 m diameter | a lap in about 35 s within 0.35 m of the line, stopped on the track |
-| trackdrive | `ac18` | 10 laps |
+| trackdrive | `ac18`: the Assetto Corsa Michigan coned course, 1177 m a lap on the smoothed line | 10 laps of 80-86 s, 0 cones, stopped 14.5 m past the line |
 
 ```mermaid
 flowchart LR
     rules["the rules:<br/>D.9, D.10, DD.4"] --> kmslap["kmslap export-dv<br/>(dv_tracks.py)"]
     kmslap -- "tracks/dv_*.json<br/>cones by colour, timing lines, stop" --> plant["ksu_daq_plant<br/>(starts the car where<br/>it's staged)"]
-    kmslap -- "plans/dv_*_VEHICLE.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver"]
+    kmslap -- "plans/dv_*_VEHICLE.*<br/>the line, speeds to a stop" --> stack["ksu_autonomy_driver<br/>(its supervisor: the line<br/>lost stops the car)"]
+    td["kmslap export-trackdrive"] -- "plans/ac18_trackdrive_VEHICLE.*<br/>ac18's centreline as a loop" --> stack
     params["vehicle_params/VEHICLE.toml<br/>(ng_4wd_dti, or rwd_emrax)"] --> stack
     plant -- "VectorNav, wheel speeds<br/>(CAN, exact or with noise)" --> stack
     stack -- "state/estimate<br/>(its own pose and speed)" --> rec["stack_TIME.mcap"]

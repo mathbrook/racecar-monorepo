@@ -18,20 +18,25 @@ struct FakeStack {
   ksu::can::Tx<ksu::can::dv_drive_command> tx;
   bool talking = true;
   bool finished = false;
+  bool abort = false;
+  int abort_reason = 0;
   double torque_nm = 50;
   double steer_deg = 0, brake_bar = 0;
   double speed_ms = 0;
 
-  void send() {
+  can_message frame() {
     tx.msg.dv_torque_request = torque_nm;
     tx.msg.dv_steering_angle = steer_deg;
     tx.msg.dv_brake_pressure = brake_bar;
     tx.msg.dv_mission_finished = finished;
+    tx.msg.dv_abort = abort;
+    tx.msg.dv_abort_reason = abort_reason;
     can_message m;
     m.id = ksu::can::dv_drive_command::kId;
     m.length = tx.encode(m.buf.byte);
-    sim::bus(TEENSY_CAN3).inject(m);
+    return m;
   }
+  void send() { sim::bus(TEENSY_CAN3).inject(frame()); }
 
   void run(Car &car, uint32_t ms) {
     for (uint32_t i = 0; i < ms; i++) {
@@ -48,6 +53,7 @@ struct FakeStack {
 struct DvStatus {
   int status, mission, reason, ebs, rejected;
   bool relay, stack_drives, stack_alive;
+  int abort_reason;
 };
 
 DvStatus dv_status() {
@@ -56,7 +62,8 @@ DvStatus dv_status() {
   return {m.vcu_dv_state,       m.vcu_dv_mission,
           m.vcu_dv_reason,       m.vcu_dv_ebs,
           m.vcu_dv_rejected_frames, bool(m.vcu_dv_relay_closed),
-          bool(m.vcu_dv_stack_drives), bool(m.vcu_dv_stack_alive)};
+          bool(m.vcu_dv_stack_drives), bool(m.vcu_dv_stack_alive),
+          m.vcu_dv_abort_reason};
 }
 
 // The DSO stages the car for `m`: the DSMS on, the DSB checked and holding,
@@ -155,6 +162,92 @@ TEST_CASE("a driverless run through the firmware: Ready, Go, Driving") {
     s = dv_status();
     CHECK(s.status == int(dv::Status::FINISHED));
     CHECK(s.reason == int(dv::Reason::NONE));
+  }
+}
+
+// The stack ends the run (#539): dv_abort, its reason, through the firmware
+TEST_CASE("the stack's abort over CAN: Emergency, its reason in vcu_dv_status") {
+  Car car;
+  FakeStack stack;
+  stage(car, stack, dv::Mission::TRACKDRIVE);
+  REQUIRE(dv_status().status == int(dv::Status::READY));
+
+  SUBCASE("in Ready: a corrupt abort frame isn't read, the next good one is") {
+    stack.abort = true;
+    stack.abort_reason = int(dv::AbortReason::STACK_FAULT);
+    can_message m = stack.frame();
+    m.buf.byte[5] ^= 0x10; // the CRC no longer matches
+    stack.talking = false;
+    sim::bus(TEENSY_CAN3).inject(m);
+    stack.run(car, 20);
+    DvStatus s = dv_status();
+    CHECK(s.rejected == 1);
+    CHECK(s.relay); // not read: neither abort nor "no abort"
+    stack.talking = true;
+    stack.run(car, 20);
+    s = dv_status();
+    CHECK_FALSE(s.relay);
+    car.vcu.dv_hardware.ebs = dv::Ebs::ACTIVATED;
+    stack.run(car, 50);
+    s = dv_status();
+    CHECK(s.status == int(dv::Status::EMERGENCY));
+    CHECK(s.reason == int(dv::Reason::STACK_ABORT));
+    CHECK(s.abort_reason == int(dv::AbortReason::STACK_FAULT));
+  }
+
+  SUBCASE("driving") {
+    stack.run(car, dv::READY_BEFORE_GO_MS);
+    press_go(car, stack);
+    REQUIRE(dv_status().status == int(dv::Status::DRIVING));
+    stack.speed_ms = 10;
+    car.vcu.dv_hardware.brakes_engaged = false;
+    stack.run(car, 1000);
+    int reason = int(dv::Reason::STACK_ABORT), abort_reason = 0;
+
+    SUBCASE("mid-run: the relay opens within a frame") {
+      stack.abort = true;
+      stack.abort_reason = abort_reason = int(dv::AbortReason::OFF_COURSE);
+      stack.brake_bar = 50;
+      stack.torque_nm = 0;
+      stack.run(car, 11);
+      CHECK_FALSE(dv_status().relay);
+      CHECK_FALSE(car.vcu.dv_out.stack_drives);
+    }
+    SUBCASE("a reason without the bit is an abort too") {
+      stack.abort_reason = abort_reason = int(dv::AbortReason::PERCEPTION_LOST);
+      stack.run(car, 20);
+      CHECK_FALSE(dv_status().relay);
+    }
+    SUBCASE("a corrupt abort frame: Emergency all the same (a bad frame "
+            "while driving)") {
+      stack.abort = true;
+      stack.abort_reason = int(dv::AbortReason::OFF_COURSE);
+      can_message m = stack.frame();
+      m.buf.byte[5] ^= 0x10;
+      stack.talking = false;
+      sim::bus(TEENSY_CAN3).inject(m);
+      stack.run(car, 20);
+      CHECK_FALSE(dv_status().relay);
+      reason = int(dv::Reason::STACK_SILENT);
+      stack.talking = true; // the good aborts behind it change nothing
+    }
+    car.vcu.dv_hardware.ebs = dv::Ebs::ACTIVATED; // the EBS answers
+    stack.run(car, 50);
+    DvStatus s = dv_status();
+    CHECK(s.status == int(dv::Status::EMERGENCY));
+    CHECK(s.reason == reason);
+    CHECK(s.abort_reason == abort_reason);
+    // Latched: the stack stops aborting, the car stops, nothing changes
+    stack.abort = false;
+    stack.abort_reason = 0;
+    stack.speed_ms = 0;
+    stack.finished = true;
+    stack.run(car, 2000);
+    s = dv_status();
+    CHECK(s.status == int(dv::Status::EMERGENCY));
+    CHECK(s.reason == reason);
+    CHECK_FALSE(s.relay);
+    CHECK(car.vcu.get_current_state() != READY_TO_DRIVE);
   }
 }
 
