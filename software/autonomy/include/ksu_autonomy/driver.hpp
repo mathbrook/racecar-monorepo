@@ -145,8 +145,10 @@ class MappedDriver {
 // steering sweeps from side to side, in a sine whose frequency rises. The mission is the stack's
 // (#543): kDriveS into its drive it stops (no torque, the steering straight, the brakes) and asks
 // for Finished, which the VCU accepts at a standstill (the car on stands stands). Its drive starts
-// with Driving (the inspection has no 3 s hold), at most the VCU's 2.15 s buzzer after Go, so
-// Finished comes 26-28.2 s after Go (26.0 s in the big sim): DO.1.3.2's 25-30 s
+// at its first step the VCU lets it drive (vcu_dv_status's stack_drives, a frame or two after
+// Driving begins; the inspection has no 3 s hold). Driving begins at Go plus at most the VCU's
+// 2.15 s buzzer, so Finished comes 26-28.2 s after Go (26.0 s in the big sim): DO.1.3.2's 25-30 s.
+// The VCU's backstop ends it at 29.5 s after Go if this never asks (INSPECTION_END_MS)
 class InspectionDriver {
  public:
   static constexpr double kWheelRpm = 30;     // a slow drivetrain: the rear wheels' speed it holds

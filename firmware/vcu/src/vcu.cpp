@@ -357,6 +357,8 @@ void VCU::update_inv_can() {
     const Drivetrain::Heard heard = drivetrain->on_frame(msg_in, now_ms);
     if (heard.feedback != Inverter::NOT_MINE) {
       Inverter &inv = drivetrain->inverter(heard.index);
+      if (heard.feedback & Inverter::MOTOR_SPEED)
+        motor_speed_heard[heard.index].heard(now_ms);
       // Traction control works off the rear axle's motor, if there is one
       if (&inv == drivetrain->rear_axle()) {
         if (heard.feedback & Inverter::MOTOR_SPEED)
@@ -711,10 +713,32 @@ void VCU::send_dv_actuators_message() {
       dv_out.stack_drives ? clamp(cmd.dv_steering_angle, -dv::STEER_LIMIT_DEG,
                                   dv::STEER_LIMIT_DEG)
                           : 0.0;
-  m.vcu_dv_brake_target = dv_out.stack_drives ? cmd.dv_brake_pressure
+  // The stack's pressure while it drives, at least the hold's once it has
+  // asked for Finished (#543: a weak brake mustn't leave the car creeping)
+  const double stack_bar =
+      dv_out.brake_floor && cmd.dv_brake_pressure < dv::HOLD_BRAKE_BAR
+          ? dv::HOLD_BRAKE_BAR
+          : cmd.dv_brake_pressure;
+  m.vcu_dv_brake_target = dv_out.stack_drives ? stack_bar
                           : dv_out.hold_brakes ? dv::HOLD_BRAKE_BAR
                                                : 0.0;
   inv_can->send_controller_message(frame(out.dv_actuators));
+}
+
+bool VCU::motors_stopped() const {
+  if (drivetrain->count() == 0)
+    return false;
+  for (size_t i = 0; i < drivetrain->count(); i++) {
+    if (!motor_speed_heard[i].fresh(now_ms, MOTOR_SPEED_STALE_MS))
+      return false;
+    const double rpm = drivetrain->inverter(i).get_motor_rpm();
+    const double wheel_ms = (rpm < 0 ? -rpm : rpm) /
+                            drivetrain->drive(i).gear_ratio *
+                            WHEEL_CIRCUMFRANCE_M / 60;
+    if (!(wheel_ms < dv::STANDSTILL_SPEED_MS))
+      return false;
+  }
+  return true;
 }
 
 double VCU::dv_torque_request() const {

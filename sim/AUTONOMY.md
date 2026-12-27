@@ -154,7 +154,7 @@ flowchart LR
     end
     subgraph vcu["the VCU executes (MCU)"]
         bounds["hard bounds: torque, ±30 deg,<br/>20 bar held before Driving"]
-        accept["Finished accepted:<br/>Driving, at a standstill (DO.1.1.1)"]
+        accept["Finished accepted: Driving, past the 3 s hold,<br/>at a standstill (DO.1.1.1); the brake floor till then;<br/>the inspection's 29.5 s backstop (DO.1.3.2)"]
         react["safety reactions, whatever the stack says:<br/>remote stop, DSMS, mission switch, EBS/DSB,<br/>TS lost, the stack silent; 5 s Go, 3 s hold"]
         relay["DV relay / shutdown circuit"]
     end
@@ -695,7 +695,8 @@ where the stub actuators live with the Cascadia and ACU models.
 - `firmware/vcu/include/driverless.hpp`: the Driverless System Status (DO.1.1.1's
   flowchart) and the VCU's half of a run. It closes the DV relay once the brakes hold
   pressure, and takes Go only after 5 s in Ready. It hands the actuators to the stack
-  only in Driving, and ends the inspection mission at 26 s. A mission is finished at a
+  only in Driving, and ends the inspection mission at 26 s (since #543 the stack's to end; the
+  VCU keeps a 29.5 s backstop). A mission is finished at a
   standstill (by opening the relay, so the EBS activating is Finished). It also drives
   the status lights and the alert sound.
 - Every fault opens the relay and ends in Emergency, with the reason kept for
@@ -1120,7 +1121,7 @@ the walk's ends.
   abort, `vcu_dv_abort_reason` (19-22) and `vcu_dv_abort_held` (23) in `vcu_dv_status`. The logger's
   field numbers stay: signals added later take theirs from the spec (`proto: N`, past the others).
 - **The VCU** (`driverless.cpp`): the abort, read from any fresh good frame, opens the relay in any
-  state with it closed (Off before Ready, Ready, Driving, finishing): Emergency, latched as every
+  state with it closed (Off before Ready, Ready, Driving, then "finishing", #543's Finished asked for): Emergency, latched as every
   fault is; the relay won't close while the stack aborts; after Finished it changes nothing. Tests in
   `test_driverless` (mid-run, in Ready and before, finishing, repeated, after Finished, a corrupt
   frame, a reason without the bit, through the firmware over CAN).
@@ -1170,3 +1171,11 @@ What the VCU still decided, and where it went:
   Finished 0.22-0.23 s after the stack's stop; ebs-test; inspection Finished 26.03 s after Go on the
   stack's request; remote-stop, stack-silent, off-course (and @1, in the hold), perception-lost and
   -long; `sim/determinism.sh` on the mapped autocross agrees.
+- **Review follow-up, the VCU's floors** (the rules' timings and floors stay the VCU's): the
+  inspection's backstop (`INSPECTION_END_MS`, 29.5 s after Go: Finished at a standstill, else
+  Emergency `inspection overrun`, `vcu_dv_reason` 11; DO.1.3.2), no Finished in the 3 s hold
+  (DD.3.2.3), a brake floor of 20 bar once the stack asks for Finished until accepted, and the
+  standstill from the motors' speeds while the VectorNav is quiet. A stack that exits right
+  after asking for Finished is Emergency (stack silent): conservative, kept. Tests in
+  `test_driverless`; the big sim's inspection, ebs-test, autocross and trackdrive `--check` and
+  `sim/determinism.sh` unchanged.

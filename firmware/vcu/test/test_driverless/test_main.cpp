@@ -440,15 +440,82 @@ TEST_CASE("[DO.1.3.2] inspection: Finished when the stack asks, 25 to 30 s "
   CHECK(b.now - go_at <= 30000);
 }
 
-TEST_CASE("[DO.1.3.2] inspection: the mission's length is the stack's, the "
-          "VCU ends nothing on time (#543)") {
+TEST_CASE("[DO.1.3.2] inspection: the stack never asks, the VCU's backstop "
+          "ends it inside 30 s of Go") {
   Bench b;
-  b.drive(Mission::INSPECTION);
-  b.in.standstill = true; // on stands
+  b.stage(Mission::INSPECTION);
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.auto_vehicle = false;
+  b.press_go();
+  const uint32_t go_at = b.now - 100; // press_go's Go edge
+  b.run(2150 - 100); // the buzzer: the worst case for a timer from Driving
+  b.in.vehicle_ready = true;
+  b.tick();
+  REQUIRE(b.dv.status() == Status::DRIVING);
+
+  SUBCASE("on stands, the car still: Finished") {
+    b.in.standstill = true;
+    while (b.dv.status() == Status::DRIVING && b.now - go_at < 40000)
+      b.tick();
+    CHECK(b.dv.status() == Status::FINISHED);
+    CHECK(b.dv.reason() == Reason::NONE);
+    CHECK(b.now - go_at >= 25000);
+    CHECK(b.now - go_at <= 30000);
+  }
+  SUBCASE("the car moving: Emergency, inspection overrun") {
+    b.in.standstill = false;
+    while (b.dv.status() == Status::DRIVING && b.now - go_at < 40000)
+      b.tick();
+    CHECK(b.dv.status() == Status::EMERGENCY);
+    CHECK(b.dv.reason() == Reason::INSPECTION_OVERRUN);
+    CHECK(b.now - go_at >= dv::INSPECTION_END_MS);
+    CHECK(b.now - go_at <= 30000);
+  }
+}
+
+TEST_CASE("[DO.1.3.2] the backstop is the inspection's only") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
   b.run(60000);
   CHECK(b.dv.status() == Status::DRIVING);
-  CHECK(b.out.stack_drives);
   CHECK(b.out.close_relay);
+}
+
+TEST_CASE("[DD.3.2.3] the stack's Finished in the 3 s hold isn't taken") {
+  Bench b;
+  b.drive(Mission::ACCELERATION);
+  b.in.standstill = true; // standing at the line
+  b.in.stack_finished = true;
+  b.run(dv::DRIVING_HOLD_MS - 100);
+  CHECK(b.dv.status() == Status::DRIVING);
+  CHECK(b.out.close_relay);
+
+  SUBCASE("taken back before the hold ends: the run goes on") {
+    b.in.stack_finished = false;
+    b.run(2000);
+    CHECK(b.dv.status() == Status::DRIVING);
+    CHECK(b.out.stack_drives);
+  }
+  SUBCASE("still asked for after the hold: Finished then") {
+    b.run(500);
+    CHECK(b.dv.status() == Status::FINISHED);
+  }
+}
+
+TEST_CASE("the brake floor: once the stack asks for Finished, until it's "
+          "accepted (#543)") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(4000);
+  CHECK_FALSE(b.out.brake_floor);
+  b.in.stack_finished = true;
+  b.tick();
+  CHECK(b.out.stack_drives);
+  CHECK(b.out.brake_floor);
+  b.in.standstill = true;
+  b.run(500);
+  REQUIRE(b.dv.status() == Status::FINISHED);
+  CHECK_FALSE(b.out.brake_floor);
 }
 
 TEST_CASE("[DO.1.1.1] the stack's Finished while rolling: the stack still "
@@ -836,7 +903,7 @@ TEST_CASE("[DO.1.1.1] the stack's abort after Finished: Finished holds") {
   // flowchart's Finished. There's no run left to end
   Bench b;
   b.drive(Mission::AUTOCROSS);
-  b.run(1000);
+  b.run(dv::DRIVING_HOLD_MS + 1000); // past the hold (DD.3.2.3)
   b.in.stack_finished = true;
   b.in.standstill = true;
   b.run(500);

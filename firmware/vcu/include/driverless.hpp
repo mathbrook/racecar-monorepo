@@ -84,6 +84,8 @@ enum class Reason : uint8_t {
                        // dropped out)
   STACK_ABORT = 10,    // the stack ended the run (dv_abort): off course,
                        // perception gone for good, its own fault
+  INSPECTION_OVERRUN = 11, // the inspection still Driving at its backstop
+                           // (DO.1.3.2), the car not at a standstill
 };
 
 // Why the stack ended the run (dv_drive_command's dv_abort_reason), for the
@@ -104,6 +106,14 @@ constexpr uint32_t READY_BEFORE_GO_MS = 5000;
 // check: for this long the stack doesn't drive and the VCU holds the brakes.
 // The inspection is exempt: it turns the wheels on stands, the car stays put
 constexpr uint32_t DRIVING_HOLD_MS = 3000;
+// DO.1.3.2: the inspection goes to Finished 25-30 s after Go. Its length is
+// the stack's (it asks for Finished after its 26 s sweep); this is the VCU's
+// backstop, from Go (the rule's start, and the earlier of Go and Driving, so
+// the buzzer can't push it late): still Driving this long after Go, the VCU
+// ends it, Finished at a standstill, otherwise Emergency (INSPECTION_OVERRUN).
+// 0.5 s short of 30 s leaves the EBS its time to answer the relay (it
+// activates within DT.3.2's 200 ms) and the status to show it
+constexpr uint32_t INSPECTION_END_MS = 29500;
 // DT.1.4.2: the alert sound's length (8-10 s) and both it and the flashing
 // lights' half period (1-5 Hz at 50%; the rules give the lights no rate, so
 // they share the sound's)
@@ -162,6 +172,10 @@ struct Outputs {
   bool stack_drives = false;
   // The VCU holds the DSB's pressure itself (Driverless Mode, not driving)
   bool hold_brakes = false;
+  // The stack drives and has asked for Finished: the brakes get at least
+  // HOLD_BRAKE_BAR, its pressure or the hold's, whichever is more, until the
+  // VCU accepts (a weak brake mustn't leave the car creeping for ever)
+  bool brake_floor = false;
   Light light = Light::OFF;
   bool light_lit = false; // the light's on at this instant (it may flash)
   bool alert_sound = false; // the sound's on at this instant
@@ -203,6 +217,7 @@ private:
   bool last_go = false;
   uint32_t ready_since_ms = 0;
   uint32_t driving_since_ms = 0;
+  uint32_t go_at_ms = 0; // Go accepted (DD.3.2.2): the inspection's backstop
   uint32_t emergency_since_ms = 0;
   uint32_t moving_at_ms = 0; // the last pass not at a standstill
   bool stopped = false;      // at a standstill for STANDSTILL_HOLD_MS

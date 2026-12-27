@@ -23,6 +23,8 @@ struct FakeStack {
   double torque_nm = 50;
   double steer_deg = 0, brake_bar = 0;
   double speed_ms = 0;
+  bool vectornav = true; // the VectorNav talking
+  int motor_rpm = -1;    // the inverter's motor speed, sent when 0 or more
 
   can_message frame() {
     tx.msg.dv_torque_request = torque_nm;
@@ -43,7 +45,12 @@ struct FakeStack {
       if (sim::now() % 10 == 0) {
         if (talking)
           send();
-        car.vectornav(speed_ms, 0, 0);
+        if (vectornav)
+          car.vectornav(speed_ms, 0, 0);
+#if VEHICLE_HAS_CASCADIA
+        if (motor_rpm >= 0)
+          car.inverter_motor_rpm(int16_t(motor_rpm));
+#endif
       }
       car.run_for(1);
     }
@@ -719,13 +726,20 @@ TEST_CASE("[DT.2.2.2] vcu_dv_actuators: steering only in Driving, the "
     CHECK(a.steering_deg == doctest::Approx(-dv::STEER_LIMIT_DEG));
 
     // Finished asked for while rolling (#543): still the stack's steering
-    // and brakes; the VCU accepts Finished only at a standstill
+    // and brakes, at least the hold's pressure; the VCU accepts Finished
+    // only at a standstill
     stack.finished = true;
     stack.brake_bar = 50;
     stack.run(car, 100);
     a = actuators();
     CHECK(a.steering_enable);
     CHECK(a.brake_bar == doctest::Approx(50).epsilon(0.01));
+    stack.brake_bar = 5; // too weak: the floor
+    stack.run(car, 100);
+    CHECK(actuators().brake_bar == doctest::Approx(dv::HOLD_BRAKE_BAR));
+    stack.finished = false; // taken back: the stack's own again
+    stack.run(car, 100);
+    CHECK(actuators().brake_bar == doctest::Approx(5).epsilon(0.01));
   }
 }
 
@@ -775,3 +789,36 @@ TEST_CASE("the SIL's Driverless System frames: in to dv_hardware, out the "
   CHECK(d[0] == 0x07);
   CHECK(d[1] == uint8_t(dv::Light::BLUE));
 }
+
+#if VEHICLE_HAS_CASCADIA
+TEST_CASE("[DO.1.1.1] the VectorNav quiet at the end: the motors' speed is "
+          "the standstill (#543)") {
+  Car car;
+  FakeStack stack;
+  driving(car, stack);
+  stack.run(car, 500);
+  stack.finished = true;
+  stack.speed_ms = 0;
+  stack.vectornav = false;
+
+  SUBCASE("no motor speed heard either: no Finished") {
+    stack.run(car, 1000);
+    CHECK(car.vcu.dv_out.status == dv::Status::DRIVING);
+    CHECK(car.vcu.dv_out.close_relay);
+  }
+  SUBCASE("the motor turning: no Finished") {
+    stack.motor_rpm = 300;
+    stack.run(car, 1000);
+    CHECK(car.vcu.dv_out.status == dv::Status::DRIVING);
+    CHECK(car.vcu.dv_out.close_relay);
+  }
+  SUBCASE("the motor stopped: Finished") {
+    stack.motor_rpm = 0;
+    stack.run(car, 1000);
+    CHECK_FALSE(car.vcu.dv_out.close_relay);
+    car.vcu.dv_hardware.ebs = dv::Ebs::ACTIVATED;
+    stack.run(car, 50);
+    CHECK(car.vcu.dv_out.status == dv::Status::FINISHED);
+  }
+}
+#endif
