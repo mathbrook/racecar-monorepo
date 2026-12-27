@@ -403,8 +403,8 @@ def export_endurance(drivetrain: Annotated[Drivetrain, typer.Option("--drivetrai
                                                             "at ~0.05)")] = 0.15,
                      laps: Annotated[int, typer.Option(help="ac18's laps (19: D.12.2.1's ~22 km)")] = 19,
                      regen: Annotated[Optional[bool], typer.Option("--regen/--no-regen",
-                                                                   help="regen first, #557 (default: the car's: the "
-                                                                        "hub cars regenerate, the EMRAX doesn't)")] = None,
+                                                                   help="regen first, #557 (default: on; rwd_emrax's "
+                                                                        "EMRAX at the rear too, #580)")] = None,
                      predict: Annotated[bool, typer.Option(help="then drive it in kmslap, every lap, open loop "
                                                            "(endurance_plan_<drivetrain>.json)")] = False,
                      out: Out = None):

@@ -199,4 +199,10 @@ TEST_CASE("rwd_emrax: leaving ready to drive, no regen") {
   roll(car, 20, 600);
   CHECK(car.vcu.get_current_state() != READY_TO_DRIVE);
   CHECK(commanded(car) >= 0);
+  // ...and forgotten (clear_commands), so vcu_motor_torque_commands reports none
+  CHECK(car.drivetrain.motor_torque(0) == 0);
+  ksu::can::vcu_motor_torque_commands m;
+  REQUIRE(sim::last_sent(sim::bus(TEENSY_CAN3), &m));
+  CHECK(m.vcu_motor_torque_rl == 0);
+  CHECK(m.vcu_motor_torque_rr == 0);
 }
