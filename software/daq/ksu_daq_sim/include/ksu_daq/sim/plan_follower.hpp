@@ -18,6 +18,10 @@ namespace ksu_daq::sim {
 
 struct Plan {
   std::vector<double> s, x, y, heading, k, v, a_target, steer_ff, beta_ff, yaw_ff;
+  // An endurance plan's (kmslap export-endurance, #575), else empty: the fastest the pace may take
+  // the speeds to here (trackdrive's speed), and the plan's battery energy from the line's start to
+  // here (kWh), which the stack's pacer weighs the lap by
+  std::vector<double> v_max, e_cum;
   double length = 0;  // of the closed loop, or the open line
   double lap_time = 0;
   // A lap (closed), or a line from a start to a stop (open: the DV events' plans, kmslap
@@ -90,6 +94,15 @@ class PlanFollower {
     stop_at_ = distance;
     stop_decel_ = decel;
   }
+  // The pace (#575, the stack's endurance pacer): the plan's speeds scaled by it (its acceleration by
+  // its square), never past the plan's v_max where it has one. 1: the plan as it is
+  void set_pace(double pace) { pace_ = pace; }
+  double pace() const { return pace_; }
+  // The speed the plan asks for at point i at this pace
+  double target_speed(size_t i) const {
+    const double v = pace_ * plan_.v[i];
+    return plan_.v_max.empty() ? v : std::min(v, plan_.v_max[i]);
+  }
   // The last step's feedforward: the road wheel angle (rad, + left) and the yaw rate (rad/s) the
   // plan has here at the car's speed. What the stack asks torque vectoring to aim for (#445)
   double steer_feedforward() const { return steer_ff_; }
@@ -110,6 +123,7 @@ class PlanFollower {
   size_t i_ = 0;
   double integral_ = 0, lat_integral_ = 0, e_lat_ = 0, e_head_ = 0, steer_ff_ = 0, yaw_rate_ff_ = 0;
   double stop_at_ = -1, stop_decel_ = 0;  // set_stop (stop_at_ < 0: none)
+  double pace_ = 1;
   bool placed_ = false, continuity_lost_ = false;  // the nearest point found once on this plan; jumped
   std::optional<double> t_last_;
   int laps_done_ = 0;

@@ -1615,9 +1615,10 @@ int main(int argc, char** argv) {
             if (endurance) {
               endurance->lap(double(tick) * 1e-3);
               const auto e = endurance->result();
-              spdlog::info("t {:.2f} s: lap {} of {}, {} cones; {:.3f} kWh this lap, SOC {}, the hottest cell yet {}",
+              spdlog::info("t {:.2f} s: lap {} of {}, {} cones; {:.3f} kWh this lap ({:.3f} back by regen), SOC {}, "
+                           "the hottest cell yet {}",
                            double(tick) * 1e-3, score->laps_done(), score->laps(), cones_hit.size(),
-                           e.lap_energy_kwh.back(), e.soc_end ? fmt::format("{:.1f} %", 100 * *e.soc_end) : "-",
+                           e.lap_energy_kwh.back(), e.lap_regen_kwh.back(), e.soc_end ? fmt::format("{:.1f} %", 100 * *e.soc_end) : "-",
                            e.cell_temp_peak_c ? fmt::format("{:.1f} C", *e.cell_temp_peak_c) : "-");
             } else {
               spdlog::info("t {:.2f} s: lap {} of {}, {} cones", double(tick) * 1e-3, score->laps_done(), score->laps(),
@@ -1849,9 +1850,9 @@ int main(int argc, char** argv) {
       const auto num = [](const std::optional<double>& v, int digits) {
         return v ? fmt::format("{:.{}f}", *v, digits) : std::string("-");
       };
-      spdlog::info("endurance: {:.2f} km, {:.3f} kWh from the pack ({:.3f} kWh regen), {:.1f} kWh / 100 km (efficiency's "
-                   "ceiling {:.1f}, D.13.4.5), SOC {} to {}",
-                   km, e.energy_kwh, e.regen_kwh, km > 0 ? 100 * e.energy_kwh / km : 0.0,
+      spdlog::info("endurance: {:.2f} km, {:.3f} kWh from the pack, net ({:.3f} kWh put back by regen, in full: "
+                   "D.13.4.2; peak {:.1f} kW in), {:.1f} kWh / 100 km (efficiency's ceiling {:.1f}, D.13.4.5), SOC {} to {}",
+                   km, e.energy_kwh, e.regen_kwh, e.peak_regen_kw, km > 0 ? 100 * e.energy_kwh / km : 0.0,
                    ksu_daq::sim::EnduranceScore::kEfficiencyMaxKwhPer100Km, pct(e.soc_start), pct(e.soc_end));
       spdlog::info("endurance: the hottest cell {} C (at {} s; {} C at the start, the limit {:.1f} C), the lowest cell "
                    "{} V (the limit {:.2f} V), peak power {:.1f} kW, {} Energy Meter violations (EV.3.4.1)",
@@ -1859,6 +1860,7 @@ int main(int argc, char** argv) {
                    num(e.cell_temp_start_c, 1), endurance->limits().cell_temp_max_c, num(e.cell_v_min, 3),
                    endurance->limits().cell_v_min, e.peak_power_kw, e.power_violations);
       spdlog::info("endurance: each lap's energy, kWh: {:.3f}", fmt::join(e.lap_energy_kwh, ", "));
+      spdlog::info("endurance: each lap's regen, kWh: {:.3f}", fmt::join(e.lap_regen_kwh, ", "));
       if (r.run_time_s) {
         spdlog::info("endurance: corrected time {:.2f} s (D.12.13.1: the time, 2 s a cone; 60 s a violation, EV.3.5.2)",
                      *r.run_time_s + 2.0 * double(r.cones.size()) +

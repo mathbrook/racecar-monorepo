@@ -311,6 +311,21 @@ TEST_CASE("Driving: the stack's torque in place of the pedal") {
     CHECK(request_nm() == 0);
     CHECK(commanded_nm(car) == 0);
   }
+  SUBCASE("rwd_emrax: the stack's regen (dv_regen_command) asks nothing of "
+          "the Cascadia, which never regenerates; its torque stands") {
+    ksu::can::Tx<ksu::can::dv_regen_command> regen;
+    regen.msg.dv_regen_fl = regen.msg.dv_regen_fr = 20;
+    regen.msg.dv_regen_rl = regen.msg.dv_regen_rr = 20;
+    for (int i = 0; i < 20; i++) {
+      can_message m;
+      m.id = ksu::can::dv_regen_command::kId;
+      m.length = regen.encode(m.buf.byte);
+      sim::bus(TEENSY_CAN3).inject(m);
+      stack.run(car, 10);
+    }
+    CHECK(request_nm() == doctest::Approx(40).epsilon(0.01));
+    CHECK(commanded_nm(car) >= 0);
+  }
   SUBCASE("the stack going quiet: no torque from the pass it's stale") {
     stack.talking = false;
     uint32_t waited = 0;

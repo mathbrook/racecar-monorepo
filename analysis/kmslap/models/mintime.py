@@ -49,6 +49,118 @@ class MinTime:
     stats: dict
 
 
+@dataclass
+class OnLine:
+    """solve_on_line's result: the speeds on a given line within an energy budget."""
+    v: np.ndarray             # m/s at the line's points (line.s)
+    a: np.ndarray             # m/s^2, v dv/ds at the line's points
+    lap_time: float           # s, the OCP's lap time
+    energy_kwh: float         # battery energy per lap in the OCP's model (net of regen)
+    e_cum: np.ndarray         # kWh, that energy spent from s = 0 to each of the line's points
+    coasting: float           # fraction of the lap on neither the motors nor the brakes
+    braking_kwh: float        # the brakes' work a lap (regen's and the hydraulics')
+    stats: dict
+
+
+def tractive_force(car, ax, v2):
+    """N at the wheels to accelerate at ax (m/s^2) at speed^2 v2 against drag and rolling: the
+    energy budget's force (solve's and solve_on_line's). Works on numbers, arrays and CasADi."""
+    from kmslap.car.params import G
+    m = car.mass
+    return m * ax + 0.5 * car.rho * car.cda * v2 + car.crr * (m * G + 0.5 * car.rho * car.cla * v2)
+
+
+def solve_on_line(line, v_max, *, car, a_long, brake: float, energy_kwh: float | None = None,
+                  regen_eff: float | None = None, regen_force: float | None = None, step: float = 2.0,
+                  smooth_weight: float = 1e-3, max_iter: int = 3000, label: str = "") -> OnLine:
+    """The fastest speeds along a given closed line (not a line of its own: the driverless plans keep
+    theirs, #537) within the plan's limits and a battery energy budget per lap, the energy budget of
+    solve() on a fixed line: endurance pacing (#575).
+
+    v_max: the fastest the plan allows at each of the line's points (its speed profile at its
+    lateral, accelerating and braking limits); a_long: m/s^2 accelerating, a number or a function of
+    speed (follower.power_limited_accel; taken at v_max, the lower bound where it falls with speed);
+    brake: m/s^2. energy_kwh: battery energy allowed per lap (None: the limits only). regen_eff:
+    battery energy recovered per unit of braking work (None: none); regen_force: N at the wheels
+    regen gives at most (None: all braking work).
+
+    In u = v^2 the problem is convex: u' = 2 a (linear), the lap time sum(2 ds / (sqrt u_i +
+    sqrt u_i+1)) convex, the force m a + drag(u) + rolling(u) linear, and the battery's energy
+    sum(ds (p / eta - r q)) with p >= max(F, 0) and 0 <= q <= p - F (the braking force), q <=
+    regen_force, linear (exact at the optimum while r < 1 / eta). Where to lift and coast is the
+    optimizer's: in a budget it lifts before the braking zones first, where the brakes would throw
+    the energy away. Trapezoidal steps of `step` m, periodic (a flying lap), Ipopt."""
+    L = float(line.length)
+    N = max(int(round(L / step)), 16)
+    ds = L / N
+    s = np.arange(N) * ds
+    vm = np.interp(s, line.s, np.asarray(v_max, float), period=L)
+    amax = np.array([a_long(v) if callable(a_long) else a_long for v in vm], float)
+    eta = car.motor_eff * car.driveline_eff
+    r = regen_eff or 0.0
+
+    opti = ca.Opti()
+    u = opti.variable(N)
+    a = opti.variable(N)
+    p = opti.variable(N)
+    nxt = lambda x: ca.vertcat(x[1:], x[0])
+    opti.subject_to(nxt(u) - u == 2 * ds * a)
+    opti.subject_to(opti.bounded(1.0, u, ca.DM(vm ** 2)))
+    opti.subject_to(opti.bounded(-brake, a, ca.DM(amax)))
+    force = tractive_force(car, a, u)
+    opti.subject_to(p >= force)
+    opti.subject_to(p >= 0)
+    battery = p / eta
+    if r > 0:
+        q = opti.variable(N)
+        opti.subject_to(q >= 0)
+        opti.subject_to(q <= p - force)
+        if regen_force is not None:
+            opti.subject_to(q <= regen_force)
+        battery = battery - r * q
+    energy = ca.sum1(ds * battery)
+    if energy_kwh is not None:
+        opti.subject_to(energy <= energy_kwh * 3.6e6)
+    lap_time = ca.sum1(2 * ds / (ca.sqrt(u) + ca.sqrt(nxt(u))))
+    da = nxt(a) - a
+    opti.minimize(lap_time + smooth_weight * ca.sumsqr(da) / ds)
+
+    u0 = (0.95 * vm) ** 2
+    a0 = (np.roll(u0, -1) - u0) / (2 * ds)
+    opti.set_initial(u, u0)
+    opti.set_initial(a, a0)
+    opti.set_initial(p, np.maximum(tractive_force(car, a0, u0), 0.0) + 1.0)
+    opti.solver("ipopt", {"print_time": False},
+                {"print_level": 0, "max_iter": max_iter, "tol": 1e-7, "mu_strategy": "adaptive"})
+    from kmslap import progress
+    try:
+        with progress.task(f"{label + ': ' if label else ''}energy-budgeted speeds on the line (Ipopt)") as task:
+            opti.callback(lambda i: task.note(f"iteration {i}"))
+            sol = opti.solve()
+        stats, val = sol.stats(), sol.value
+    except RuntimeError:
+        stats, val = opti.stats(), opti.debug.value
+    u_opt = np.maximum(np.asarray(val(u)).ravel(), 0.0)
+    a_opt = np.asarray(val(a)).ravel()
+    f_opt = tractive_force(car, a_opt, u_opt)
+    # the energy from the force itself (p is only bounded below: with no budget it floats)
+    braking = np.maximum(-f_opt, 0.0)
+    recovered = r * (np.minimum(braking, regen_force) if regen_force is not None else braking)
+    batt = (np.maximum(f_opt, 0.0) / eta - recovered) * ds / 3.6e6
+    # on neither: the force within 2 % of the car's weight of none, the motors and brakes both off
+    coasting = float(np.mean(np.abs(f_opt) < 0.02 * car.mass * 9.81))
+    cum_nodes = np.concatenate([[0.0], np.cumsum(batt)])
+    s_nodes = np.append(s, L)
+    v_nodes = np.sqrt(u_opt)
+    # between the nodes, never past the plan's own (a corner's entry falls faster than a node's step)
+    v_line = np.minimum(np.interp(line.s, s, v_nodes, period=L), np.asarray(v_max, float))
+    a_line = np.interp(line.s, s, a_opt, period=L)
+    return OnLine(v_line, a_line, float(val(lap_time)), float(cum_nodes[-1]),
+                  np.interp(line.s, s_nodes, cum_nodes), coasting, float(braking.sum() * ds / 3.6e6),
+                  {"success": stats.get("success", False), "iterations": stats.get("iter_count"),
+                   "status": stats.get("return_status")})
+
+
 def gg_fit(env, low_speed: float = 7.0) -> dict:
     """The envelope as a smooth convex super-ellipse per speed (the usual way to give
     g-g-v limits to an optimizer: the raw envelope has ripple and steering-lock dips
@@ -104,7 +216,7 @@ def solve(center, env, *, car=None, width: float = track_mod.TRACK_WIDTH,
     energy_kwh: battery energy allowed per lap (None: unconstrained).
     regen_eff: battery energy recovered per unit of braking work (None: no regen,
         braking costs nothing and returns nothing)."""
-    from kmslap.car.params import G, Car
+    from kmslap.car.params import Car
     from kmslap.models.envelope import speed_profile
 
     car = car or Car()
@@ -168,8 +280,7 @@ def solve(center, env, *, car=None, width: float = track_mod.TRACK_WIDTH,
 
     energy = None
     if energy_kwh is not None:
-        m = car.mass
-        force = m * ax + 0.5 * car.rho * car.cda * v ** 2 + car.crr * (m * G + 0.5 * car.rho * car.cla * v ** 2)
+        force = tractive_force(car, ax, v ** 2)
         eta_d = car.motor_eff * car.driveline_eff
         # smooth split of tractive force into driving (>0) and braking (<0)
         pos = 0.5 * (force + ca.sqrt(force ** 2 + 100.0))

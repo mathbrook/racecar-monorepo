@@ -2039,6 +2039,54 @@ messages:
         bits: 56+8
         range: [0, 255]
         doc: CRC-8 SAE J1850 over the ID (2 bytes, little endian) and bytes 0-6
+  dv_regen_command:
+    id: 0x13
+    length: 8
+    bus: daq
+    senders: [autonomy]
+    every: 10ms
+    stale_after: 50ms     # stale or unsettled: no regen, the stack's brakes all hydraulic; not a fault
+    protect: {crc8: dv_regen_checksum, counter: dv_regen_counter}
+    doc: 'Hub motor cars: the regen the autonomy stack asks of each hub motor, 100 Hz, beside
+      dv_drive_command (#557, firmware/vcu/docs/regen.md "Driverless"). Its braking, regen first:
+      the VCU bounds each (the speed fade, the BMS''s charge limit and pack voltage, each motor''s
+      limit, each wheel''s slip, the rear no more than the hydraulic bias''s share) and reports what
+      it commands in vcu_motor_torque_commands, and the stack asks dv_brake_pressure for the rest.
+      Taken only while the stack drives; never in Emergency (the EBS and remote stop are hydraulic).
+      A motor the car doesn''t have must be 0'
+    signals:
+      dv_regen_fl:
+        bits: 0+12
+        scale: 0.01
+        range: [0.0, 40.95]
+        unit: Newton-meters
+        doc: Regen asked of the fl hub motor, at its shaft (generating; 0 none)
+      dv_regen_fr:
+        bits: 12+12
+        scale: 0.01
+        range: [0.0, 40.95]
+        unit: Newton-meters
+        doc: Regen asked of the fr hub motor, at its shaft (generating; 0 none)
+      dv_regen_rl:
+        bits: 24+12
+        scale: 0.01
+        range: [0.0, 40.95]
+        unit: Newton-meters
+        doc: Regen asked of the rl hub motor, at its shaft (generating; 0 none)
+      dv_regen_rr:
+        bits: 36+12
+        scale: 0.01
+        range: [0.0, 40.95]
+        unit: Newton-meters
+        doc: Regen asked of the rr hub motor, at its shaft (generating; 0 none)
+      dv_regen_counter:
+        bits: 48+4
+        range: [0, 15]
+        doc: Rolling counter, +1 each frame
+      dv_regen_checksum:
+        bits: 56+8
+        range: [0, 255]
+        doc: CRC-8 SAE J1850 over the ID (2 bytes, little endian) and bytes 0-6
   vcu_dv_status:
     id: 0xCF
     length: 8
