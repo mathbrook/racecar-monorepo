@@ -2212,3 +2212,68 @@ messages:
         bits: 56+8
         range: [0, 255]
         doc: CRC-8 SAE J1850 over the ID (2 bytes, little endian) and bytes 0-6
+  vcu_command_links:
+    id: 0xD1
+    length: 8
+    bus: daq
+    senders: [vcu]
+    every: 100ms
+    doc: 'Where the VCU takes each command stream from (#582, firmware/vcu/docs/onboard-link.md): the
+      on-board link (the CM5''s SPI, the Orin''s UART) or the DAQ bus, its backup. A stream switches
+      only when the one it is on has gone quiet, never back and forth; each switch is counted and
+      logged. 10 Hz, and in the VCU''s replies on both links'
+    signals:
+      vcu_link_pi_ceiling_source:
+        bits: 0+2
+        range: [0, 3]
+        choices: {0: none, 1: onboard, 2: can}
+        doc: Where pi_torque_command comes from
+      vcu_link_pi_motor_source:
+        bits: 2+2
+        range: [0, 3]
+        choices: {0: none, 1: onboard, 2: can}
+        doc: Where pi_motor_torque_command comes from
+      vcu_link_dv_drive_source:
+        bits: 4+2
+        range: [0, 3]
+        choices: {0: none, 1: onboard, 2: can}
+        doc: Where dv_drive_command comes from
+      vcu_link_dv_regen_source:
+        bits: 6+2
+        range: [0, 3]
+        choices: {0: none, 1: onboard, 2: can}
+        doc: Where dv_regen_command comes from
+      vcu_link_cm5_up:
+        bits: 8+1
+        range: [0, 1]
+        unit: bool
+        doc: A good packet from the CM5 within the last 50 ms
+      vcu_link_orin_up:
+        bits: 9+1
+        range: [0, 1]
+        unit: bool
+        doc: A good packet from the Orin within the last 50 ms
+      vcu_link_switches:
+        bits: 16+8
+        range: [0, 255]
+        doc: Times a stream has changed source since power-up (saturating)
+      vcu_link_cm5_bad:
+        bits: 24+8
+        range: [0, 255]
+        doc: Packets from the CM5 turned down (CRC, framing; saturating)
+      vcu_link_orin_bad:
+        bits: 32+8
+        range: [0, 255]
+        doc: Packets from the Orin turned down (CRC, framing; saturating)
+      vcu_link_misrouted:
+        bits: 40+8
+        range: [0, 255]
+        doc: Command frames that came on the other module's link, dropped (saturating)
+      vcu_link_dropped:
+        bits: 48+8
+        range: [0, 255]
+        doc: Packets the MCU's link ports had no room for, the loop stalled (saturating)
+      vcu_link_rejected:
+        bits: 56+8
+        range: [0, 255]
+        doc: Command frames turned down before their receiver, for their length, CRC or stray bits (saturating)

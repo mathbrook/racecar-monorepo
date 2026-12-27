@@ -85,6 +85,13 @@ writeShellApplication {
                      mission with a line, e.g. autocross). Each run takes about 10 s. With --map: perception-lost (the
                      sensors silent 2.5 s: the car must slow, then resume) or perception-lost-long
                      (their nodes dead 10 s: it must stop, then resume), with no Emergency
+                     The on-board link (#582, firmware/vcu/docs/onboard-link.md): link-dead (the
+                     Orin's link dies SEC into Driving: the VCU must take the stack's commands off
+                     CAN within its bound and the run pass as it would), link-garbage (its packets'
+                     CRC broken: the same), link-frozen (it repeats one valid packet: the same),
+                     can-dead (the commands' CAN mirror dies: nothing changes),
+                     links-dead (both: a silent stack, Emergency)
+      --no-links     no on-board links: the modules' commands on the DAQ bus only, as the current car
       --sensor-noise the VectorNav and the wheel speeds with noise and bias, as the car's
                      would have (software/daq/sensors/state_sensors.toml); else exact
       --raw-pose     the stack drives on the VectorNav's pose as it is, not on its own
@@ -141,6 +148,8 @@ writeShellApplication {
     yaw_request=0
     tire_scale=()
     sensors=synthetic
+    links=1
+    link_fault=""
     args=("$@")
     while (( $# )); do
       case "$1" in
@@ -156,7 +165,19 @@ writeShellApplication {
         --courses) [[ $# -ge 2 && -d $2 ]] || usage; courses=$(realpath "$2"); shift 2 ;;
         --go-after|--stop-at) [[ $# -ge 2 ]] || usage; dv_args+=("$1" "$2"); shift 2 ;;
         --check|--smoke) check=1; dv_args+=("$1"); shift ;;
-        --fault) [[ $# -ge 2 ]] || usage; check=1; dv_args+=("$1" "$2"); fault=$2; shift 2 ;;
+        --fault)
+          [[ $# -ge 2 ]] || usage
+          check=1
+          fault=$2
+          # The on-board link's faults are the stack's to make (#582). One path lost is no fault at
+          # all: the run must pass as it would; both lost is a silent stack, the plant's to check
+          case "$2" in
+            link-dead|link-dead@*|link-garbage|link-garbage@*|link-frozen|link-frozen@*|can-dead|can-dead@*) link_fault=$2; dv_args+=(--check) ;;
+            links-dead|links-dead@*) link_fault=$2; dv_args+=("$1" "$2") ;;
+            *) dv_args+=("$1" "$2") ;;
+          esac
+          shift 2 ;;
+        --no-links) links=0; shift ;;
         --sensor-noise) sensor_noise=1; shift ;;
         --raw-pose) raw_pose=(--raw-pose); shift ;;
         --map) map=1; shift ;;
@@ -309,6 +330,35 @@ writeShellApplication {
     dir=''${KSU_BIG_SIM_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/ksu-big-sim}
     mkdir -p "$dir/recordings"
 
+    # The modules' on-board links to the MCU (#582): the CM5's SPI (the controller) and the Orin's
+    # UART (the stack), Unix sockets the SIL VCU listens on (short paths: a socket's is 108 bytes)
+    vcu_links=()
+    control_link=()
+    stack_link=()
+    links_dir=""
+    if (( links )); then
+      links_dir=$(mktemp -d /tmp/ksu-links.XXXXXX)
+      vcu_links=(--link-cm5 "$links_dir/cm5" --link-orin "$links_dir/orin")
+      control_link=(--link "$links_dir/cm5")
+      stack_link=(--link "$links_dir/orin")
+      echo "big-sim: the on-board links in $links_dir (--no-links: CAN only)"
+    fi
+    if [[ -n $link_fault ]]; then
+      if (( ! links )) || [[ -z $mission || $mission == inspection ]]; then
+        echo "--fault $link_fault is for the on-board links on a mission that drives: not with --no-links" >&2
+        exit 1
+      fi
+      at=2
+      [[ $link_fault != *@* ]] || at=''${link_fault#*@}
+      case $link_fault in
+        link-dead*) stack_link+=(--link-fault "dead@$at") ;;
+        link-garbage*) stack_link+=(--link-fault "garbage@$at") ;;
+        link-frozen*) stack_link+=(--link-fault "frozen@$at") ;;
+        can-dead*) stack_link+=(--link-fault "can-dead@$at") ;;
+        links-dead*) stack_link+=(--link-fault "both-dead@$at") ;;
+      esac
+    fi
+
     # This run's own place on the stack's transport (Zenoh), so two runs side by side (CI, a
     # second terminal) don't meet: a run name in the keys (ksu/<run>/...), and a loopback port the
     # stack listens on, that the plant and the recorder connect to. No multicast discovery
@@ -401,11 +451,13 @@ writeShellApplication {
     # The controller's summary goes to a file too: its log line dies with the sed it pipes
     # through, which gets the same SIGTERM. Shown here once the controller has written it
     rm -f "$dir/recordings/control_summary.txt" "$dir/recordings/gz.log" "$dir/recordings/lidar.log"
-    trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done; if [[ -s $dir/recordings/control_summary.txt ]]; then sed "s/^/[control summary] /" "$dir/recordings/control_summary.txt" >&2; fi; grep -hsE "scans rendered|scans, wall|  mean " "$dir/recordings/gz.log" "$dir/recordings/lidar.log" | sed "s/^/[rendered lidar] /" >&2 || true' EXIT
-    run vcu "''${vcu_clock[@]}" ${vcu-sil}/bin/vcu-sil --driver vcan_sim "''${vcu_args[@]}"
+    trap '[[ -z $links_dir ]] || rm -rf "$links_dir"; pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done; if [[ -s $dir/recordings/control_summary.txt ]]; then sed "s/^/[control summary] /" "$dir/recordings/control_summary.txt" >&2; fi; grep -hsE "scans rendered|scans, wall|  mean " "$dir/recordings/gz.log" "$dir/recordings/lidar.log" | sed "s/^/[rendered lidar] /" >&2 || true' EXIT
+    # Kept in a file too: the command streams' sources it logs are checked after a link fault
+    "''${vcu_clock[@]}" ${vcu-sil}/bin/vcu-sil --driver vcan_sim "''${vcu_args[@]}" "''${vcu_links[@]}" 2>&1 \
+      | tee "$dir/recordings/vcu.log" | sed -u "s/^/[vcu] /" &
     run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu "''${bms_args[@]}" "''${bms_clock[@]}"
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0 "''${logger_clock[@]}"
-    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 --summary "$dir/recordings/control_summary.txt" "''${controller[@]}" "''${control_clock[@]}" "''${control_yaw[@]}"
+    run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 --summary "$dir/recordings/control_summary.txt" "''${controller[@]}" "''${control_clock[@]}" "''${control_yaw[@]}" "''${control_link[@]}"
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car
     if [[ -n $mission ]]; then
       # Its own pid, for --fault stack-silent to kill (the plant starts after)
@@ -417,7 +469,7 @@ writeShellApplication {
         (( ! map )) || stack_args+=(--map)
       fi
       ${ksu_autonomy}/bin/ksu_autonomy_driver --can vcan_daq "''${transport_stack[@]}" "''${stack_args[@]}" "''${raw_pose[@]}" \
-        "''${stack_clock[@]}" \
+        "''${stack_clock[@]}" "''${stack_link[@]}" \
         > >(sed -u "s/^/[stack] /") 2>&1 &
       [[ $fault != stack-silent* ]] || plant_args+=(--stack-pid $!)
       # The stack's state estimate, on state/estimate, recorded beside the plant's truth
@@ -449,6 +501,24 @@ writeShellApplication {
       # The plant decides: it stops after the laps or the run, passing or failing
       status=0
       ( set -o pipefail; ${ksu_daq}/bin/ksu_daq_plant "''${plant_args[@]}" 2>&1 | sed -u "s/^/[plant] /" ) || status=$?
+      # One path lost (#582): the run passed as it would; and the VCU took the stack's commands off
+      # CAN (link-dead, link-garbage) or never left the link (can-dead), as it logged
+      if [[ -n $link_fault && $link_fault != links-dead* ]]; then
+        switch=$(grep -m1 "dv_drive_command: on-board -> CAN" "$dir/recordings/vcu.log" || true)
+        if [[ $link_fault == can-dead* ]]; then
+          if [[ -n $switch ]]; then
+            echo "[big-sim] FAIL: --fault $link_fault: the stack's commands left the link: $switch"
+            status=1
+          else
+            echo "[big-sim] --fault $link_fault: the commands stayed on the on-board link"
+          fi
+        elif [[ -z $switch ]]; then
+          echo "[big-sim] FAIL: --fault $link_fault: the VCU never took the stack's commands off CAN"
+          status=1
+        else
+          echo "[big-sim] --fault $link_fault: the VCU took them off CAN: $switch"
+        fi
+      fi
       exit "$status"
     fi
     run plant ${ksu_daq}/bin/ksu_daq_plant "''${plant_args[@]}"

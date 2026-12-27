@@ -77,7 +77,10 @@ add_library(ksu_autonomy_daq STATIC
   ${KSU_DAQ_DIR}/ksu_daq_sim/src/plan_follower.cpp
   ${KSU_DAQ_DIR}/ksu_daq_sim/src/track.cpp
   ${KSU_DEVICES_DIR}/src/vehicle_params.cpp
-  ${KSU_DAQ_DIR}/ksu_daq_comms/src/socket_can.cpp)
+  ${KSU_DAQ_DIR}/ksu_daq_comms/src/socket_can.cpp
+  ${KSU_DAQ_DIR}/ksu_daq_comms/src/onboard_link.cpp)
+# ...the on-board link's packets: protocols/can's codec (ksu_link.hpp)
+target_include_directories(ksu_autonomy_daq PRIVATE ${KSU_CAN_CODEC_DIR}/include)
 target_include_directories(ksu_autonomy_daq SYSTEM PUBLIC
   ${KSU_DAQ_DIR}/ksu_daq_sim/include ${KSU_DEVICES_DIR}/include ${KSU_DAQ_DIR}/ksu_daq_comms/include)
 target_link_libraries(ksu_autonomy_daq PUBLIC spdlog::spdlog

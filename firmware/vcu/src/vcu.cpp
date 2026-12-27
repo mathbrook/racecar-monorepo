@@ -401,18 +401,46 @@ void VCU::update_daq_can(uint32_t now) {
 
     if (updater && ota::Service::wants(msg_in))
       updater->on_frame(msg_in, now);
-    else if (msg_in.id == ksu::can::pi_torque_command::kId)
-      pi.on_frame(msg_in.buf.byte, msg_in.length, now);
-    else if (msg_in.id == ksu::can::pi_motor_torque_command::kId)
-      pi.on_motor_frame(msg_in.buf.byte, msg_in.length, now, hub_positions());
-    else if (msg_in.id == ksu::can::dv_drive_command::kId && !msg_in.is_extended)
-      in.dv_command.on_frame(msg_in.buf.byte, msg_in.length, now);
-    else if (msg_in.id == ksu::can::dv_regen_command::kId && !msg_in.is_extended)
-      in.dv_regen.on_frame(msg_in.buf.byte, msg_in.length, now);
-    else
+    else if (!msg_in.is_extended && links::stream_of(msg_in.id) >= 0) {
+      // A module's command, its backup path: taken only if its stream is on
+      // CAN (command_links.hpp)
+      const auto s = links::Stream(links::stream_of(msg_in.id));
+      if (links.admit_can(s, msg_in.buf.byte, msg_in.length, now))
+        on_command(s, msg_in.buf.byte, msg_in.length, now);
+    } else
       update_vehicle_sensors(msg_in);
   }
 }
+
+void VCU::update_links(uint32_t now) {
+  links.receive(now, [&](links::Stream s, const uint8_t *d, uint8_t len) {
+    on_command(s, d, len, now);
+  });
+}
+
+void VCU::on_command(links::Stream s, const uint8_t *data, uint8_t len,
+                     uint32_t now) {
+  switch (s) {
+  case links::PI_CEILING:
+    pi.on_frame(data, len, now);
+    break;
+  case links::PI_MOTORS:
+    pi.on_motor_frame(data, len, now, hub_positions());
+    break;
+  case links::DV_DRIVE:
+    in.dv_command.on_frame(data, len, now);
+    break;
+  case links::DV_REGEN:
+    in.dv_regen.on_frame(data, len, now);
+    break;
+  }
+}
+
+void VCU::send_daq(const can_message &msg) {
+  daq_can->send_controller_message(msg);
+  links.reply(msg.id, msg.buf.byte, msg.length);
+}
+
 
 void VCU::update_vehicle_sensors(const can_message &msg) {
   namespace can = ksu::can;
@@ -650,7 +678,7 @@ void VCU::send_pi_status_message() {
   m.vcu_pi_driver_torque = nm(driver_nm);
   m.vcu_pi_torque_sent = nm(torque_nm);
   m.vcu_pi_ceiling = ceiling < 0 ? 6553.5 : nm(ceiling);
-  daq_can->send_controller_message(frame(out.pi_status));
+  send_daq(frame(out.pi_status));
 }
 
 uint8_t VCU::hub_positions() const {
@@ -681,7 +709,7 @@ void VCU::send_motor_torque_message() {
   m.vcu_motor_torque_fr = motor[1];
   m.vcu_motor_torque_rl = motor[2];
   m.vcu_motor_torque_rr = motor[3];
-  daq_can->send_controller_message(frame(out.motor_torque));
+  send_daq(frame(out.motor_torque));
 }
 
 void VCU::send_traction_control_message() {
@@ -724,7 +752,7 @@ void VCU::send_dv_status_message() {
                                       : driverless.abort_reason());
   m.vcu_dv_abort_held = driverless.abort_holds_relay();
   m.vcu_dv_rejected_frames = in.dv_command.bad_frames();
-  daq_can->send_controller_message(frame(out.dv_status));
+  send_daq(frame(out.dv_status));
 }
 
 void VCU::send_dv_actuators_message() {
@@ -789,4 +817,21 @@ double VCU::dv_torque_request() const {
   const double nm = in.dv_command.msg.dv_torque_request;
   const double most = drivetrain->max_request();
   return nm < 0 ? 0 : (nm > most ? most : nm);
+}
+
+void VCU::send_command_links_message() {
+  auto &m = out.command_links.msg;
+  m.vcu_link_pi_ceiling_source = links.arbiter(links::PI_CEILING).source();
+  m.vcu_link_pi_motor_source = links.arbiter(links::PI_MOTORS).source();
+  m.vcu_link_dv_drive_source = links.arbiter(links::DV_DRIVE).source();
+  m.vcu_link_dv_regen_source = links.arbiter(links::DV_REGEN).source();
+  m.vcu_link_cm5_up = links.up(links::CM5, now_ms);
+  m.vcu_link_orin_up = links.up(links::ORIN, now_ms);
+  m.vcu_link_switches = links.switches();
+  m.vcu_link_cm5_bad = links.bad_packets(links::CM5);
+  m.vcu_link_orin_bad = links.bad_packets(links::ORIN);
+  m.vcu_link_misrouted = links.misrouted_frames();
+  m.vcu_link_dropped = links.dropped_packets();
+  m.vcu_link_rejected = links.rejected_frames();
+  send_daq(frame(out.command_links));
 }

@@ -28,7 +28,10 @@ target_link_libraries(ksu_can PUBLIC protobuf::libprotobuf)
 add_library(ksu_daq_core STATIC ksu_daq_core/src/args.cpp ksu_daq_core/src/signals.cpp)
 target_include_directories(ksu_daq_core PUBLIC ksu_daq_core/include)
 
-add_library(ksu_daq_comms STATIC ksu_daq_comms/src/socket_can.cpp ksu_daq_comms/src/chrony_sock.cpp)
+add_library(ksu_daq_comms STATIC ksu_daq_comms/src/socket_can.cpp ksu_daq_comms/src/chrony_sock.cpp
+  ksu_daq_comms/src/onboard_link.cpp)
+# The on-board links' packets (protocols/can codec/ksu_link.hpp, header-only)
+target_include_directories(ksu_daq_comms PRIVATE ${KSU_CAN_DIR}/include)
 target_include_directories(ksu_daq_comms PUBLIC ksu_daq_comms/include)
 target_link_libraries(ksu_daq_comms PUBLIC spdlog::spdlog)
 

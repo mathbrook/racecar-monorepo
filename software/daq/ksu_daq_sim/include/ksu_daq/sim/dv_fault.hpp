@@ -27,6 +27,10 @@ enum class FaultKind : uint8_t {
   // The steering runs away to full lock, silently: the car leaves the line, the stack's supervisor
   // ends the run (dv_abort, off course) and the VCU goes to Emergency for it (#539)
   kOffCourse,
+  // The stack's commands lost on both its paths, the on-board link and the DAQ bus (#582): the stack
+  // cuts them itself (ksu_autonomy_driver --link-fault both-dead), the same time into Driving; to the
+  // VCU it's a silent stack. One path lost is no fault at all (big-sim --fault link-dead, can-dead)
+  kLinksDead,
 };
 
 struct FaultInfo {
@@ -50,7 +54,7 @@ struct FaultSpec {
 std::optional<FaultSpec> parse_fault(std::string_view text);
 
 // Put the fault in. The stack's pid is kill(2)'d to silence it (<= 0: none). False if it
-// couldn't be
+// couldn't be. links-dead is the stack's own doing: nothing to put in here
 bool inject(FaultKind k, DvHardware& hw, int stack_pid);
 
 // The run's timeline, from the VCU's status and the hardware, every tick
