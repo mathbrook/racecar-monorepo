@@ -112,6 +112,13 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error,
       }
       at.push_back(col[name]);
     }
+    // The pacer's columns: both or neither, and both when the plan has a pacer (#575)
+    const bool paced = j.at("plan").contains("pacer");
+    if (col.contains("v_max") != col.contains("e_cum") || (paced && !col.contains("v_max"))) {
+      error = csv_path + ": " + (paced ? "an endurance plan (plan.pacer) needs" : "a plan has both or neither of") +
+              " the columns v_max and e_cum";
+      return std::nullopt;
+    }
     while (std::getline(cin, line)) {
       std::istringstream row(line);
       std::vector<double> cells;
