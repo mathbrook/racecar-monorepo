@@ -467,6 +467,8 @@ struct Signals {
   int torque_cmd, steer, brake_torque, drs;
   // The hub motors' (the plant has them for every vehicle; a variant without ignores them)
   int hub_cmd[4], hub_torque[4], hub_ratio;
+  // Where the energy goes: the hub motors' and the drivetrain's power, and the drag force
+  int hub_power, drive_power, drag;
 
   explicit Signals(const PlantModel& m) {
     const auto need = [](int i, const char* name) {
@@ -493,6 +495,9 @@ struct Signals {
       hub_torque[w] = need(m.output_index(std::string("hub_torque_") + wheels[w]), "hub_torque");
     }
     hub_ratio = need(m.param_index("hub_ratio"), "hub_ratio");
+    hub_power = need(m.output_index("hub_power"), "hub_power");
+    drive_power = need(m.output_index("drive_power"), "drive_power");
+    drag = need(m.output_index("drag"), "drag");
     ax = need(m.output_index("ax"), "ax");
     ay = need(m.output_index("ay"), "ay");
     motor_torque = need(m.output_index("motor_torque"), "motor_torque");
@@ -558,6 +563,9 @@ class CanOut {
       return static_cast<int32_t>(std::lround(std::clamp(rpm * kDtiPolePairs, -2.0e9, 2.0e9)));
     };
     const auto dc = [&](int w) { return y[s.bus_i] * (total > 1 ? power[w] / total : 0.25); };
+    // The AC current (A peak) for the torque each hub makes, the inverse of the command's
+    // (kDtiKt: N m per A rms), which the VCU reads back as the motor's torque (DtiHv500::on_frame)
+    const auto ac = [&](int w) { return y[s.hub_torque[w]] * std::sqrt(2.0) / kDtiKt; };
     const auto volts = static_cast<int16_t>(std::lround(x[s.bus_v]));
 #define KSU_DTI_FEEDBACK(w, pos)                \
   {                                             \
@@ -566,6 +574,7 @@ class CanOut {
     e.Actual_InputVoltage = volts;              \
     ::send(inv_, e);                            \
     ksu::can::inv_##pos##_ac_dc_current c;      \
+    c.Actual_ACCurrent = ac(w);                 \
     c.Actual_DCCurrent = dc(w);                 \
     ::send(inv_, c);                            \
   }
@@ -1663,6 +1672,11 @@ int main(int argc, char** argv) {
         {"omega", {x[size_t(s->omega[0])], x[size_t(s->omega[1])], x[size_t(s->omega[2])], x[size_t(s->omega[3])]}},
         {"kappa", {x[size_t(s->kappa[0])], x[size_t(s->kappa[1])], x[size_t(s->kappa[2])], x[size_t(s->kappa[3])]}},
         {"fz", {y[size_t(s->fz[0])], y[size_t(s->fz[1])], y[size_t(s->fz[2])], y[size_t(s->fz[3])]}},
+        // The hub motors' torque (motor side, N m, after the inverters' lag) and the powers (W)
+        {"hub_torque", {y[size_t(s->hub_torque[0])], y[size_t(s->hub_torque[1])], y[size_t(s->hub_torque[2])],
+                        y[size_t(s->hub_torque[3])]}},
+        {"hub_power", y[size_t(s->hub_power)]}, {"drive_power", y[size_t(s->drive_power)]},
+        {"drag", y[size_t(s->drag)]},
         {"vcu_frames", vcu_frames.load()}, {"cones_this_lap", cones_hit.size()}};
       // The pedals as the car got them (through the VCU when it drives one), and its state
       st["pedals"] = {{"throttle", throttle}, {"brake", brake}};

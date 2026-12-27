@@ -1290,3 +1290,31 @@ The stack mapped all 214 cones from its own detections; the plant sent no cones 
 - **Checks:** `lidar_cones_test` (CI) on two scans Gazebo rendered of dv_autocross_1, saved in
   `tests/data`; `test_gen_world.py` (CI, `.#checks.x86_64-linux.gazebo-world`) on every track's
   world. CI renders nothing: `--sensors rendered-lidar` needs `KSU_GZ_OS1` and runs on a laptop.
+
+### 2026-12-26: the endurance replay's oddities, checked (#569)
+
+- **0x6B1 Pack_Current is filled and right.** Over the whole ng_4wd_dti run the logged frame follows the
+  plant's bus current (correlation 0.9991, both 12.309 Ah); it reads 0 only when nothing is drawn (37 % of
+  frames, 35 % for the plant). The replay's extractor never read 0x6B1. Every other BMS field the sim
+  sends checked the same way: the voltages, SOC (0.5 %), the cell voltages (0.1 mV) and temperatures.
+- **The hub torque was the demand, not a cap.** The VCU passes the stack's request through 1:1 (median
+  commanded / requested 1.000); the plan's 6 m/s^2 and, at the top, the 80 kW at the pack ask at most
+  ~13.4 N m a motor (kmslap's own follower on the same plan: 11.5). The extractor's ×0.492 ÷ √2 is
+  the plant's own scaling; its zeros while the pack gives power are the inverters' torque lag after a
+  command drops (the plant's `torque_tau`), which a torque rebuilt from the commands doesn't have.
+  Fixed: the plant now logs each hub's torque after the lag, the hub and drive power and the drag on
+  `/plant/state` (no more rebuilding), and fills the DTIs' `Actual_ACCurrent`, which was 0, so the VCU
+  read every hub motor's torque as 0 (its log and traction control's readback; traction control only
+  reads a rear-axle motor, which the hub car hasn't, so nothing drove differently).
+- **The 4WD's 10 % over kmslap a lap is not a unit or a cap.** Lap 1, ng_4wd_dti: pack 0.420 kWh in
+  big-sim against 0.393 in kmslap, at the same efficiency from the pack to the motors (both 1.066),
+  so 7 % more work at the motors (0.394 against 0.368 kWh): 0.014 more of it braking (0.223 against
+  0.209 kWh; the brakes on 53 % of the time at the wheels against 40 %), the rest drag and the tyres.
+  The stack brakes as kmslap's follower does (44 brake applications against 43, the brake asked for
+  40 % of the time, never with torque); the difference is the chain the stack drives through (its
+  estimate, CAN, the VCU, the DSB's 50 ms, the inverters' lag) at each change between driving and
+  braking. Not tuned. The fixes above don't change the energy.
+- **The hottest cell in whole degrees is the Orion's frame:** 0x6B2's High_Temperature is 8 bits at
+  1 C (the Orion DBC), and the BMS sim rounds to it as the Orion would. Our own cell frame
+  (`bms_cell_temps`) carries 0.5 C, and the endurance score reads that. The plant's `pack_temp` (the
+  replay's temperature series) is 0x6B2's Average_Temperature, so it moves in whole degrees too.
