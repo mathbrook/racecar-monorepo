@@ -28,6 +28,8 @@
 #include "ksu_autonomy/clock.hpp"
 #include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/lockstep.hpp"
+#include "ksu_autonomy/pacer.hpp"
+#include "ksu_autonomy/regen_blend.hpp"
 #include "ksu_autonomy/state_estimator.hpp"
 #include "ksu_autonomy/supervisor.hpp"
 #include "ksu_autonomy/transport.hpp"
@@ -196,6 +198,32 @@ ksu::autonomy::v1::SupervisorStatus to_message(const ksu_autonomy::SupervisorSta
   return m;
 }
 
+ksu::autonomy::v1::PacerStatus to_message(const ksu_autonomy::Pacer& pacer, double volts, double amps,
+                                          uint32_t seq) {
+  const auto& s = pacer.state();
+  ksu::autonomy::v1::PacerStatus m;
+  m.mutable_header()->set_stamp_ns(ksu_autonomy::now_ns());
+  m.mutable_header()->set_seq(seq);
+  m.set_pace(s.pace);
+  m.set_pace_target(s.pace_target);
+  m.set_laps_done(s.laps_done);
+  m.set_laps(pacer.config().laps);
+  m.set_energy_vi_kwh(s.energy_vi_kwh);
+  m.set_energy_used_kwh(s.energy_used_kwh);
+  m.set_energy_soc_kwh(s.energy_soc_kwh);
+  m.set_remaining_kwh(s.remaining_kwh);
+  m.set_need_lap_kwh(s.need_lap_kwh);
+  m.set_lap_kwh_as_planned(s.lap_kwh_at_1);
+  m.set_end_margin_kwh(s.end_margin_kwh);
+  m.set_soc(s.soc);
+  m.set_soc_end(pacer.config().soc_end);
+  m.set_pack_voltage(volts);
+  m.set_pack_current(amps);
+  m.set_updates(uint32_t(s.updates));
+  m.set_gap(s.gap);
+  return m;
+}
+
 // What the car last said, from the reader's thread
 struct Heard {
   std::mutex mutex;
@@ -204,12 +232,19 @@ struct Heard {
   bool stack_drives = false;
   int status = 0;
   double rl_rpm = 0, rr_rpm = 0;  // the rear wheels (an1_rl_wheelspeed, _rr_), for the inspection
+  // What the VCU commands each hub motor (vcu_motor_torque_commands; + drive, - regen): the regen
+  // it gives of the stack's (#557), so the hydraulics take the rest
+  std::array<double, 4> vcu_motor_nm{};
+  std::chrono::steady_clock::time_point motor_at{};
   // The stack's own state, from what's on the bus
   std::unique_ptr<ksu_autonomy::StateEstimator> estimator;
   double wheel_mps[2] = {0, 0};  // the front wheels (the rear ones drive, and slip)
   double wheel_radius = 0.229;
   Clock::time_point origin;  // the estimator's t = 0
   double t(Clock::time_point now) const { return std::chrono::duration<double>(now - origin).count(); }
+  // The endurance pacer (an endurance plan's, #575) and the BMS's pack as last heard (0x6B1)
+  std::unique_ptr<ksu_autonomy::Pacer> pacer;
+  double pack_v = 0, pack_i = 0;
 };
 
 }  // namespace
@@ -267,7 +302,10 @@ int main(int argc, char** argv) {
   std::optional<Driver> driver;
   std::optional<MappedDriver> mapped;
   InspectionDriver inspector;
+  std::optional<PacerConfig> pacer_config;
   double tire_radius = 0.229;
+  // The stack's braking, regen first (#557): the car's brakes and hub motors
+  std::optional<RegenCar> regen_car;
   if (!inspection) {
     // Where the frame sits on the earth comes from the track's file; its cones aren't used
     track = ksu_daq::sim::Track::load(track_path, error);
@@ -284,6 +322,14 @@ int main(int argc, char** argv) {
       return 1;
     }
     tire_radius = tire->value;
+    regen_car = RegenCar::from(*params, error);
+    if (!regen_car) {
+      spdlog::critical("{}", error);
+      return 1;
+    }
+    spdlog::info("braking: {}", regen_car->any_hub()
+                                    ? "regen first on the hub motors, the hydraulics the rest"
+                                    : "hydraulic only (no hub motors)");
     if (map) {
       // A plan may carry the planner's limits (kmslap export-dv --profile fast); else its own
       PlannerConfig planner;
@@ -306,6 +352,22 @@ int main(int argc, char** argv) {
         return 1;
       }
       driver.emplace(std::move(*follower), ratio->value, laps);
+      // An endurance plan (kmslap export-endurance) carries its pacer's budget: the stack paces itself
+      // from the BMS (#575). Its laps are the plan's, whatever --laps stops after (CI's two laps are
+      // the event's first two)
+      PacerConfig config;
+      bool has = false;
+      if (!pacer_config_from_plan(plan_path, config, has, error)) {
+        spdlog::critical("{}", error);
+        return 1;
+      }
+      if (has) {
+        spdlog::info(
+            "the pacer: {} laps to {:.0f} % SOC, {:.2f} kWh, {:.3f} kWh a lap; the pace {:.2f}-{:.2f}",
+            config.laps, 100 * config.soc_end, config.usable_kwh, config.lap_kwh, config.pace_min,
+            config.pace_max);
+        pacer_config = config;
+      }
     }
   }
 
@@ -326,6 +388,9 @@ int main(int argc, char** argv) {
   }
   heard.estimator = std::make_unique<StateEstimator>(estimator_config);
   auto& estimator = *heard.estimator;
+  if (pacer_config) {
+    heard.pacer = std::make_unique<Pacer>(*pacer_config);
+  }
   ksu_daq::comms::SocketCanReader reader(can_if, [&](const ksu_daq::comms::CanFrame& f) {
     if (f.extended) {
       return;
@@ -360,10 +425,21 @@ int main(int argc, char** argv) {
       heard.wheel_mps[1] = m.wheel_rpm * 2 * std::numbers::pi / 60 * heard.wheel_radius;
       // The wheel sensors send together: the two fronts' mean, when the right one's in
       estimator.on_wheel_speed(heard.t(now), (heard.wheel_mps[0] + heard.wheel_mps[1]) / 2);
+    } else if (ksu::can::vcu_motor_torque_commands m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.vcu_motor_nm = {m.vcu_motor_torque_fl, m.vcu_motor_torque_fr, m.vcu_motor_torque_rl,
+                            m.vcu_motor_torque_rr};
+      heard.motor_at = now;
     } else if (ksu::can::vcu_dv_status m; f.id == m.kId && m.decode(f.data.data(), f.len)) {
       heard.stack_drives = m.vcu_dv_stack_drives;
       heard.status = m.vcu_dv_state;
       heard.status_at = now;
+    } else if (ksu::can::MSGID_0X6B1 m; heard.pacer && f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      // The BMS's pack (the Orion's 0x6B1: current + discharging) and SOC (0x6B3), for the pacer
+      heard.pack_v = m.Pack_Inst_Voltage;
+      heard.pack_i = m.Pack_Current;
+      heard.pacer->on_power(heard.t(now), m.Pack_Inst_Voltage, m.Pack_Current);
+    } else if (ksu::can::MSGID_0X6B3 m; heard.pacer && f.id == m.kId && m.decode(f.data.data(), f.len)) {
+      heard.pacer->on_soc(heard.t(now), m.Pack_SOC / 100.0);
     }
   });
   if (stepped) {
@@ -373,6 +449,7 @@ int main(int argc, char** argv) {
   }
   ksu_daq::comms::SocketCanSender sender(can_if);
   ksu::can::Tx<ksu::can::dv_drive_command> tx;
+  ksu::can::Tx<ksu::can::dv_regen_command> regen_tx;
   if (inspection) {
     spdlog::info("ksu_autonomy_driver on {}: the inspection's sweep", can_if);
   } else {
@@ -439,7 +516,8 @@ int main(int argc, char** argv) {
   bool abort_sent = false, emergency_seen = false;
   uint32_t supervisor_seq = 0;
   SupervisorMode last_supervisor_mode = SupervisorMode::kNominal;
-  Clock::time_point next_supervisor_at{};
+  Clock::time_point next_supervisor_at{}, next_pacer_at{};
+  uint32_t pacer_seq = 0;
   PoseHistory history;
   auto next_map_at = Clock::now();
   uint32_t seq = 0, map_seq = 0, path_seq = 0, yaw_seq = 0;
@@ -498,6 +576,7 @@ int main(int argc, char** argv) {
     StateEstimate estimate;
     bool drives = false, ready = false, vcu_lets_drive = false;
     int status = -1;
+    std::optional<std::array<double, 4>> vcu_motor_nm;
     {
       std::lock_guard lock(heard.mutex);
       vn = heard.vn;
@@ -515,6 +594,10 @@ int main(int argc, char** argv) {
       vcu_lets_drive = status_fresh && heard.stack_drives;
       drives = pose_fresh && vcu_lets_drive;
       status = status_fresh ? heard.status : -1;
+      // The VCU's report of what it gives, fresh within its stale_after-ish 30 ms (it's 100 Hz)
+      if (now - heard.motor_at < std::chrono::milliseconds(30)) {
+        vcu_motor_nm = heard.vcu_motor_nm;
+      }
     }
     if (status != last_status) {
       spdlog::info("the VCU's Driverless System: {}", status < 0 ? "not heard" : kStatus[status & 7]);
@@ -626,6 +709,32 @@ int main(int argc, char** argv) {
       if (ready) {
         publisher.publish("state/estimate", to_message(estimate, seq++));
       }
+      // The endurance pacer (#575): each sector of the plan's energy it trims the pace from what the BMS
+      // says was spent; the follower drives the plan's speeds at that pace. Its state on control/pacer
+      if (heard.pacer && drives && !driver->finished()) {
+        std::lock_guard lock(heard.mutex);
+        Pacer& pacer = *heard.pacer;
+        const auto& f = driver->follower();
+        const double done =
+            energy_laps(f.laps_done(), f.index(), f.plan().e_cum, f.plan().s, f.plan().length);
+        const bool trimmed = pacer.update(heard.t(now), done);
+        if (trimmed) {
+          driver->set_pace(pacer.pace());
+          const auto& s = pacer.state();
+          spdlog::info(
+              "t {:.1f} s: pacer: {:.2f} of {} laps, {:.3f} kWh spent (V x I {:.3f}, SOC {:.1f} % says "
+              "{:.3f}), "
+              "{:.3f} left to {:.0f} %: {:.3f} kWh a lap allowed, {:.3f} at the plan's speeds; pace {:.3f} "
+              "(target {:.3f}){}",
+              t, s.laps_done, pacer.config().laps, s.energy_used_kwh, s.energy_vi_kwh, 100 * s.soc,
+              s.energy_soc_kwh, s.remaining_kwh, 100 * pacer.config().soc_end, s.need_lap_kwh, s.lap_kwh_at_1,
+              s.pace, s.pace_target, s.gap ? "; after a gap in the current: the SOC's energy taken" : "");
+        }
+        if (trimmed || now >= next_pacer_at) {
+          next_pacer_at = now + std::chrono::seconds(1);
+          publisher.publish("control/pacer", to_message(pacer, heard.pack_v, heard.pack_i, pacer_seq++));
+        }
+      }
       cmd = driver->step(t, drives, obs);
       supervisor->update(t, 0, obs.vx, vcu_lets_drive);  // no perception to watch: the line only
       cmd = supervise(t, drives, driver->follower(), obs, nullptr, cmd);
@@ -647,7 +756,7 @@ int main(int argc, char** argv) {
         const auto& f = driver->follower();
         spdlog::info(
             "s {:.0f} m, {:.1f} m/s (plan {:.1f}), off the line {:.2f} m: {:.0f} N m, {:.1f} deg, {:.0f} bar",
-            f.plan().s[f.index()], obs.vx, f.plan().v[f.index()], f.lateral_error(), cmd.torque_nm,
+            f.plan().s[f.index()], obs.vx, f.target_speed(f.index()), f.lateral_error(), cmd.torque_nm,
             cmd.steer_deg, cmd.brake_bar);
       }
     }
@@ -670,10 +779,19 @@ int main(int argc, char** argv) {
       was_requesting = active;
     }
 
+    // The brakes, regen first (#557): only while it drives, not once it aborts or as it holds the
+    // car for Finished (those are hydraulic, as the EBS); the VCU bounds the regen and says what it
+    // gives, and the hydraulics take the rest
+    BrakeSplit brakes;
+    brakes.brake_bar = cmd.brake_bar;
+    if (regen_car) {
+      brakes = blend_brakes(*regen_car, cmd.brake_bar, vcu_motor_nm,
+                            drives && !cmd.abort && !cmd.mission_finished);
+    }
     auto& m = tx.msg;
     m.dv_torque_request = cmd.torque_nm;
     m.dv_steering_angle = cmd.steer_deg;
-    m.dv_brake_pressure = cmd.brake_bar;
+    m.dv_brake_pressure = brakes.brake_bar;
     m.dv_mission_finished = cmd.mission_finished;
     m.dv_abort = cmd.abort;
     m.dv_abort_reason = uint8_t(cmd.abort_reason);
@@ -689,6 +807,15 @@ int main(int argc, char** argv) {
     uint8_t data_out[8];
     const uint8_t len = tx.encode(data_out);
     sender.send(ksu::can::dv_drive_command::kId, false, data_out, len);
+    if (regen_car && regen_car->any_hub()) {
+      auto& r = regen_tx.msg;
+      r.dv_regen_fl = brakes.regen_motor_nm[0];
+      r.dv_regen_fr = brakes.regen_motor_nm[1];
+      r.dv_regen_rl = brakes.regen_motor_nm[2];
+      r.dv_regen_rr = brakes.regen_motor_nm[3];
+      const uint8_t regen_len = regen_tx.encode(data_out);
+      sender.send(ksu::can::dv_regen_command::kId, false, data_out, regen_len);
+    }
 
     next += std::chrono::milliseconds(10);
     if (!member) {

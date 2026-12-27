@@ -288,3 +288,43 @@ TEST(PlanFollower, ANearestPointJumpingFurtherThanTheCarCouldGoIsContinuityLost)
   (*f)(t + 0.02, at(5, 0));
   EXPECT_FALSE(f->continuity_lost());  // a new plan starts afresh
 }
+
+// The endurance plan (#575): its pacer's columns load, a pace scales the speeds within v_max, and a
+// plan with a pacer but without the columns isn't loaded
+TEST(PlanFollower, AnEndurancePlansPaceStaysWithinItsCeiling) {
+  const std::string data(KSU_DAQ_DATA);
+  std::string error;
+  const std::string json = data + "/plans/ac18_endurance_rwd_emrax.json";
+  auto plan = ksu_daq::sim::Plan::load(json, error);
+  const auto params = ksu_daq::models::VehicleParams::load(data + "/vehicle_params/rwd_emrax.toml", error);
+  ASSERT_TRUE(plan && params) << error;
+  ASSERT_EQ(plan->v_max.size(), plan->s.size());
+  ASSERT_EQ(plan->e_cum.size(), plan->s.size());
+  auto f = ksu_daq::sim::PlanFollower::create(*plan, *params, error);
+  ASSERT_TRUE(f) << error;
+  for (size_t i = 0; i < plan->s.size(); i += 50) {
+    EXPECT_DOUBLE_EQ(f->target_speed(i), plan->v[i]);  // pace 1: the plan's own
+  }
+  f->set_pace(1.15);
+  bool capped = false;
+  for (size_t i = 0; i < plan->s.size(); ++i) {
+    EXPECT_LE(f->target_speed(i), plan->v_max[i] + 1e-9);
+    capped = capped || f->target_speed(i) < 1.15 * plan->v[i];
+  }
+  EXPECT_TRUE(capped);
+
+  // Without e_cum (the last column): refused
+  const fs::path dir = fs::temp_directory_path() / "plan_no_e_cum";
+  fs::create_directories(dir);
+  fs::copy_file(json, dir / "p.json", fs::copy_options::overwrite_existing);
+  {
+    std::ifstream in(data + "/plans/ac18_endurance_rwd_emrax.csv");
+    std::ofstream out(dir / "p.csv");
+    for (std::string row; std::getline(in, row);) {
+      out << row.substr(0, row.rfind(',')) << "\n";
+    }
+  }
+  EXPECT_FALSE(ksu_daq::sim::Plan::load((dir / "p.json").string(), error));
+  EXPECT_NE(error.find("v_max and e_cum"), std::string::npos) << error;
+  fs::remove_all(dir);
+}

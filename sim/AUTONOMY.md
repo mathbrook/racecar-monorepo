@@ -153,12 +153,13 @@ flowchart LR
         sup["supervisor"] --> abort["dv_abort + reason"]
     end
     subgraph vcu["the VCU executes (MCU)"]
-        bounds["hard bounds: torque, ±30 deg,<br/>20 bar held before Driving"]
+        bounds["hard bounds: torque, ±30 deg,<br/>20 bar held before Driving;<br/>regen: fade, BMS, each motor, bias"]
         accept["Finished accepted: Driving, past the 3 s hold,<br/>at a standstill (DO.1.1.1); the brake floor till then;<br/>the inspection's 29.5 s backstop (DO.1.3.2)"]
         react["safety reactions, whatever the stack says:<br/>remote stop, DSMS, mission switch, EBS/DSB,<br/>TS lost, the stack silent; 5 s Go, 3 s hold"]
         relay["DV relay / shutdown circuit"]
     end
-    drive -- "dv_drive_command" --> bounds --> act["steering, DSB, inverters"]
+    drive -- "dv_drive_command<br/>dv_regen_command (#557)" --> bounds --> act["steering, DSB, inverters"]
+    bounds -- "vcu_motor_torque_commands:<br/>the regen given" --> drive
     fin -- "dv_mission_finished" --> accept -- "open" --> relay
     abort -- "dv_abort" --> react -- "open" --> relay
     relay --> ebs["EBS: Finished or Emergency"]
@@ -447,7 +448,10 @@ the buses the car has today, until the CAN FD car changes them:
 
 - **The stack -> the VCU (DAQ bus):** `dv_drive_command` at 100 Hz: a torque request, a
   steering angle, a brake pressure, a rolling counter and a CRC, as `pi_torque_command`
-  has.
+  has. On the hub cars `dv_regen_command` beside it (#557): each hub motor's regen, its
+  braking regen first; the VCU bounds it and reports what it gives on
+  `vcu_motor_torque_commands`, and the brake pressure is the rest
+  (`firmware/vcu/docs/regen.md`, "Driverless").
 - **The VCU -> the stack:** `dv_status`: the Driverless System Status, the selected
   mission, why it last went to Emergency, and the actuators' state.
 - **The VCU -> the actuators (INV bus, the VCU's own):** commands only while the status
@@ -646,17 +650,18 @@ sequenceDiagram
 
 ## Endurance (#538)
 
-`big-sim --fast --mission endurance --check`: the stack drives trackdrive's plan (ac18's smoothed
-centreline at the conservative DV limits, `kmslap export-trackdrive`) for about 22 km, and the run is
-scored for the energy and the pack as well as the laps. The rules have no driverless endurance (the DV
+`big-sim --fast --mission endurance --check`: the stack drives the endurance plan (trackdrive's line,
+ac18's smoothed centreline, at the speeds the pack's energy allows: `kmslap export-endurance`, #575)
+for about 22 km, pacing itself from the BMS, and the run is scored for the energy and the pack as well
+as the laps. The rules have no driverless endurance (the DV
 supplement's dynamic events are acceleration, skidpad, autocross and, later, trackdrive), so this is
 FSAE 2027's D.12 and D.13 on the driverless car:
 
 - **The distance (D.12.2.1):** about 22 km: 19 laps of ac18 (1177 m), 22.4 km. ac18 is an endurance
   course, not a DV one (its tightest turn, smoothed, is 4.2 m, short of DD.4.4.1's 4.5). The plan's
   average, about 53 km/h, is inside D.12.2.2's 48-57.
-- **The mission switch:** trackdrive. The VCU knows nothing of endurance: same mission, more laps, the
-  stack stopping itself 15 m past the line after the last.
+- **The mission switch:** trackdrive. The VCU knows nothing of endurance: same mission, more laps, its
+  own plan and pace, the stack stopping itself 15 m past the line after the last.
 - **The driver change (D.12.1.3, D.12.8): ignored.** There is no driver to change, and nothing a team
   could do in it (D.12.7.2) applies. The run is one stint with no 3 minute stop. That is the harder
   case for the pack (no rest to cool in; kmslap's driver-change stop cools it) and changes no time:
@@ -675,22 +680,59 @@ FSAE 2027's D.12 and D.13 on the driverless car:
   the conservative reading), a cell falls under its datasheet minimum (EV.8.4.2, 3.0 V), the pack
   runs flat, or the car doesn't finish its laps (trackdrive's rules: a car standing short of them
   ends the run).
+- **Regen (#557):** the stack brakes regen first on the hub motors (`dv_regen_command`), the VCU
+  bounds it, the hydraulics take the rest (`firmware/vcu/docs/regen.md`, "Driverless"). The plant's
+  hub motors generate through the F-MOT's loss map (kmslap `HubMotor.efficiency`, from DTI's iron and
+  copper losses) and the inverter; the BMS sim's cells charge (coulombic 0.99, the voltage up by I R,
+  I^2 R heat) and its CCL (0x1806E5F4) is the cells' continuous charge rating held to keep the
+  highest cell under its maximum voltage. 0x6B1's Pack_Current is the Orion's sign, + discharging.
+  The scorer's energy is the Energy Meter's signed integral, so net: D.13.4.2 gives regen full
+  credit; each lap's regen is reported apart. rwd_emrax's Cascadia never regenerates (the firmware's
+  decision): it brakes on its hydraulics alone.
 - **Not modelled:** the motors' and inverters' temperatures and derating (neither the plant nor the
-  VCU has them), and regen: the plant can (the hub cars' `regen_enabled`), but the stack asks the VCU
-  for torque of 0 or more and hydraulic brake pressure (`dv_torque_request` has no negative range), so
-  a driverless car brakes on its hydraulics alone. Both are gaps on the energy side, not the stack's.
-- **The prediction:** `kmslap endurance-trackdrive -d VEHICLE` drives the same plan in kmslap's
-  double-track model (`trackdrive_endurance`: the same line and speeds, one stint, the load split, no
-  regen, the lumped pack with no cell spread).
+  VCU has them).
+- **The pacing (#575): the stack's, the VCU's bounds unchanged.** The pack is big enough if the car
+  paces itself; driven at trackdrive's speeds both cars run it flat (15 and 16 laps of 19, #538). The
+  plan: `kmslap export-endurance -d VEHICLE` (`plans/ac18_endurance_VEHICLE`) keeps trackdrive's line
+  and solves its speeds for the least lap time within a per-lap energy budget
+  (`models/mintime.solve_on_line`: mintime's energy budget on a fixed line, convex in v^2, Ipopt). The
+  budget is the pack's usable energy over the laps: from full down to 15 % SOC (10 % over where the
+  cells' 3.0 V floor, EV.8.4.2, leaves the pack nothing: the OCV curve's 5.0 %), 144 x 13 Ah over the
+  COSMX OCV curve the BMS sim's cells have, 5.97 kWh at open circuit, less the cells' I^2 R (2.0 % on
+  kmslap's car), 5.85 kWh at the terminals, 0.308 kWh a lap. 15 % and not 10 %: down to it the plan
+  costs kmslap's car no lap time, so the scores (below) take the energy. The optimizer spends it where it
+  buys time: it lifts and coasts into the braking zones, where the brakes would throw the energy away
+  (with regen, #557, the hub car's OCP counts what braking gives back). kmslap drives two laps of the
+  plan (regen first on the hub car, as the stack brakes) to scale the OCP's simple energy model to its
+  car, and solves again. On the car (and the big sim) the stack's pacer (`software/autonomy`
+  `pacer.hpp`) closes the rest: from the BMS's pack voltage x current (0x6B1, + discharging: regen's
+  charge counts back) and its SOC (0x6B3), each quarter of a lap's planned energy it compares what is
+  left with the laps left and trims a pace factor on the plan's speeds (never past trackdrive's,
+  `v_max`): energy a lap ~ pace^2, half the way to what the budget asks each time, at most 0.04 a step,
+  within 0.85-1.15. The integral is drawn a tenth of the way to the SOC's figure each update and set to
+  it after a gap in the current, so the target is the SOC at the finish; what the laps don't need is
+  spent on the way, the last lap included. Its state goes on `control/pacer` (`PacerStatus`) and the
+  stack's log. The VCU knows nothing of it: it bounds the torque and the regen as for any plan (#543).
+- **The prediction:** `kmslap endurance-trackdrive -d VEHICLE` drives trackdrive's plan in kmslap's
+  double-track model (`trackdrive_endurance`: the same line and speeds, one stint, the load split,
+  regen first on the hub motors as the stack and VCU do, `RegenPolicy(blend="first")`, #557; `--no-regen`
+  for #538's hydraulics only; the lumped pack with no cell spread); `kmslap export-endurance -d VEHICLE
+  --predict` drives the endurance plan the same way, open loop (no pacer).
 
 ```mermaid
 flowchart LR
-    stack["ksu_autonomy_driver<br/>trackdrive's plan, 19 laps"] -- "dv_drive_command<br/>(torque >= 0, brake bar)" --> vcu[VCU]
+    plan["kmslap export-endurance<br/>trackdrive's line, speeds within<br/>the pack's energy / 19 laps"] --> stack
+    pacer["the pacer (pacer.hpp)<br/>energy spent vs left, each quarter lap:<br/>pace 0.85-1.15 on the plan's speeds"] -- "pace" --> stack
+    stack["ksu_autonomy_driver<br/>the endurance plan, 19 laps"] -- "dv_drive_command<br/>(torque >= 0, brake bar)<br/>dv_regen_command (regen first)" --> vcu[VCU]
+    vcu -- "vcu_motor_torque_commands<br/>(the regen given)" --> stack
+    bms -- "0x1806E5F4<br/>CCL, max pack V" --> vcu
+    bms -. "0x6B1 V x I, 0x6B3 SOC" .-> pacer
+    pacer -- "control/pacer<br/>(PacerStatus)" --> rec[recording, Foxglove]
     vcu -- "inverter commands" --> plant["ksu_daq_plant<br/>(the car)"]
     plant -- "the inverters' DC current" --> bms["ksu_daq_bms_sim<br/>(every cell: SOC, heat)"]
     bms -- "0x6B1 pack V, I<br/>0x6B2 lowest cell<br/>0x6B3 SOC<br/>bms_cell_temps" --> plant
     plant --> dv["dv_score.hpp<br/>laps, time, cones, stop"]
-    plant -- "V x I each ms,<br/>each lap's end,<br/>the BMS's cells" --> en["endurance_score.hpp<br/>kWh, 80 kW, SOC,<br/>hottest cell, lowest cell"]
+    plant -- "V x I each ms,<br/>each lap's end,<br/>the BMS's cells" --> en["endurance_score.hpp<br/>kWh net and regen, 80 kW, SOC,<br/>hottest cell, lowest cell"]
     dv --> verdict["PASS: endurance,<br/>or FAIL and why"]
     en --> verdict
 ```
@@ -1385,3 +1427,108 @@ What the VCU still decided, and where it went:
   1 C (the Orion DBC), and the BMS sim rounds to it as the Orion would. Our own cell frame
   (`bms_cell_temps`) carries 0.5 C, and the endurance score reads that. The plant's `pack_temp` (the
   replay's temperature series) is 0x6B2's Average_Temperature, so it moves in whole degrees too.
+
+### 2026-12-27: the driverless car regenerates, regen first; the 4WD finishes endurance (#557)
+
+- **Design as built:** `firmware/vcu/docs/regen.md`, "Driverless". The stack asks each hub motor for
+  its regen on `dv_regen_command` (0x13, new; each axle the hydraulic bias's share), the VCU bounds it
+  (`Drivetrain::command_regen`: the 5-8 km/h fade, each motor's curve, the BMS's CCL and pack voltage,
+  the 585-595 V fade, slip, the rear no more than the bias's share) and reports what it gave on
+  `vcu_motor_torque_commands`; the stack's brake pressure is the rest (`regen_blend.hpp`). Never in
+  Emergency or the hold, never once the stack aborts: the EBS, remote stop and abort stay hydraulic.
+- **The rules (FSAE 2027, `FSAE_Rules_2027_V1.pdf`, and the DV supplement):**
+  - Regen is allowed in DV and in endurance. The DV supplement says nothing of regen; its DA.1.1.2
+    applies the main rules. DT.3.1: "the Tractive System is not a Brake System", and DT.3.2.1 a: the
+    EBS passive and mechanical, so regen is never the DSB or the EBS. EV.3.3.3: none from 0 to 5 km/h.
+    EV.3.3.2: 600 V between any two points (a full pack, 604.8 V open circuit, takes none). T.3.2.4's
+    regen travel is the pedal's, for the driver.
+  - The Energy Meter (EV.3.2.6) integrates its measured voltage times its measured current: signed, so
+    net. EV.3.4.1's violations are EV.3.3.1's 80 kW and EV.3.3.2's 600 V; the scorer reads 80 kW as power
+    out (regen peaked at 39 kW in either way).
+  - Efficiency (D.13.4.2): "full credit is given for energy recovered through regenerative braking":
+    the energy used is the net. The scorer's energy was the signed integral already; each lap's regen and
+    the peak regen power are now reported beside it.
+- **Endurance with regen** (`big-sim --private --fast --mission endurance --check`, once each):
+
+  | | ng_4wd_dti | rwd_emrax |
+  |---|--:|--:|
+  | laps | **19 of 19, finished** (PASS), 1521.76 s | 16, DNF (pack flat, as #538) |
+  | energy, net / lap | 0.412, 0.331, 0.262, then 0.230-0.238 kWh | 0.397-0.422 kWh |
+  | regen / lap | 0.003, 0.075, 0.146, then 0.175-0.183 kWh | 0 |
+  | net, recovered | 4.743 kWh net, 3.070 kWh recovered (21.1 kWh / 100 km) | 6.384 kWh, 0 (33.8) |
+  | SOC at the end | 30.0 % | 5.0 % |
+  | the hottest cell | 43.0 C (limit 45) | 39.0 C |
+  | peak power out / in | 79.2 kW / 39.0 kW, 0 violations | 79.8 kW / 0 |
+
+  The 4WD now finishes with 30 % left and under efficiency's ceiling (30.8 kWh / 100 km), where without
+  regen it ran flat after 15 laps. Regen is nearly nothing for the first lap and a half: the full pack
+  is over 585 V, so EV.3.3.2's fade holds it off until the pack drops. The cost is heat: charging adds
+  I^2 R, and the hottest cell reaches 43.0 C, 2 C under the limit (39 C without regen, in 15 laps). The
+  lap times are as without regen (79.5-80.3 s flying). rwd_emrax is unchanged: its Cascadia never
+  regenerates (the firmware's decision, `regen.md`), so the stack sends no regen there.
+- **kmslap's prediction** (`kmslap endurance-trackdrive -d CAR`, now regen first by default:
+  `RegenPolicy(blend="first")`): ng_4wd_dti 19 laps, finished, 4.346 kWh net (0.213 a lap steady),
+  2.814 kWh recovered, SOC 36.5 %, 38.5 C (the lumped pack); rwd_emrax 16 laps, 6.40 kWh, no regen, flat
+  at 5 %. big-sim's 4WD uses 9 % more net and recovers 9 % more: the same gap as #538's 10 % without
+  regen, which #569 put down to the chain the stack drives through braking more often (more braking to
+  recover, and more to make up). Its hottest cell is 4.5 C over kmslap's lumped pack: the BMS sim's cell
+  spread on a pack now working both ways.
+- **Checks:** `test/4wd_dti/test_dv_regen` (both 4WD envs) and `test_driverless`; `regen_blend_test`;
+  `endurance_score_test`; kmslap `tests/test_regen.py`; `bms_sim_check.py` (charging). big-sim `--fast
+  --check`: autocross 30.70 s, skidpad 5.77 s, ebs-test, trackdrive 806.54 s, all PASS; faults
+  remote-stop, off-course, stack-silent PASS; `sim/determinism.sh --private --mission autocross --check`
+  deterministic.
+- Left: the motors' and inverters' temperatures and derating (regen adds to both); the DSB's 50 ms lag
+  against regen dropping out at 8 km/h (the stack's pressure follows one frame later); a hub motor's own
+  DTI DC brake current isn't modelled in the plant (the VCU sets it, the plant ignores it).
+
+### 2026-12-27: endurance paced: an energy-budgeted plan, the stack's pacer, both cars finish (#575)
+
+- Design as built: Endurance, above ("The pacing"). With #557's regen merged (the hub car regenerates
+  first on its four motors; rwd_emrax's Cascadia never does).
+- **The budget:** full to 15 % SOC (10 % over the cells' 3.0 V floor at 5.0 %), 5.85 kWh at the
+  terminals, 0.308 kWh a lap. Chosen on kmslap's predictions of the plan at 8-40 % (hydraulics only,
+  both cars finish every one): down to 15 % the lap time doesn't move (ng_4wd_dti 1516-1522 s for 8-15
+  %, rwd_emrax 1523-1530 s; the follower, not the plan's top speeds, sets the lap), so at the same time
+  the energy is only efficiency points; past it time starts to cost (20 % +0.6 %, 30 % +2 %, 40 % +4 %
+  on the 4WD), and whether that buys points depends on the field's best efficiency, which we don't
+  have. 15 % is the last margin that costs no time.
+- **The scores** (FSAE 2027 D.12.13 and D.13.4; no field, so these runs are it: Tmin the fastest
+  finisher, CO2 0.65 kg/kWh, D.13.4.1; laps points pro rata; efficiency's ceiling 20.02 kg CO2 / 100 km,
+  D.13.4.5). `big-sim --fast --mission endurance --check`, once each:
+
+  | | ng_4wd_dti, paced, regen | rwd_emrax, paced | ng_4wd_dti, #538 | rwd_emrax, #538 |
+  |---|--:|--:|--:|--:|
+  | laps | 19 of 19, PASS | 19 of 19, PASS | 15, DNF (flat) | 16, DNF (flat) |
+  | time | 1509.18 s (laps 78.7-84.0 s) | 1556.64 s (81.7-84.2 s) | | |
+  | energy, net | 4.42 kWh (2.53 back by regen), 0.23 kWh a lap, 19.7 kWh / 100 km | 5.84 kWh, 0.307 a lap, 26.0 kWh / 100 km | 6.39 kWh, 0.42 a lap, 36.1 | 6.38 kWh, 0.40 a lap, 33.8 |
+  | SOC at the end | 35.0 % | 15.0 % | 5.0 % | 5.0 % |
+  | hottest cell, lowest cell | 40.5 C, 3.398 V | 34.5 C, 3.144 V | 39.0 C, 2.789 V | 39.0 C |
+  | the pace | 0.93 (laps 1-2, full pack: no room for regen) to 1.15 | 0.97-1.00 | | |
+  | endurance (time + laps) | 250.0 + 25.0 | 225.4 + 25.0 | 0 + 19.7 | 0 + 21.1 |
+  | efficiency | 100 | 52.2 | 0 (over the ceiling) | 0 (over the ceiling) |
+
+  rwd_emrax ends on the target to the tenth (15.0 %): its laps cost 0.306-0.308 kWh against the budget's
+  0.308, the pace trimmed to 0.97-0.98 from lap 2 (it spends 4 % more than kmslap's car on the same
+  speeds) and back to 1.0 as the pack warms. ng_4wd_dti has more than it can spend: with regen (0.15
+  kWh a lap back once the pack has room) its laps cost 0.22 kWh, the pacer runs at its bound, the
+  plan's speeds held to trackdrive's (`v_max`, the conservative DV limits), and it finishes with 35 %;
+  its pace was trimmed only on the first two laps, where a full pack takes no charge. Its laps are
+  0.7 s faster than trackdrive's (#537, 79.4 s): regen brakes it from the first instant, the hydraulics
+  after the DSB's lag.
+- **kmslap's prediction** of the same plans, open loop: ng_4wd_dti 19 laps, 1520.7 s, 4.06 kWh net (2.48
+  back), 41 % at the end; rwd_emrax 19 laps, 1530.1 s, 6.01 kWh (0.317 a lap), 12.2 %. Against the big
+  sim: the 4WD 0.8 % slower and 8 % less energy (it doesn't pace up); the RWD 1.7 % faster on 3 % more
+  energy, which is what the pacer took back (pace 0.97). The calibration from kmslap's first two laps
+  can't see regen (a full pack takes none), so the hub car's plan is budgeted as if it had little; the
+  pacer finds the rest.
+- Unit tests: `pacer_test` (on budget, over by 20 %, under by 20 % and by 40 % to its bound, a 0.5 % SOC
+  with noise, a lap of the current lost, a lap costing 60 % more); `test_endurance_plan` (the OCP: no
+  budget is the plan's speeds, a tighter one slower and coasting more, regen faster on the same budget;
+  the pack's energy; the plan file).
+- Regression (ng_4wd_dti, `--fast --check`): before the merge with #557, unchanged to the hundredth
+  (autocross 30.68 s, trackdrive 803.43 s, ebs-test, `sim/determinism.sh` on the mapped autocross); merged,
+  autocross 30.70 s and trackdrive 806.54 s (#557's regen braking, not the pacer: no other plan has a
+  pacer), ebs-test passes, determinism agrees.
+- Left: ng_4wd_dti's 35 % unspent can't buy time inside the conservative DV limits; a faster ceiling
+  (`--plans fast`'s grip) for endurance would, and is a safety call, not the pacer's.

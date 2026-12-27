@@ -72,6 +72,25 @@ goes out at 100 Hz in every mode, so the VCU's stack-alive check (DD.3.2.2, on C
 and the VCU never depends on Zenoh. `tests/supervisor_test.cpp` has the state machine;
 `big-sim --mission autocross --map --fault perception-lost` (and `-long`) the car (sim/README.md).
 
+## Endurance pacing
+
+On an endurance plan (`kmslap export-endurance`: one with `plan.pacer`, #575) the driver paces itself
+(`pacer.hpp`, sim/AUTONOMY.md "Endurance"). It hears the BMS's pack voltage and current (0x6B1) and SOC
+(0x6B3) on the DAQ bus; each quarter of a lap's planned energy it compares the energy left above the
+plan's `soc_end` with the laps left and trims the pace (the plan's speeds scaled, never past
+trackdrive's), logging each trim and publishing `control/pacer` (`PacerStatus`). The VCU bounds the
+torque as for any plan. `tests/pacer_test.cpp`: on budget, over, under, a noisy 0.5 % SOC, a lap of the
+current lost, a lap lost to a fault.
+
+```mermaid
+flowchart LR
+    bms["BMS (0x6B1 V, I; 0x6B3 SOC)"] --> pacer["Pacer<br/>spent: V x I, drawn to the SOC<br/>left / laps left vs a lap's cost<br/>pace ~ (need / cost)^(1/2), damped"]
+    plan["plans/ac18_endurance_VEHICLE<br/>(v, v_max, e_cum, plan.pacer)"] --> pacer
+    pacer -- "pace, each quarter lap" --> follower["PlanFollower<br/>min(pace v, v_max)"]
+    follower -- dv_drive_command --> vcu[VCU]
+    pacer -- "control/pacer (PacerStatus)" --> rec[recording, Foxglove]
+```
+
 ## Where it's checked
 
 CI (`.github/workflows/_autonomy.yml`) builds it on x86 and aarch64 (the Pi and the Orin),

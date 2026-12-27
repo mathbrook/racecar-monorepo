@@ -59,8 +59,10 @@ writeShellApplication {
                      (and for inspection), dv_ebs_test, dv_skidpad, dv_autocross_1, ac18
                      (trackdrive, 10 laps, on plans/ac18_trackdrive_VEHICLE: kmslap export-trackdrive).
                      endurance: trackdrive on the switch for about 22 km (19 laps of ac18), the
-                     pack starting full; with --check the energy, the Energy Meter's 80 kW and
-                     the BMS's SOC and cells scored too (sim/AUTONOMY.md, "Endurance")
+                     pack starting full, on plans/ac18_endurance_VEHICLE (kmslap export-endurance:
+                     the speeds the pack allows, the stack pacing itself from the BMS); with
+                     --check the energy, the Energy Meter's 80 kW and the BMS's SOC and cells
+                     scored too (sim/AUTONOMY.md, "Endurance")
       --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
       --courses DIR  look for the track and its plan in DIR/tracks and DIR/plans (kmslap export-dv --out DIR)
                      instead of the ones built in, for --track names not in the repo (sim/sweep.py)
@@ -248,6 +250,11 @@ writeShellApplication {
     if [[ $vcu_mission == trackdrive ]]; then
       plan_name=''${track}_trackdrive
       dv_args+=(--mission-laps "$stack_laps")
+    fi
+    # Endurance drives its own plan (#575, kmslap export-endurance): trackdrive's line at the speeds the
+    # pack's usable energy allows over 19 laps, and the budget the stack's pacer trims the pace to
+    if [[ $mission == endurance ]]; then
+      plan_name=''${track}_endurance
     fi
     plan_suffix=""
     [[ $plans == conservative ]] || plan_suffix=_$plans

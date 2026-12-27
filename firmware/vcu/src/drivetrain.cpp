@@ -293,6 +293,50 @@ void Drivetrain::command(double request, uint32_t now_ms) {
   send_drive(now_ms);
 }
 
+void Drivetrain::command_regen(const double *asked_motor_nm, double fade,
+                                 uint32_t now_ms) {
+  const double f = fade > 0 ? (fade < 1 ? fade : 1) : 0;
+  for (size_t i = 0; i < n; i++) {
+    // Its regen limit and torque curve at its speed, at the motor
+    const double cap =
+        regen_wheel_cap(i) * drives[i].gear_eff / drives[i].gear_ratio;
+    const double asked = asked_motor_nm[i] * f;
+    const double m = !(asked > 0) ? 0 : (asked > cap ? cap : asked);
+    motor_nm[i] = -m;
+    wheel[i] = -m * drives[i].gear_ratio / drives[i].gear_eff;
+  }
+  limit_regen(now_ms);
+  balance_regen();
+  for (size_t i = 0; i < n; i++)
+    inverters[i]->command_torque(motor_nm[i]);
+  last_command_ms = now_ms;
+}
+
+void Drivetrain::balance_regen() {
+  const double b = brake_bias_front;
+  if (!(b > 0 && b < 1))
+    return;
+  double front = 0, rear = 0;
+  for (size_t i = 0; i < n; i++) {
+    const bool is_front = drives[i].position == Position::FL ||
+                          drives[i].position == Position::FR;
+    (is_front ? front : rear) += -wheel[i];
+  }
+  // The rear's at most (1 - b) / b of the front's: the hydraulics' balance
+  // or more to the front (more understeer, never less stable)
+  const double rear_max = front * (1 - b) / b;
+  if (!(rear > rear_max))
+    return;
+  const double scale = rear > 0 ? rear_max / rear : 0;
+  for (size_t i = 0; i < n; i++) {
+    if (drives[i].position == Position::FL ||
+        drives[i].position == Position::FR)
+      continue;
+    motor_nm[i] *= scale;
+    wheel[i] *= scale;
+  }
+}
+
 void Drivetrain::command_motors(const double *pi_motor_nm, double max_total,
                                 uint32_t now_ms) {
   // Each motor: none negative (drive only), none over what it can give at

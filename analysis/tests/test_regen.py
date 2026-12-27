@@ -86,3 +86,68 @@ def test_regen_slip_control_keeps_the_rear_from_locking():
     assert run(False).kappa_rl.min() < -0.9                  # 230 N m of rear regen locks the rear
     held = run(True)
     assert held.kappa_rl.min() > -0.3 and (held.bus_i < -10).mean() > 0.8   # held, and still regenerating
+
+
+# --- the driverless car's braking, regen first on the hub motors (#557) ---
+
+def _hub_bounds(brake=0.3, vx=15.0, bus_v=560.0, soc=0.6, car=None):
+    from kmslap.car.drivetrain import HubMotor, variant
+    from kmslap.driving.policies import hub_regen
+    car = car or variant("ng_4wd_dti")
+    pack = Pack(PACKS["cosmx600v"])
+    w = vx / car.tire_radius
+    v_oc = pack.series * float(np.interp(soc, pack.ocv_soc, pack.ocv_cell))
+    return car, hub_regen(RegenPolicy(blend="first"), brake, car, HubMotor(car.hub_motor), [w] * 4, vx,
+                          v_oc, pack.resistance, bus_v, pack)
+
+
+def test_first_asks_each_axle_its_hydraulic_bias_share():
+    car, m = _hub_bounds(brake=0.05)    # 75 N m at the wheels: under every limit
+    assert all(x < 0 for x in m)
+    wheel = [-x * car.hub_ratio / car.hub_gear_eff for x in m]
+    assert sum(wheel) == pytest.approx(0.05 * car.max_brake_torque)
+    assert (wheel[0] + wheel[1]) / sum(wheel) == pytest.approx(car.brake_bias_front)
+
+
+def test_first_is_bounded_as_the_vcu_bounds_it():
+    car, slow = _hub_bounds(vx=1.3)                       # EV.3.3.3: none at 5 km/h
+    assert slow == (0.0, 0.0, 0.0, 0.0)
+    _, high = _hub_bounds(bus_v=600.0)                    # EV.3.3.2: none at 595 V
+    assert all(x == 0 for x in high)
+    _, hard = _hub_bounds(brake=1.0, vx=25.0)             # the BMS's charge limit
+    pack = Pack(PACKS["cosmx600v"])
+    w = 25.0 / car.tire_radius * car.hub_ratio
+    assert -sum(hard) * w * 0.90 <= pack.max_charge_current * 600 + 1
+    # the rear never more than the bias's share
+    b = car.brake_bias_front
+    assert -(hard[2] + hard[3]) <= -(hard[0] + hard[1]) * (1 - b) / b + 1e-9
+
+
+def test_first_rwd_emrax_has_no_hub_regen():
+    _, m = _hub_bounds(car=Car())
+    assert m == (0.0, 0.0, 0.0, 0.0)
+
+
+def test_hydraulic_after_takes_the_rest():
+    from kmslap.car.drivetrain import variant
+    from kmslap.driving.policies import hydraulic_after
+    car = variant("ng_4wd_dti")
+    assert hydraulic_after(0.4, car, (0, 0, 0, 0)) == pytest.approx(0.4)
+    m = -0.2 * car.max_brake_torque / 4 * car.hub_gear_eff / car.hub_ratio
+    assert hydraulic_after(0.4, car, (m,) * 4) == pytest.approx(0.2)
+    assert hydraulic_after(0.1, car, (m,) * 4) == 0.0
+    assert hydraulic_after(0.0, car, (m,) * 4) == 0.0
+
+
+def test_first_charges_the_pack_and_brakes_as_hard():
+    """A hub car braking from 20 m/s: regen first charges the pack, and the car slows as it does
+    on its hydraulics alone (the hydraulics take what regen doesn't)."""
+    from kmslap.car.drivetrain import variant
+    car = variant("ng_4wd_dti")
+    brake = lambda: ScriptedDriver(pedal=lambda t: 0.0, brake=lambda t: 0.3)
+    kw = dict(t_max=2.0, vx0=20.0, soc0=0.6, log_period=0.01)
+    hyd = drive(brake(), car, **kw).df
+    first = drive(brake(), car, regen=RegenPolicy(blend="first"), **kw).df
+    assert first.soc.iloc[-1] > first.soc.iloc[0]
+    assert (first.bus_i < -1).any()
+    assert first.vx.iloc[-1] == pytest.approx(hyd.vx.iloc[-1], abs=0.5)

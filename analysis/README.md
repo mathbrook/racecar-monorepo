@@ -266,6 +266,31 @@ top of the friction brakes (from the front/rear pressure sensors), capped by
 The C++ controller only handles drive torque so far: regen commands go straight to the
 inverter.
 
+**The driverless endurance plan** (#575, big-sim's `--mission endurance`): `kmslap export-endurance -d
+VEHICLE [--soc-end 0.15] [--regen/--no-regen] [--predict]` writes `plans/ac18_endurance_VEHICLE.{csv,json}`:
+trackdrive's line (the smoothed ac18 centreline) with its speeds the fastest within the pack's usable
+energy over the 19 laps, `models/mintime.solve_on_line` (mintime's per-lap energy budget on a fixed
+line: in v^2 the lap time is convex and the battery energy, max(F, 0) / eta less regen, linear, so
+Ipopt solves it in seconds). Under a budget the optimizer lifts and coasts into the braking zones
+first, which costs little time: on ng_4wd_dti 0.30 kWh a lap in the OCP's model for 0.8 s over the
+unbudgeted 75.4 s. The usable energy is the BMS sim's pack (`pack_energy`: the cells' OCV curve x 144
+x 13 Ah, from full to `soc_end`, less the cells' loss); two laps driven in kmslap scale the OCP's
+energy model to the double-track car before the final solve. The plan carries trackdrive's speeds
+(`v_max`, the ceiling), the energy along the lap (`e_cum`) and `plan.pacer`, what the stack's pacer
+(`software/autonomy` `pacer.hpp`) trims the pace to. `--predict` drives it 19 laps, open loop.
+
+On the hub motor cars `RegenPolicy(blend="first")` is the driverless car's braking (#557,
+big-sim's stack and VCU, `firmware/vcu/docs/regen.md` "Driverless"): the brake asked for
+(brake x `max_brake_torque`) goes to all four hub motors first, each axle its hydraulic
+bias's share; `policies.hub_regen` bounds it as the VCU does (each motor's torque curve at
+its speed, the 5-8 km/h fade, the BMS's continuous charge limit at the VCU's 0.90
+efficiency estimate, the fade to 595 V, the rear no more than the bias's share); and
+`hydraulic_after` gives the hydraulics the rest, less what the motors delivered. The hub
+motors' and inverters' losses generating are the model's own map (DTI's F-MOT iron and
+copper losses, `HubMotor.efficiency`, both ways). The EMRAX's Cascadia never regenerates, so
+on rwd_emrax it's the hydraulics alone. `kmslap endurance-trackdrive -d CAR` uses it by
+default (`--no-regen`: #538's hydraulics only) and prints each lap's regen.
+
 **Strategy tuning:** `kmslap strategy [--regen]` (into `out/strategy/`) searches pace
 (fraction of the grip envelope), lift-and-coast, DRS policy parameters and (with
 `--regen`) regen strategies for the fastest event that still finishes with a 10% SOC

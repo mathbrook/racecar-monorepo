@@ -40,6 +40,11 @@ struct Vehicle {
   // travel; the pedal box needs that free travel before the master
   // cylinders
   double regen_brake_travel;
+  // The hydraulics' front share of the brake torque (kmslap's
+  // brake_bias_front, the car's vehicle_params): the stack's regen
+  // (docs/regen.md, "Driverless") keeps the rear's share no bigger, so
+  // regen never moves the balance rearward
+  double brake_bias_front;
 };
 
 // kmslap's Car.hub_ratio and hub_gear_eff: ESTIMATES until the hub
@@ -91,21 +96,23 @@ constexpr Drive FOUR_WD_AMK_DRIVES[] = {
 
 template <size_t N>
 constexpr Vehicle make(const char *name, const Drive (&drives)[N],
-                       double regen_brake_travel) {
-  return {name, drives, N, regen_brake_travel};
+                       double regen_brake_travel, double brake_bias_front) {
+  return {name, drives, N, regen_brake_travel, brake_bias_front};
 }
 
 constexpr Vehicle ALL[] = {
-    // The hub cars: kmslap's 0.9 (laptime.run's default with hub motors)
-    make("rwd_emrax", RWD_EMRAX_DRIVES, 0.0),
-    make("awd_emrax_dti", AWD_EMRAX_DTI_DRIVES, 0.9),
-    make("awd_emrax_amk", AWD_EMRAX_AMK_DRIVES, 0.9),
-    make("4wd_dti", FOUR_WD_DTI_DRIVES, 0.9),
-    make("4wd_amk", FOUR_WD_AMK_DRIVES, 0.9),
+    // The hub cars: kmslap's 0.9 (laptime.run's default with hub motors).
+    // The brake bias: kmslap's, today's car 0.65, the next-gen car's ideal
+    // for 1.3 g (car/nextgen.py ideal_brake_bias)
+    make("rwd_emrax", RWD_EMRAX_DRIVES, 0.0, 0.65),
+    make("awd_emrax_dti", AWD_EMRAX_DTI_DRIVES, 0.9, 0.65),
+    make("awd_emrax_amk", AWD_EMRAX_AMK_DRIVES, 0.9, 0.65),
+    make("4wd_dti", FOUR_WD_DTI_DRIVES, 0.9, 0.65),
+    make("4wd_amk", FOUR_WD_AMK_DRIVES, 0.9, 0.65),
     // The next-gen car (kmslap car/nextgen.py): the 4wd drivetrains in another
     // car (its mass, geometry and tires: car_model.hpp)
-    make("ng_4wd_dti", FOUR_WD_DTI_DRIVES, 0.9),
-    make("ng_4wd_amk", FOUR_WD_AMK_DRIVES, 0.9),
+    make("ng_4wd_dti", FOUR_WD_DTI_DRIVES, 0.9, 0.728),
+    make("ng_4wd_amk", FOUR_WD_AMK_DRIVES, 0.9, 0.728),
 };
 
 // The one this build is for, and which inverter code it needs
