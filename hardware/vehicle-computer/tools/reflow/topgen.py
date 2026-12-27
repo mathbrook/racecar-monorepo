@@ -47,22 +47,49 @@ PIO = {(b, p["Name"]): IOT.get(str(p.get("IOType", "0")), "unspecified") for b i
        for p in json.load(open(os.path.join(T, f"ports_{b}.json")))["objects"]}
 
 # 00_Top: two columns of symbols facing a lane field; right column 50 mil off so stubs never share a y
-X = {0: (1000, 3500), 1: (13000, 15500)}; tops = {0: 10200, 1: 10150}; ends = {}; sym = []; ent = []
-for b, s in LAY["symbols"].items():
-    c = s["col"]; x1, x2 = X[c]; side = "right" if c == 0 else "left"; ex = x2 if c == 0 else x1
-    items = [t for t in blocks[b] if not t.startswith("w:")] + [t[2:] for t in blocks[b] if t.startswith("w:")]
-    hgt = (len(items) + 1) * 100 + 200; top = tops[c]
-    sym.append({"x1": x1, "y1": top, "x2": x2, "y2": top - hgt, "sheet_file_name": s["file"], "sheet_name": b})
-    for i, t in enumerate(items):
-        d = 200 + 100 * i; y = top - d; hk = t in ifaces
-        io = "bidirectional" if hk else PIO.get((b, t), "unspecified")
-        ent.append({"sheet_name": b, "entry_name": t, "side": side, "distance_from_top": d, "io_type": io, "harness": hk})
-        ends.setdefault(t, []).append((ex, y))
-    tops[c] = top - hgt - 300
+X = {0: (1000, 3500), 1: (13000, 15500)}
+ITEMS = {b: [t for t in blocks[b] if not t.startswith("w:")] + [t[2:] for t in blocks[b] if t.startswith("w:")] for b in LAY["symbols"]}
+
+def layout():
+    tops = {0: 10200, 1: 10150}; ends, sym, ent = {}, [], []
+    for b, s in LAY["symbols"].items():
+        c = s["col"]; x1, x2 = X[c]; side = "right" if c == 0 else "left"; ex = x2 if c == 0 else x1
+        items = ITEMS[b]; hgt = (len(items) + 1) * 100 + 200; top = tops[c]
+        sym.append({"x1": x1, "y1": top, "x2": x2, "y2": top - hgt, "sheet_file_name": s["file"], "sheet_name": b})
+        for i, t in enumerate(items):
+            d = 200 + 100 * i; y = top - d; hk = t in ifaces
+            io = "bidirectional" if hk else PIO.get((b, t), "unspecified")
+            ent.append({"sheet_name": b, "entry_name": t, "side": side, "distance_from_top": d, "io_type": io, "harness": hk})
+            ends.setdefault(t, []).append((ex, y, b))
+        tops[c] = top - hgt - 300
+    return tops, ends, sym, ent
+
+# entries in the order of their partners' heights (barycentre), so harnesses cross less
+for _ in range(6):
+    tops, ends, sym, ent = layout()
+    for b in ITEMS:
+        bary = lambda t: -sum(y for _, y, o in ends[t] if o != b) / max(1, sum(1 for e in ends[t] if e[2] != b))
+        ITEMS[b] = sorted(ITEMS[b], key=bary)
+tops, ends, sym, ent = layout()
 print("columns end at", tops)
-order = sorted(ends, key=lambda t: max(y for _, y in ends[t]) - min(y for _, y in ends[t]))
-lanes = {t: 4000 + 230 * i for i, t in enumerate(order)}
+# lanes: nets with ends on one column only sit next to it, shortest nearest; the rest in the middle.
+# A lane x is shared by nets whose vertical spans do not overlap.
+span = {t: (min(y for _, y, _ in E), max(y for _, y, _ in E)) for t, E in ends.items()}
+grp = {t: ({e[0] for e in E} == {X[0][1]} and 0) or ({e[0] for e in E} == {X[1][0]} and 2) or 1 for t, E in ends.items()}
+lanes, x = {}, 3800
+for g in (0, 1, 2):
+    ts = sorted([t for t in ends if grp[t] == g], key=lambda t: span[t][1] - span[t][0], reverse=(g == 2))
+    tracks = []
+    for t in ts:
+        lo, hi = span[t]
+        for tr in tracks:
+            if all(hi + 150 < l or lo - 150 > h for l, h in tr[1]): tr[1].append((lo, hi)); lanes[t] = tr[0]; break
+        else:
+            x += 230; tracks.append((x, [(lo, hi)])); lanes[t] = x
+    x += 230
+print("lanes", len(set(lanes.values())), "x", min(lanes.values()), max(lanes.values()))
 if max(lanes.values()) > 12600: print("WARN lanes reach", max(lanes.values()))
+ends = {t: [(e[0], e[1]) for e in E] for t, E in ends.items()}
 wires, harn = [], []
 for t, E in ends.items():
     ln = lanes[t]; E = sorted(E, key=lambda e: e[1]); paths = []
