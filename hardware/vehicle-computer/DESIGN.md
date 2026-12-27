@@ -47,6 +47,7 @@ reference until the Altium sheets catch up, then they go.
 - [Interfaces](#interfaces)
 - [Power](#power)
 - [Connectors](#connectors)
+- [Layout setup](#layout-setup)
 - [Bring-up and HIL tests](#bring-up-and-hil-tests)
 - [Open questions](#open-questions)
 
@@ -141,6 +142,13 @@ The user (binding):
 | 2026-12-26 | GMSL2 PoC filter (tq #522, Q21): Murata Bias-T M-3L-800-0 per link on 12_Connectors, 2 x LQW32FT2R2M0HL + LQW43FT180M0HL with 1.0k across it, 4.7 µF at the supply end; 800 mA against the 0.5 A limit; designed without ADI's PoC guide at the user's OK, validate on the bench (S-parameters / eye); `POC_CAM0/1` become ports | "PoC filter not drawn" |
 | 2026-12-26 | U1001 KSZ9477STXI placed (tq #522, Q20 closed): symbol built with the pin-table check off once at the user's OK; TQFP-128 EP footprint IPC-7351B N from DS00002392C Figure 8-2; straps held by 10k pull-ups (SPI management, start switch, normal link-up, auto-negotiation, SYNCLKO high); ports 5-7 unused with No ERC; `GPIO_1` (1588 event) stays on TP1003, `LIDAR_SYNC` stays the CM5 PHY's `SYNC_OUT` | U1001 unplaced, `SW_*` labels and a note; "straps at their defaults, no resistors" |
 | 2026-12-26 | Q26 closed (tq #540): hold-up cells C854/C855 are Eaton TVA1840-3R0606-R, 60 F 3.0 V, 13 mΩ, AEC-Q200 (ELX1087), 2 in series = 30 F at 2.5 V a cell; 26 mΩ at end of life meets the 29 mΩ limit; every other LTC3350 value unchanged; CCAP grows to 6 x 22 µF (C857, C858 added) for the lower cell ESR | 2 x 10 F, part open |
+| 2026-12-26 | Q4: the DV relay goes on the board (drawing to follow) | Q4 (was: in the harness) |
+| 2026-12-26 | Q6: the RES on discrete Go/E-stop lines plus its CANopen on FRONT, as drawn | Q6 |
+| 2026-12-26 | Q7: hard-wired inverter enables as drawn; confirm the enable input in the DTI manual later | Q7 |
+| 2026-12-26 | Q9: the EBS sensors and actuators wait on the brake-system design; the generic valve drivers and pressure inputs stay | Q9 |
+| 2026-12-26 | Q11: no 4th CAN (what that changes is open, Q11) | Q11 |
+| 2026-12-26 | Q12: accept the 69 W typical / 128 W peak LV budget | Q12 |
+| 2026-12-26 | Layout: 6 layers, controlled impedance (PCIe, USB, Ethernet 100 Ω differential, CSI-2, 50 Ω coax); fab rules from JLCPCB's and/or PCBWay's published capabilities at layout; starting outline from the enclosure envelope in `analysis/kmslap/chassis` (rev 2), provisional ([Layout setup](#layout-setup)) | none |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -1526,6 +1534,27 @@ of the drawings' outline, centred on the pads (the real bodies sit forward of th
 from the STEP models at layout). The BSPD's reset button (IF-16) is dropped (Q17); the
 CS+/CS- jacks (IF-67) are on the ACC harness by the current sensor, not on this board.
 
+## Layout setup
+
+Decided 2026-12-26 (user); applies when the PCB is started.
+
+- **Stack-up: 6 layers.** Needed for the KSZ9477S's thermal path (121 °C junction at 85 °C,
+  Q20), the Orin's SO-DIMM and the controlled-impedance routes; build it from the chosen
+  fab's standard 6-layer stack.
+- **Controlled impedance:** PCIe (the NVMe links, 85 Ω differential), USB (90 Ω
+  differential), Ethernet MDI and RGMII-side pairs (100 Ω differential), MIPI CSI-2 (100 Ω
+  differential, matched within each lane group), the GMSL2 coax (50 Ω single-ended to the
+  FAKRA). Widths and gaps from the fab's impedance calculator for the chosen stack.
+- **Fab rules:** from JLCPCB's and/or PCBWay's published capabilities, set at layout time
+  (track/gap, drill, annular ring, via-in-pad, solder-mask dam). Watch: the KSZ9477S's
+  TQFP-128 at 0.4 mm pitch leaves a 0.15 mm solder-mask web between lands (1:1 mask); check
+  it against the fab's minimum dam for the mask colour, and gang-relieve the rows if it is
+  under it.
+- **Board outline (provisional):** from the vehicle computer's enclosure envelope in
+  `analysis/kmslap/chassis/packaging.py` (rev 2, seat-back pack: the box over the inverters
+  in the rear box), 220 x 170 x 60 mm including the Orin heatsink, marked ESTIMATE there:
+  start from about 210 x 160 mm inside the walls, and revisit with the enclosure design.
+
 ## Bring-up and HIL tests
 
 ### Bring-up, one domain at a time
@@ -1591,43 +1620,41 @@ this board is its second target after rev5.
 
 ## Open questions
 
-Each with a recommendation. These need the user. (Q1, Q2, Q3, Q8, Q13, Q14 and Q26 are decided:
+Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q12, Q13, Q14 and Q26 are decided:
 [Decisions log](#decisions-log).)
 
-- **Q4. The DV relay: on the board or in the harness?** The SDC now passes through the board
-   for the BSPD (IF-13, IF-14), so the board carries SDC current anyway. Recommend: in the
-   harness still (one relay's worth of SDC current fewer on the board, and the relay sits
-   where DV DT.4 inspection expects it); the board drives its coil (IF-28) and senses the
-   SDC.
+- **Q4. The DV relay: on the board or in the harness?** Decided 2026-12-26 (user): **on the
+   board**. The SDC already passes through the board for the BSPD (IF-13, IF-14). Drawn today
+   in the harness with the board driving its coil (IF-28); moving the relay and its SDC
+   contacts onto the board is a schematic change still to draw (relay rated for the SDC
+   current, its contacts in series in the SDC path, the coil on the existing high side).
 - **Q5. The PTP grandmaster and time source.** Recommend: the CM5 as grandmaster,
    disciplined by the VectorNav's GNSS time and pulse (IF-54); the switch a transparent
    clock; the Orin and the OS1 follow. Drawn that way on 10_Ethernet (the MCU sets up the
    transparent clock over SPI6); confirm.
-- **Q6. The remote stop's interface.** Discrete Go/Stop lines (IF-24, IF-25) or the
-   receiver's CAN, and on which bus? Recommend: discrete lines to the MCU (no bus between
-   the RES and the decision), Stop wired into the SDC as the rules have it.
-- **Q7. Inverter hard-wired enable.** Does the DTI HV500 and the AMK KW26 each take a
-   hardware enable? Recommend: check both manuals; keep IF-31 to IF-34 either way (an AMK box
-   needs fewer). Found (tq #516): the DTI F-SiC specification in the repo gives digital inputs
-   of ≤ 28 V, low ≤ 1 V, high ≥ 2 V, which the GLV-level high sides meet; whether one of them is
-   a drive enable is in its application manual (not in the repo), and the HV500's manual isn't
-   either.
-- **Q9. The EBS's sensors and actuators.** Not designed (`driverless.md`, "Not done yet").
-   The board reserves two pressure inputs, two valve outputs and a state input. Recommend
-   fixing them with the EBS design. The valve drivers (06) assume ≤ 1.5 A a valve and an
-   inductive energy inside the TPS4H160's 40 mJ clamp rating; a bigger valve needs a
-   Zener-clamped freewheel.
+- **Q6. The remote stop's interface.** Decided 2026-12-26 (user): as drawn, discrete Go and
+   E-stop lines to the MCU (IF-24, IF-25), Stop wired into the SDC as the rules have it, plus
+   the RES receiver's CANopen on the FRONT bus.
+- **Q7. Inverter hard-wired enable.** Decided 2026-12-26 (user): hard-wired enables as drawn
+   (IF-31 to IF-34 on the GLV-level high sides; the DTI F-SiC digital inputs take ≤ 28 V, low
+   ≤ 1 V, high ≥ 2 V). Left: confirm against the DTI application manual which input is the
+   drive enable, once it is in the repo.
+- **Q9. The EBS's sensors and actuators.** Waits on the brake-system design (user,
+   2026-12-26). Until then the board keeps its generic EBS interface: two pressure inputs, two
+   valve outputs (06, ≤ 1.5 A a valve, inductive energy inside the TPS4H160's 40 mJ clamp; a
+   bigger valve needs a Zener-clamped freewheel) and a state input.
 - **Q10. The module-to-MCU path: CAN only, or SPI too?** Recommend: keep the DAQ bus
   frames (R-26: no firmware change, the HIL works unchanged) and route the CM5-MCU SPI
   link (SPI1, drawn) as a second, private path for later.
-- **Q11. The fourth CAN bus.** The H723 has three FDCANs, so a fourth bus needs an SPI CAN
-  FD controller. The front node makes a fourth bus (FRONT) likely.
-  Drawn: FRONT on FDCAN3, DAQ on the SPI controller (SPI2, a TCAN4550-Q1, 07_CAN). Recommend: keep that split if
-  the front node is used (the tier-1 bus on the native peripheral); without the front node,
-  leave the SPI controller unfitted and put DAQ back on FDCAN3.
-- **Q12. The LV budget.** About 69 W typical and 128 W peak for this board and its
-  sensors, ~10.7 A at 12 V, against the ACU's 8.25 A GLV current range. Recommend: check the
-  LV battery and the GLV fuse, and run the Orin at 25 W.
+- **Q11. The fourth CAN bus.** User, 2026-12-26: **no 4th CAN**. As drawn the MCU has four
+  buses: ACC (FDCAN1), INV (FDCAN2), FRONT (FDCAN3) and DAQ on the SPI controller U704
+  (TCAN4550-Q1, 07_CAN). Open: whether that means no bus beyond these four (nothing to
+  change), or dropping U704 and sharing FDCAN3 between FRONT and DAQ. Recommend the first:
+  the front node's E2E frames keep a native FDCAN and DAQ stays the HIL's bus (R-26).
+- **Q12. The LV budget.** Decided 2026-12-26 (user): accept about 69 W typical and 128 W
+  peak for this board and its sensors (~10.7 A at 12 V). Left with the LV battery and GLV
+  fuse design: the ACU's 8.25 A GLV current range is under the 12 V peak, so the battery,
+  the fuse and the ACU's range follow this budget; the Orin runs at 25 W.
 - **Q15. The front node: confirm the digital pedal rules.** FSAE 2027 T.4.2.8 and T.4.3.3
   allow APPS and BSE over "a digital data transmission bus such as CAN"; T.4.2.11b and
   T.4.3.5b-c require detecting sensor failure, out-of-range signals, message corruption,
