@@ -91,3 +91,4 @@ CAN driver. No answers yet.
   bench buttons; board ID; test points per rail; enclosure humidity/water sensor (rain test); MCU update over CAN (firmware,
   tq note only); spare-pin header. To be specced as step-4 sections 10-19.
 - Power sequencing: stays MCU domain-level + hardware PG chains inside each domain; no PMIC (see reply 2026-12-27).
+- Analog inputs move to external SPI ADCs on a dedicated SPI5 (user); APPS1/APPS2 on different chips. Spec section 11.

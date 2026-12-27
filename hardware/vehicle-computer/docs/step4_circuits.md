@@ -574,6 +574,29 @@ CRS_DV/RXD0/RXD1 through an SN74LVC125A-Q1* on `3V3_MCU` (MCU side), OE tied on,
   10) takes expander pins and the spare ADC inputs.
 - Verify the whole map in STM32CubeMX before drawing, as section 0 says.
 
+## 11. External ADCs for the analog inputs (user, 2026-12-27)
+
+**Decision.** The analog inputs leave the H723's internal ADCs for external SPI ADCs, as rev5
+(ADS1018). Front ends unchanged (20.0k/16.2k divider = pull-down, 100 nF, BAT54S clamp, TP).
+
+| ADC | Bus | Inputs |
+|---|---|---|
+| U5xx A | SPI5 (PF7 SCK, PF8 MISO, PF9 MOSI), CS PF6, MCU domain only | APPS1, BSE, `SENS_5V_A` (+ front brake pressure) |
+| U5xx B | SPI5, own CS | APPS2, steering, `SENS_5V_B`, rear brake, EBS 1/2 |
+| U5xx C | SPI5, own CS | LV sense, six spare analog inputs, (SDC senses: stay on MCU pins, see below) |
+| diagnostics | SPI4 (section 10) | high-side current sense, board temperatures, board ID |
+
+APPS1 and APPS2 are on different chips with different supplies: one failed ADC cannot corrupt
+both. Requirements on the part: AEC-Q100, CRC on the SPI frame (or firmware readback checks),
+simultaneous sampling of signal and supply or the sensor supply as the reference (ratiometric,
+R-5), ≥ 1 kHz per channel, 16 bits. Candidates to check: ADS131M0x-Q1*, ADS1118-Q1*/ADS1018-Q1*.
+
+**Pins freed:** PA0-PA6, PF3-PF5, PF11-PF14 (14); SPI5 + 3 CS take PF6-PF9 and 2 of the freed.
+Net about 12 MCU pins back. Use: restore section 0's slow moves that cost interrupts (power-good
+lines back on EXTI pins), give the switch its own SPI again if wanted, and the spare header.
+The SDC senses stay on the internal ADC (independent of the SPI ADCs, read-only, P-13).
+Section 10's `ADC_APPS2` move (PA1 -> PA6) is void.
+
 ## Open questions (with a recommendation each)
 
 1. **J1218 VBUS rating** (TE 2340901-1: 1.5 A a contact vs 5 A family figure). Recommend: get
