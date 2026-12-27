@@ -73,3 +73,9 @@ CAN driver. No answers yet.
 - Run 2: magnetics cut at x 22300 split T1003 from its line-side wiring (12 LIDAR nets). Cut moved to x 19100.
 - Run 3: the mg stub column at x 9200 (from 6300 down) crossed T1004's wiring and merged 9 nets. mg stubs are now only at x 13100. Check stub columns against the page frames before running.
 - `reflow.py restore NN` undoes a failed block run (drops the pages, restores the block sheet from the repo).
+
+## 2026-12-27 06:30, re-flow blocks done; 00_Top
+- 10 Ethernet: 9ed7df8. 00_Top harnesses: 1d3d729; entries ordered by partners, shared lanes: 028650d. Every step: netlist 0 0 0, ERC 0 errors.
+- 00_Top tooling: topnets.py (grouping), topprep.py (block ports + stub columns), topgen.py (plans), topapply.py (applies; `topapply.py TOP` rebuilds 00_Top only). 04_MCU is "direct" (page harnesses straight to vertical harness ports).
+- Open: cosmetic cleanup pass (harness connectors next to circuits on 03-07/10/11 pages, rail labels at pins to power ports, 12_Connectors ORIN_EXT entry text vs harness port, label crowding near the SDC ports on 12_Connectors). 00_Top could become a left-to-right flow if the user wants.
+- Next: step-4 circuits once the user answers the decisions.
