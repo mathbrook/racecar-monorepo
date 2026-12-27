@@ -21,7 +21,7 @@ void VCU::begin() {
 
   drivetrain->set_power_limit_kw(POWER_LIMIT_KW);
   drivetrain->set_brake_bias(vehicle::THIS.brake_bias_front);
-  drivetrain->set_max_rear_brake_share(vehicle::THIS.max_rear_brake_share);
+  drivetrain->set_rear_axle_regen(vehicle::THIS.rear_axle_regen);
   pedals->set_regen_travel(vehicle::THIS.regen_brake_travel);
   // The most a Pi ceiling can be: full pedal, standing still
   pi.set_full_scale(drivetrain->full_scale());
@@ -140,9 +140,12 @@ void VCU::tick(uint32_t now) {
   // pedal's share of the most, in ready to drive only. EV.3.3.3: none at
   // 5 km/h or less, full from 8, on VectorNav's speed (none without it).
   // The brake overrides the throttle: pressed at all, no drive torque
-  const double brake_regen =
-      current_state == READY_TO_DRIVE ? pedals->regen_fraction() : 0.0;
-  if (brake_regen > 0)
+  // EV.4.7.2: while the brake + throttle cut is latched, no power to the
+  // motors either way: no regen
+  const bool pedal_regen_ok = current_state == READY_TO_DRIVE &&
+                              !pedals->get_apps_bse_fault_ok_low();
+  const double brake_regen = pedal_regen_ok ? pedals->regen_fraction() : 0.0;
+  if (current_state == READY_TO_DRIVE && pedals->regen_fraction() > 0)
     driver_nm = 0;
   const double speed = vn_fresh ? vn_speed : 0;
   const double fade = (speed - REGEN_MIN_SPEED_MS) /
@@ -151,31 +154,47 @@ void VCU::tick(uint32_t now) {
   regen_share = brake_regen * regen_fade;
   // rwd_emrax (docs/regen.md, "rwd_emrax"): no regen travel, its pedal works
   // the hydraulics from the start. Regen adds to them at the rear, as much as
-  // the rear-only balance has room for over the travel past the deadband
-  // (the BSE's travel standing for the pressure: the hydraulics' torque is
-  // travel x MAX_BRAKE_TORQUE_NM). The driver's only, never in Driverless
-  // Mode, and none with the sensor faulted (its travel reads 0)
-  const double hydraulic_nm =
-      dv_out.stack_drives
-          ? in.dv_command.msg.dv_brake_pressure / car_model::FULL_BRAKE_BAR *
-                car_model::MAX_BRAKE_TORQUE_NM
-          : pedals->get_brake_travel() * car_model::MAX_BRAKE_TORQUE_NM;
-  drivetrain->set_hydraulic_brake(hydraulic_nm);
+  // the rear-only balance has room for at the hydraulics' torques now (the
+  // AN1's line pressures) and the car's deceleration. The driver's only,
+  // never in Driverless Mode; only with the BSE past its deadband and the
+  // front line pressure over REGEN_MIN_BRAKE_KPA (a real press, the two
+  // sensors agreeing), the throttle released (both APPS under 5 %) and no
+  // brake or pedal fault. The throttle is as it always was
+  const double b = vehicle::THIS.brake_bias_front;
+  const bool pressure_fresh =
+      brake_pressure_heard.fresh(now, BRAKE_PRESSURE_TIMEOUT_MS) &&
+      brake_rear_heard.fresh(now, BRAKE_PRESSURE_TIMEOUT_MS);
+  if (dv_out.stack_drives) {
+    const double h = in.dv_command.msg.dv_brake_pressure /
+                     car_model::FULL_BRAKE_BAR * car_model::MAX_BRAKE_TORQUE_NM;
+    drivetrain->set_hydraulic_brake(b * h, (1 - b) * h);
+  } else if (pressure_fresh) {
+    constexpr double per_kpa =
+        car_model::MAX_BRAKE_TORQUE_NM / car_model::FULL_BRAKE_KPA;
+    drivetrain->set_hydraulic_brake(b * brake_front_kpa * per_kpa,
+                                    (1 - b) * brake_rear_kpa * per_kpa);
+  } else {
+    drivetrain->set_hydraulic_brake(0, 0);
+  }
   pedal_rear_regen_nm = 0;
-  if (vehicle::THIS.max_rear_brake_share > 0 &&
-      current_state == READY_TO_DRIVE && !dv_out.stack_drives &&
-      !dv_hardware.dsms_on) {
-    const double past = (pedals->get_brake_travel() - REGEN_BRAKE_DEADBAND) /
-                        (1 - REGEN_BRAKE_DEADBAND);
-    if (past > 0) {
-      driver_nm = 0; // the brake overrides the throttle, as the hub cars'
-      const auto &d = drivetrain->drive(0);
-      pedal_rear_regen_nm =
-          drivetrain->rear_regen_room(past * car_model::MAX_BRAKE_TORQUE_NM) *
-          d.gear_eff / d.gear_ratio * regen_fade;
-      if (pedal_rear_regen_nm > 0)
-        regen_share = (past < 1 ? past : 1) * regen_fade;
-    }
+  if (vehicle::THIS.rear_axle_regen && pedal_regen_ok && !dv_out.stack_drives &&
+      !dv_hardware.dsms_on && pressure_fresh &&
+      brake_front_kpa > REGEN_MIN_BRAKE_KPA &&
+      pedals->get_brake_travel() > REGEN_BRAKE_DEADBAND &&
+      !pedals->get_bse_fault_ok_low() &&
+      pedals->get_apps1_travel() < Pedals::PEDAL_RELEASED_TRAVEL &&
+      pedals->get_apps2_travel() < Pedals::PEDAL_RELEASED_TRAVEL &&
+      !pedals->get_apps_fault_ok_low()) {
+    constexpr double per_kpa =
+        car_model::MAX_BRAKE_TORQUE_NM / car_model::FULL_BRAKE_KPA;
+    const auto &d = drivetrain->drive(0);
+    pedal_rear_regen_nm =
+        Drivetrain::rear_regen_room(b * brake_front_kpa * per_kpa,
+                                    (1 - b) * brake_rear_kpa * per_kpa,
+                                    vn_fresh ? -vn_accel : 0) *
+        d.gear_eff / d.gear_ratio * regen_fade;
+    if (pedal_rear_regen_nm > 0)
+      regen_share = regen_fade;
   }
   // Driverless (docs/regen.md, "Driverless"): the stack's regen, each motor
   // its own, while the Driverless System lets it drive and its frame is

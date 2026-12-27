@@ -119,6 +119,10 @@ private:
   // rwd_emrax: the brake pedal's regen on top of the hydraulics this pass, N m
   // at the EMRAX (0 or more; docs/regen.md, "rwd_emrax")
   double pedal_rear_regen_nm = 0;
+  // The AN1's brake line pressures (0x384 front, 0x385 rear), kPa, and when
+  // each was last heard: rwd_emrax's regen is sized on them
+  Freshness brake_pressure_heard, brake_rear_heard;
+  double brake_front_kpa = 0, brake_rear_kpa = 0;
   // The stack's regen this pass, per drive, at the motor (0 or more), and
   // whether it asks for any: only while it drives and its frame is valid
   double dv_regen_nm[Drivetrain::MAX_DRIVES] = {};

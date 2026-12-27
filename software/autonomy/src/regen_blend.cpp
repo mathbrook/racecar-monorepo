@@ -25,30 +25,38 @@ std::optional<RegenCar> RegenCar::from(const ksu_daq::models::VehicleParams& par
     return std::nullopt;
   }
   // kmslap's variants (car/drivetrain.py VARIANTS): *4wd_* a hub at every wheel, awd_* the front two;
-  // rwd_* and awd_emrax_* the EMRAX at the rear axle
+  // rwd_* the EMRAX at the rear axle, regenerating (the awd_emrax_* cars' EMRAX doesn't)
   const std::string& v = params.vehicle();
   const bool four = v.find("4wd") != std::string::npos;
   const bool front = four || v.rfind("awd", 0) == 0;
   car.hub = {front, front, four, four};
-  car.rear_axle = v.rfind("rwd", 0) == 0 || v.rfind("awd_emrax", 0) == 0;
+  car.rear_axle = v.rfind("rwd", 0) == 0;
   if (car.rear_axle) {
-    const auto* ratio = params.find("final_drive");
-    const auto* eff = params.find("driveline_eff");
-    if (ratio == nullptr || eff == nullptr || !(ratio->value > 0) || !(eff->value > 0)) {
-      error = "the car's parameters lack final_drive or driveline_eff for its rear axle motor";
-      return std::nullopt;
+    const std::pair<const char*, double*> rear[] = {
+        {"final_drive", &car.final_drive}, {"driveline_eff", &car.driveline_eff},
+        {"front_weight", &car.front_weight}, {"cg_height", &car.cg_height},
+        {"wheelbase", &car.wheelbase},       {"mass", &car.mass},
+        {"tire_radius", &car.tire_radius}};
+    for (const auto& [name, value] : rear) {
+      const auto* p = params.find(name);
+      if (p == nullptr || !(p->value > 0)) {
+        error = std::string("the car's parameters lack ") + name + " for its rear axle motor";
+        return std::nullopt;
+      }
+      *value = p->value;
     }
-    car.final_drive = ratio->value;
-    car.driveline_eff = eff->value;
   }
   return car;
 }
 
-double RegenCar::rear_axle_share() const {
-  const double b = brake_bias_front, s = max_rear_brake_share;
-  if (!(b > 0 && b < 1) || !(s > 0 && s < 1)) {
+double RegenCar::rear_axle_share(double wheels_nm) const {
+  constexpr double kG = 9.81;
+  const double b = brake_bias_front;
+  if (!(b > 0 && b < 1) || !(mass > 0) || !(tire_radius > 0) || !(wheelbase > 0)) {
     return 0;
   }
+  const double decel = std::max(wheels_nm, 0.0) / (mass * tire_radius);
+  const double s = (1 - front_weight) - cg_height / wheelbase * decel / kG - rear_share_margin;
   return std::max((s - (1 - b)) / b, 0.0);
 }
 
@@ -71,10 +79,10 @@ BrakeSplit blend_brakes(const RegenCar& car, double brake_bar,
   const double axle[2] = {wheels_nm * car.brake_bias_front, wheels_nm * (1 - car.brake_bias_front)};
   // A rear axle motor (rwd_emrax, firmware/vcu docs/regen.md "rwd_emrax"): its regen is the rear's
   // alone, rear_axle_share() of the brake, so the rear's share of all of it (its hydraulics' and
-  // the regen) stays max_rear_brake_share; half in each rear slot, through the chain. Not with rear
-  // hubs (no car has both); with front hubs (awd_emrax_*) the rear's is the bias's share
+  // the regen) stays under the ideal at the deceleration; half in each rear slot, through the
+  // chain. The VCU bounds it the same way, on what VectorNav measures
   const bool axle_motor = car.rear_axle && !car.hub[2] && !car.hub[3];
-  const double axle_share = car.any_hub() ? 1 - car.brake_bias_front : car.rear_axle_share();
+  const double axle_share = car.rear_axle_share(wheels_nm);
   for (size_t w = 0; w < 4; ++w) {
     const bool hub = car.hub[w];
     if (!hub && !(axle_motor && w >= 2)) {

@@ -689,8 +689,10 @@ FSAE 2027's D.12 and D.13 on the driverless car:
   The scorer's energy is the Energy Meter's signed integral, so net: D.13.4.2 gives regen full
   credit; each lap's regen is reported apart. rwd_emrax (#580): the EMRAX regenerates at the rear
   alone, the stack asking it for (s - (1 - b)) / b of the brake (b the hydraulic bias 0.65, s the
-  rear's most share of all the braking, 0.55: 0.31) in `dv_regen_command`'s two rear slots, the VCU
-  bounding it as the hub cars' and against the hydraulics it has, the hydraulics the rest; the plant's
+  rear's ideal share at the deceleration less 0.05: 0.15 of the brake at 0, none from 0.587 g) in
+  `dv_regen_command`'s two rear slots, the VCU bounding it as the hub cars' and against the
+  hydraulics it has and VectorNav's deceleration (`firmware/vcu/docs/regen.md`, "rwd_emrax"),
+  the hydraulics the rest; the plant's
   EMRAX generates through its datasheet efficiency map and the 0.97 inverter estimate.
 - **Not modelled:** the motors' and inverters' temperatures and derating (neither the plant nor the
   VCU has them).

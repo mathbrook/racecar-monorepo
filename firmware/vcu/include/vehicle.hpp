@@ -37,7 +37,7 @@ struct Vehicle {
   size_t drive_count;
   // The brake pedal travel that's regen only, before the hydraulics
   // (T.3.2.4a: up to 0.9), as a fraction. 0: none (no regen, or rwd_emrax's
-  // on top of the hydraulics: max_rear_brake_share). The BSE measures
+  // on top of the hydraulics: rear_axle_regen). The BSE measures
   // travel; the pedal box needs that free travel before the master
   // cylinders
   double regen_brake_travel;
@@ -46,14 +46,12 @@ struct Vehicle {
   // (docs/regen.md, "Driverless") keeps the rear's share no bigger, so
   // regen never moves the balance rearward
   double brake_bias_front;
-  // A car whose only regen is at the rear axle (the EMRAX through the
-  // chain, rwd_emrax): the rear's hydraulics and its regen together at most
-  // this share of all the braking (kmslap's RegenPolicy.max_rear_brake_share),
-  // so regen can't move the balance far enough rearward to lock the rear
-  // first (docs/regen.md, "rwd_emrax"). 0: the car has front regen, and the
-  // hub cars' balance (the rear's regen no more than the bias's share of the
-  // front's) holds instead
-  double max_rear_brake_share;
+  // The EMRAX at the rear axle regenerates through its Cascadia (rwd_emrax
+  // only, docs/regen.md "rwd_emrax"): on top of the hydraulics, held below
+  // the rear's ideal share of the braking at the car's deceleration
+  // (car_model::ideal_rear_share, less REGEN_REAR_SHARE_MARGIN). false: the
+  // Cascadia never regenerates (the awd_emrax_* cars: their hubs do)
+  bool rear_axle_regen;
 };
 
 // kmslap's Car.hub_ratio and hub_gear_eff: ESTIMATES until the hub
@@ -106,9 +104,9 @@ constexpr Drive FOUR_WD_AMK_DRIVES[] = {
 template <size_t N>
 constexpr Vehicle make(const char *name, const Drive (&drives)[N],
                        double regen_brake_travel, double brake_bias_front,
-                       double max_rear_brake_share = 0) {
+                       bool rear_axle_regen = false) {
   return {name, drives, N, regen_brake_travel, brake_bias_front,
-          max_rear_brake_share};
+          rear_axle_regen};
 }
 
 constexpr Vehicle ALL[] = {
@@ -117,8 +115,8 @@ constexpr Vehicle ALL[] = {
     // for 1.3 g (car/nextgen.py ideal_brake_bias).
     // rwd_emrax: no regen travel (its pedal box works the hydraulics from
     // the start), regen on top of them at the rear, the rear's share of all
-    // braking at most kmslap's 0.55 (docs/regen.md, "rwd_emrax")
-    make("rwd_emrax", RWD_EMRAX_DRIVES, 0.0, 0.65, 0.55),
+    // braking below its ideal at the deceleration (docs/regen.md, "rwd_emrax")
+    make("rwd_emrax", RWD_EMRAX_DRIVES, 0.0, 0.65, true),
     make("awd_emrax_dti", AWD_EMRAX_DTI_DRIVES, 0.9, 0.65),
     make("awd_emrax_amk", AWD_EMRAX_AMK_DRIVES, 0.9, 0.65),
     make("4wd_dti", FOUR_WD_DTI_DRIVES, 0.9, 0.65),

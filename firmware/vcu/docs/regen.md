@@ -104,53 +104,108 @@ So the hardware does it; nothing has asked for it deliberately until now.
 Its EEPROM's regen torque limit and the 0x202 handling are still to check
 on the bench (below).
 
+**Only rwd_emrax.** `vehicle::THIS.rear_axle_regen`: the awd_emrax_* cars'
+EMRAX still never regenerates (their hubs do). Giving it regen there is an
+option: the same rear-only rule, against the front hubs' regen too.
+
+**The balance: the rear never past its ideal share.** Regen at the rear
+alone, on top of the hydraulics' 35 % rear bias, moves the braking
+rearward; a rear that brakes more than its share of the load locks first
+and spins the car. Both axles reach their grip together when the rear's
+share of the braking is the ideal at that deceleration, the rear's load:
+
+    ideal_rear(a) = (1 - w_f) - (h / L) a / g
+
+(`car_model::ideal_rear_share`, no aero: its downforce is gone at low speed,
+the worst case). On rwd_emrax w_f = 0.5 (`FRONT_WEIGHT`, from
+`CG_TO_FRONT_M` / `WHEELBASE_M`), h / L = 0.2751 / 1.615 = 0.170. The rear's
+share of all the braking, hydraulics F (front) and R (rear) and regen X,
+is held at least `REGEN_REAR_SHARE_MARGIN` (0.05) under it:
+
+    (R + X) / (F + R + X) <= s = ideal_rear(a) - 0.05
+    X <= (s (F + R) - R) / (1 - s)        (Drivetrain::rear_regen_room)
+
+with a the deceleration VectorNav measures (`vn_accel`). The hydraulics
+alone put 1 - b = 0.35 on the rear, so regen fades as braking gets harder
+and is none from **0.587 g** ((0.5 - 0.05 - 0.35) / 0.170), the point
+where the hydraulic bias alone is at the margin; past it regen never adds
+rear braking at all. With F and R at the bias:
+
+| deceleration | s | regen's most, of the hydraulics |
+|---|--:|--:|
+| 0 | 0.450 | 18 % |
+| 0.2 g | 0.416 | 11 % |
+| 0.45 g | 0.373 | 4 % |
+| 0.587 g and over | 0.350 | 0 |
+
+The rule doesn't depend on grip: in the wet the car decelerates less for
+the same pedal, so the measured a is lower and the margin to the rear's
+grip the same 0.05 of the braking. The hub cars' rule (the rear's regen no
+more than the bias's share of the front's) is consistent with it: it never
+moves the share past the hydraulics' own at any a, so regen there never
+makes the balance worse than the hydraulics alone; where those are past
+the ideal (hard stops), that's the hydraulic bias's to fix, not regen's.
+
 **The pedal: regen on top of the hydraulics.** No regen travel
 (`regen_brake_travel` 0): the pedal works the hydraulics from the start, so
 regen can't come before them (T.3.2.4 allows regen-only travel; it doesn't
-require it). Regen adds to them at the rear, in proportion to the pedal
-past the deadband, as kmslap's `RegenPolicy.brake_fraction` blending does,
-at the most the rear-only balance allows. The old car's lift regen
-isn't kept: a braking torque the driver didn't ask for with the brake.
+require it). Regen adds to them at the rear, the balance's whole room,
+sized on the measured line pressures. The old car's lift regen isn't kept:
+a braking torque the driver didn't ask for with the brake.
 
 ```mermaid
 flowchart LR
-    P["brake pedal travel t (BSE)"] --> H["hydraulics H = t x 1500 N m<br/>bias b = 0.65 front"]
-    P -->|"t past 0.03"| R["regen asked R = k x H<br/>k = (s - (1 - b)) / (1 - s) = 0.44"]
-    R --> F["x EV.3.3.3 fade 5-8 km/h<br/>EMRAX curve, 240 N m"]
-    F --> L["limit_regen: CCL x V at 0.90,<br/>585-595 V fade, rear slip"]
-    L --> Bal["balance_regen: R at most k x H<br/>rear share of H + R at most s = 0.55"]
-    Bal --> C["Cascadia 0x0C0: negative torque<br/>0x202: charge limit = CCL, at most 60 A"]
-    H --> W[wheels]
-    C --> W
+    P["brake pedal"] --> PS["AN1 line pressures<br/>0x384 front, 0x385 rear (kPa)"]
+    P --> BSE["BSE travel"]
+    PS --> H["hydraulics F = 0.65 x p_f, R = 0.35 x p_r<br/>x 1500 N m / 10000 kPa"]
+    VN["VectorNav a_x, speed"] --> S["s = ideal_rear(a) - 0.05"]
+    H --> X["regen X = (s (F + R) - R) / (1 - s)"]
+    S --> X
+    G["gates: p_f over 300 kPa, BSE past 0.03,<br/>both APPS under 5 %, no APPS/BSE fault,<br/>EV.4.7.1 not latched"] --> X
+    X --> F2["x EV.3.3.3 fade 5-8 km/h, forward only,<br/>EMRAX curve, 240 N m"]
+    F2 --> L["limit_regen: min(CCL, 60 A) x V at 0.90,<br/>585-595 V fade, rear slip"]
+    L --> Bal["balance_regen: X at most the room again"]
+    Bal --> C["Cascadia 0x0C0: negative torque<br/>0x202: charge limit min(CCL, 60 A)"]
 ```
 
-- **The balance** (`Drivetrain::balance_regen`, rear-only branch): the
-  hydraulics H put (1 - b) H on the rear; regen R adds to the rear alone.
-  The rear's share of all the braking, ((1 - b) H + R) / (H + R), at most
-  s = `vehicle::THIS.max_rear_brake_share` (0.55, kmslap's), so
-  R <= (s - (1 - b)) / (1 - s) x H = 0.44 H. With no hydraulics there's no
-  regen. H is the BSE's travel x `car_model::MAX_BRAKE_TORQUE_NM` (1500,
-  kmslap's estimate) on the pedal; in Driverless Mode the stack's pressure.
-  **Assumed:** pressure follows travel linearly; the pressure sensors would
-  measure it.
+- **Sized on the measured pressures.** rwd_emrax has the AN1's front and
+  rear line pressure sensors (0x384, 0x385, kPa, on the DAQ bus); the VCU
+  reads them, and each axle's hydraulic torque is its pressure over
+  `FULL_BRAKE_KPA` (10 MPa, the stack's 100 bar) times its share of
+  `MAX_BRAKE_TORQUE_NM` (1500, kmslap's estimate) at the bias. Both
+  constants live in `car_model.hpp` only. Both frames heard within 100 ms,
+  the front over 300 kPa (`REGEN_MIN_BRAKE_KPA`) and the BSE past its 0.03
+  deadband: the two sensors have to agree it's a real press, so neither a
+  drifting BSE nor a stuck pressure reading regenerates alone.
+- **The throttle as it always was.** No brake override on rwd_emrax (the
+  hub cars' is unchanged): regen only with both APPS under 5 %
+  (`Pedals::PEDAL_RELEASED_TRAVEL`), none with an APPS, BSE or EV.4.7.1
+  fault latched (EV.4.7.2: no power to the motor either way).
+- **Forward only, every car.** Regen only on a motor turning forward over
+  50 rpm (`REGEN_MIN_FORWARD_RPM`), in `limit_regen` and again in
+  `Inverter::command_torque`: on a car rolling or sliding backwards a
+  negative torque would drive it. VectorNav's speed is a magnitude and the
+  VCU has no heading, so the motors' sign is the check (forward is
+  positive: the KS5e and KS6e logs, and the plant).
 - **The same limits as the hub cars'** (`limit_regen`): EV.3.3.3's 5-8 km/h
-  fade on VectorNav's speed, the BMS's CCL (none if not heard for 1 s), the
-  585-595 V fade (EV.3.3.2), and the rear wheels' slip (the EMRAX's speed
-  through the chain against VectorNav's).
-- **The brake overrides the throttle** past the deadband, as on the hub
-  cars. EV.4.7.1 and RTD's EV.10.6.2 still read the whole travel (all of it
-  is hydraulic).
-- **Driverless:** the stack asks the EMRAX for k' = (s - (1 - b)) / b of
-  the brake (0.31: with the hydraulics on the rest the rear's share is s),
-  half in each of `dv_regen_command`'s rear slots (the VCU adds them;
-  `vcu_motor_torque_commands` reports it halved the same way, now on every
-  car). Each slot is 12 bits to 40.95 N m, so 81.9 N m at the EMRAX at
-  most: a 1.4 g stop asks about 67. The VCU's balance uses the stack's
-  dv_brake_pressure as H: with H = B - R that is R <= k' B, the stack's own
-  ask, so it binds only when something's off.
-- Tests: `test/test_regen_rwd` (the blend, the balance for every travel, the
-  balance alone, the speed fade, the BMS, the CCL on 0x202, 590 and 596 V,
-  slip, leaving RTD) and `test_driverless` ("rwd_emrax in Driving").
+  fade on VectorNav's speed, the BMS's CCL (none if not heard for 1 s) and
+  no more than the Cascadia's own 60 A (so `vcu_motor_torque_commands`
+  says what it can deliver), the 585-595 V fade (EV.3.3.2), and the rear
+  wheels' slip.
+- **Driverless:** the stack asks the EMRAX for (s - (1 - b)) / b of the
+  brake B, s at the deceleration B gives (B / (m r)), so with the
+  hydraulics on the rest the rear's share is s; half in each of
+  `dv_regen_command`'s rear slots (the VCU adds them;
+  `vcu_motor_torque_commands` reports it halved, on every car). Each slot
+  is 12 bits to 40.95 N m, 81.9 N m at the EMRAX: more than the rule ever
+  allows. The VCU bounds it the same way, on the stack's pressure as the
+  hydraulics and VectorNav's deceleration.
+- Tests: `test/test_regen_rwd` (where regen reaches 0; light, medium and
+  hard braking, the share each time; the AN1 quiet, under 300 kPa, the BSE
+  in its deadband; the throttle at 10 %, EV.4.7.1 latched; backwards; the
+  speed fade; the CCL, 60 A, 590 and 596 V; slip; leaving RTD) and
+  `test_driverless` ("rwd_emrax in Driving": the cut, 0.7 g, backwards).
+
 
 ## Driverless (#557)
 
@@ -250,4 +305,4 @@ sequenceDiagram
 - rwd_emrax: the Cascadia's EEPROM regen torque limit and regen fade
   speed (read them; the KS6e dyno run shows it generating at a zero
   command, so lift regen may be configured there and would add to ours),
-  that it honours 0x202's charge limit, and pressure against BSE travel.
+  that it honours 0x202's charge limit, the AN1 pressure sensors' kPa scale, and 1500 N m at 10 MPa (the torque each axle's pressure gives).

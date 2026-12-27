@@ -356,6 +356,13 @@ void Car::vectornav(double north, double east, double accel_forward) {
   send(daq(), other.vn_accel);
 }
 
+void Car::brake_pressure(double front_kpa, double rear_kpa) {
+  other.brake_front.pressure_kPa = front_kpa;
+  send(daq(), other.brake_front);
+  other.brake_rear.pressure_kPa = rear_kpa;
+  send(daq(), other.brake_rear);
+}
+
 void Car::wheel_rpm(uint16_t fl, uint16_t fr, uint16_t rl, uint16_t rr) {
   other.wheel_fl.wheel_rpm = fl;
   send(daq(), other.wheel_fl);

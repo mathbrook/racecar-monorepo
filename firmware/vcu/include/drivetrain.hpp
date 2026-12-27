@@ -115,20 +115,23 @@ public:
                      uint32_t now_ms);
   // The hydraulics' front share of the brake torque (vehicle::THIS's)
   void set_brake_bias(double front) { brake_bias_front = front; }
-  // A car with regen at the rear axle only (vehicle::THIS's
-  // max_rear_brake_share, 0 for none): the rear's hydraulics and regen
-  // together at most this share of all the braking, against the hydraulics'
-  // torque now (set_hydraulic_brake)
-  void set_max_rear_brake_share(double share) { max_rear_share = share; }
-  // The hydraulic brakes' torque now, all four wheels, N m: the stack's
-  // pressure in Driverless Mode, the brake pedal's travel otherwise
-  void set_hydraulic_brake(double wheel_nm) {
-    hydraulic_nm = wheel_nm > 0 ? wheel_nm : 0; // and NaN
+  // The Cascadia regenerates (vehicle::THIS.rear_axle_regen: rwd_emrax
+  // only), its regen held against the hydraulics (set_hydraulic_brake) and
+  // the deceleration (set_motion)
+  void set_rear_axle_regen(bool on) { rear_axle_regen = on; }
+  // The hydraulic brakes' torque now on each axle, N m at the wheels: the
+  // stack's pressure in Driverless Mode, the AN1's line pressures otherwise
+  void set_hydraulic_brake(double front_nm, double rear_nm) {
+    hydraulic_front_nm = front_nm > 0 ? front_nm : 0; // and NaN
+    hydraulic_rear_nm = rear_nm > 0 ? rear_nm : 0;
   }
-  // The most regen the rear axle may add to hydraulics of wheel_nm (N m at
-  // the wheels) within max_rear_brake_share: ((s - (1 - b)) / (1 - s)) x
-  // wheel_nm, b the bias, s the share. 0 without a share
-  double rear_regen_room(double wheel_nm) const;
+  // The most regen the rear axle may add (N m at the wheels) to hydraulics
+  // of front_nm and rear_nm, decelerating at decel_ms2: the rear's share of
+  // all of it at most s = car_model::ideal_rear_share(decel) less
+  // REGEN_REAR_SHARE_MARGIN, (s (F + R) - R) / (1 - s). 0 once the
+  // hydraulics alone are at s
+  static double rear_regen_room(double front_nm, double rear_nm,
+                                double decel_ms2);
   // What the last command put on all the wheels together, N m (hub cars)
   double total_wheel_torque() const;
   // ...and on drive i's motor
@@ -196,7 +199,8 @@ private:
   // front's (motor_nm and wheel, all negative or 0)
   void balance_regen();
   double brake_bias_front = 0.65;
-  double max_rear_share = 0, hydraulic_nm = 0;
+  bool rear_axle_regen = false;
+  double hydraulic_front_nm = 0, hydraulic_rear_nm = 0;
   double vx = 0, ax = 0;
   torque_split::Mode split_mode = torque_split::Mode::LOAD;
   double front_bias = 0.45;
