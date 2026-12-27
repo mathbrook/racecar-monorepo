@@ -119,3 +119,13 @@ Not fetched (tq #520, 2026-12-26): TE customer drawings (AMPSEAL 776231/776228, 
 
 PoC network (tq #522): Murata Bias-T configuration M-3L-800-0 from murata.com/products/inductor/poc/overview/solution/gmsl (a web page, not a file). Murata's per-part pdfdownloadapi returns an HTML page to scripts; the pim.murata.com reference specifications download.
 Not fetched (tq #522, 2026-12-26): Eaton's TVA automotive supercapacitor data sheet ELX1087 (eaton.com "Access Denied" to scripts), so the hold-up cells stay generic (DESIGN.md Q26); Panasonic EEH-ZA (time-out).
+| MAX3232E-Q1.pdf | U1205 RS-232 transceiver for VN UART1 and the GSS: pin table (Table 4-1, p. 3), PW0016A example board layout p. 15 (footprint `SOP65P640X120-16N`) | TI SLLS676B, December 2024 | https://www.ti.com/lit/ds/symlink/max3232e-q1.pdf |
+| TRS3232E-Q1.pdf | considered for U1205, not used: its 2009 datasheet prints the pinout only as a figure, which the pin-table check can't read | TI SLLS964, March 2009 | https://www.ti.com/lit/ds/symlink/trs3232e-q1.pdf |
+| SN74AXC1T45-Q1.pdf | U1203/U1204, the Orin console's 1.8 V to 3.3 V translators: pin table p. 2, DIR function | TI SCES901D, January 2024 | https://www.ti.com/lit/ds/symlink/sn74axc1t45-q1.pdf |
+| Bourns_SF-1206F.pdf | F101 SF-1206F100-2, the `LV_BSPD` fuse: ratings p. 1, dimensions p. 2 (footprint `FUSC3116X70N`, IPC-7351B from the outline) | Bourns SF-1206F series | https://www.bourns.com/docs/Product-Datasheets/SF-1206F.pdf |
+| Vishay_CRCW_e3.pdf | resistor outlines for the RESC footprints (DIMENSIONS AND MASS, p. 11) | Vishay D/CRCW e3, document 20035, 14-Apr-2026 | https://www.vishay.com/docs/20035/dcrcwe3.pdf |
+| Vishay_CRCW_HP.pdf | R119 CRCW2512-HP pulse-proof 10 Ω | Vishay CRCW-HP e3, document 20043 | https://www.vishay.com/docs/20043/crcwhpe3.pdf |
+| VN-300_UM005.pdf | VN-300 Rugged pins and levels: serial 1 RS-232, serial 2 3 V TTL, SyncOut 2.4-3.0 V, supply 3.3-14 V (2.2) | VectorNav UM005 v2.43 (WHOI copy; vectornav.com serves HTML to scripts) | https://bigcreek.whoi.edu/waveglider/doc/VN-300.pdf |
+| OmniPreSense_OPS243_PB.pdf | the ground speed radar OPS243-A-CW-R2: supply, power, temperature, interfaces | OmniPreSense OPS-PB-004-D (mirror; mouser.com refuses scripts) | https://cdn.eicom.ru/media/PDF/8157508.pdf |
+| Parker_TGSS_MSG33-5005.pdf | Parker TGSS radar, considered for ground speed, not used (0.5-70 km/h) | Parker catalog MSG33-5005/US | https://cdn.shopify.com/s/files/1/0017/8749/4463/files/TGSS_740_Catalog.pdf |
+| Bourns_SRP6060FA_new.pdf | L101 SRP6060FA-220M (22 µH) for `12V_AUX` | Bourns SRP6060FA | https://www.bourns.com/docs/Product-Datasheets/SRP6060FA.pdf |

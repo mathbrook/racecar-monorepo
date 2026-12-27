@@ -46,6 +46,7 @@ reference until the Altium sheets catch up, then they go.
 - [The camera (11_GMSL2)](#the-camera-11_gmsl2)
 - [Interfaces](#interfaces)
 - [Power](#power)
+- [Ground speed](#ground-speed)
 - [Connectors](#connectors)
 - [Layout setup](#layout-setup)
 - [Bring-up and HIL tests](#bring-up-and-hil-tests)
@@ -151,6 +152,19 @@ The user (binding):
 | 2026-12-26 | Layout: 6 layers, controlled impedance (PCIe, USB, Ethernet 100 Ω differential, CSI-2, 50 Ω coax); fab rules from JLCPCB's and/or PCBWay's published capabilities at layout; starting outline from the enclosure envelope in `analysis/kmslap/chassis` (rev 2), provisional ([Layout setup](#layout-setup)) | none |
 | 2026-12-26 | Q16/Q18: the BSPD's brake sensor is a Honeywell MLH100BST06A (0-100 bar, 0.5-4.5 V ratiometric, DTM04-3P); `VTH_P` stays at 29.8 bar | sensor TBD |
 | 2026-12-26 | Q22/Q24 closed: TPD4E05U06-Q1 ESD arrays, D1003-D1006 on the switch side of T1003/T1004, D1201-D1205 at J1210, J1215-J1217 | not fitted |
+| 2026-12-26 | Q17 settled (tq #558): the BSPD island (U201, U306, `VCMP`) runs from `LV_BSPD`, taken from `LV_IN` upstream of U101's switch through F101 (SF-1206F100-2, 1 A 63 V), D105 (NRVBS3100T3G), R119 10 Ω (CRCW2512-HP) and D106 (SMBJ33A), so no U101 retry, UVLO or breaker trip power-cycles the latch; only a real GLV power cycle (the GLVMS) clears it. U101 latch-off: R120 100k across C110 (SNOSDF6 7.3.5) | `5V_BSPD`, `BSPD_SENS_5V`, `VCMP` from `LV_PROT`; U101 auto-retry every 1.5 s |
+| 2026-12-26 | EV.8.9.2a, accepted interpretation (user, tq #558): after the GLVMS opens, the hold-up may keep the MCU and CM5 domains alive (about 1 s for the unmount, 2 s at most) because that held-up domain is internal to the board, powers no GLV circuit outside it and can enable nothing; enforced in hardware (paths below) and the MCU switches it off when done (`HOLDUP_EN`) | an MCU-held cut-off switch, or no rule |
+| 2026-12-26 | Hold-up hygiene (tq #558): U208 TPS1H200A-Q1 (1.0 A) in the D202 leg and Q805/R844/D803 pulling the LTC3350's OUTFB to INTVCC, both on `HOLDUP_EN` (PC1, R220 100k pull-down): with the line low the step-up and the output ideal diode are off (LTC3350 Rev. D, OUTFB pin) and `VIN_MCU` has no hold-up leg. USB telemetry VBUS gated by "LV present" (D1206/D1207, R1212-R1214) | D202 straight from `HOLDUP_CM5`; the step-up always armed |
+| 2026-12-26 | P-10 (tq #558): `VN_UART2_RX` and `VN_SYNC_OUT` through U807 SN74LVC2G17-Q1 on `3V3_CM5` | 100R/1k straight into the CM5's GPIO |
+| 2026-12-26 | `POWER_EN` level (tq #558): `ORIN_PG` pulled up from `VIN_ORIN` (R910 15k) and divided for the MCU (R911 10k, R930 10k): 6.86 V at PGOOD (8.5 V rated), 3.43 V at PC12, so D901 stays off and `POWER_EN` is the divider's 4.69 V | 10k to `3V3_MCU`: D901 clamped `POWER_EN` near 3.85 V against a 3.75 V VIH |
+| 2026-12-26 | An MCU reset clears `SAFE_EN`: D1 BAT54H from `WDT_CLR_N` to NRST (tq #558) | only the watchdog and the power-on RC cleared U602 |
+| 2026-12-26 | P-1 eFuses (tq #558): U209 TPS1H200A-Q1 1.5 A (`LV_NET`, U206 and U1002, on `EN_NET`); U106 LM5060-Q1 + Q103, 4.1 A minimum (`LV_HU`, U806); U107 LM5060-Q1 + Q104, R127 5.62k, 8.2 A minimum (`LV_ORIN`, U902); U106/U107 always on from `3V3_MCU`, latch-off after 12 ms | module domains straight on `LV_PROT` |
+| 2026-12-26 | Orin console (tq #558): U1203/U1204 SN74AXC1T45-Q1 between the module's 1.8 V UART2 (`1V8_GMSL`) and J1217 at 3.3 V (`3V3_ORIN`); D1202's ESD now on the 3.3 V side; IF-60 is 3.3 V | 1.8 V on J1217 |
+| 2026-12-26 | Breaker (tq #558): R110 23.2k: 25.8 A nominal, 19.1-32.7 A over the OCP threshold, gain and offset spread, against 17.6 A worst case at 9 V; short-circuit trip raised to 40 mV (R121 1.82k in ISCP, 34.7-43.8 A) so it stays above the breaker | 16 A, under the 17 A worst case |
+| 2026-12-26 | VectorNav UART1 (tq #558): the VN-300 Rugged's serial 1 is RS-232 (UM005 2.2.2), so U1205 MAX3232E-Q1 on `3V3_MCU` with R1209/R1210 100R on the logic side; its bus pins carry ±8 kV IEC ESD | MCU USART2 straight to J1211 |
+| 2026-12-26 | Inverter enables at most 12 V (tq #558): U606 on `12V_AUX`, a new LMR36015-Q1 buck (U105, 100k/9.09k, 22 µH, 3 x 10 µF 50 V) from `LV_PROT`, under the DTI's 28 V | U606 on `LV_PROT`, up to 34.2 V |
+| 2026-12-26 | Sensor-LDO outputs (C216/C249, C220/C250, C317/C320) 2 x 10 µF 50 V X7R 1210; WDT_KICK 100k pull-down (R652); Y801 pin 4 to GND; every resistor on a RESC footprint (IPC-7351B N from the Vishay CRCW outlines: RESC1005X40N, RESC1608X50N, RESC3216X60N, RESC6332X70N) (tq #558) | one 10 µF 16 V 1206; WDI floating at reset; Y801-4 open; CAPC footprints |
+| 2026-12-26 | Ground speed (tq #558): OmniPreSense OPS243-A-CW-R2 24 GHz Doppler radar, RS-232, on the chassis floor near the CG looking forward and down; to the motherboard on J1209 (COCKPIT) pins 5-8, `GSS_PWR` from `12V_AUX` through U104 TPS1H200A-Q1 (0.5 A), data through U1205's second channel to the MCU's UART9 (PD14 RX, PG1 TX); `INV_EN_FR` moved to PC0, `HOLDUP_EN` on PC1 ([Ground speed](#ground-speed)) | none (VectorNav only) |
 | 2026-12-26 | Q25: the OS1's sync input through a 5 V buffer (U1202 SN74AHCT08Q-Q1, R1208 100R) as `LIDAR_SYNC_OS1`; power and ground at J1210 as drawn | 3.3 V `LIDAR_SYNC` straight to the connector |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
@@ -245,9 +259,9 @@ relay is not a safety output of the MCU's: it belongs to the BSPD alone (P-13).
 
 | ID | Rule | How it's tested |
 |---|---|---|
-| P-1 | The MCU domain's regulator takes the LV input upstream of every module domain's switch. Nothing in another domain can pull it down. | Bench: short each module domain's input to ground (current-limited supply); the MCU domain stays in regulation and the MCU keeps sending on all four buses. |
+| P-1 | The MCU domain's regulator takes the LV input upstream of every module domain's switch. Nothing in another domain can pull it down: each module domain's input has its own current-limited switch (U209 `LV_NET`, U106 `LV_HU`, U107 `LV_ORIN`), so a shorted domain trips its eFuse, not U101. | Bench: short each module domain's input to ground (current-limited supply); the MCU domain stays in regulation and the MCU keeps sending on all four buses. |
 | P-2 | The MCU domain comes up first and on its own: no enable pin, no sequencer input from any other domain. | Bench: scope LV_IN, the MCU's 3.3 V and reset, and each domain's enable at power-on, 20 times; the MCU is out of reset before any other domain is enabled. |
-| P-3 | Every module domain (network, CM5, Orin) is switched by the MCU, and off by default: its enable is pulled to off, and held off while the MCU is in reset. | Bench: hold the MCU in reset; no module domain powers up. Netlist check: each domain switch's enable has one driver, an MCU pin. |
+| P-3 | Every module domain (network, CM5, Orin) is switched by the MCU, and off by default: its enable is pulled to off, and held off while the MCU is in reset. So is the hold-up's output (`HOLDUP_EN`, R220 pull-down): with the MCU in reset the LTC3350 can't boost and `VIN_MCU` has no hold-up leg. | Bench: hold the MCU in reset; no module domain powers up. Netlist check: each domain switch's enable has one driver, an MCU pin. |
 | P-4 | Only MCU pins drive safety outputs. No net from a module, the switch or the deserializer reaches a safety output's driver. | Netlist check (scripted on the exported netlist): every safety output's driver input traces to an MCU-domain net only. |
 | P-5 | Safety outputs are safe with the MCU unpowered, in reset or with its pins floating: DV relay open, EBS de-energised, inverters disabled, steering disabled. | Bench: for each state (MCU unpowered, in reset, mid-flash), measure every safety output. |
 | P-6 | An independent watchdog (its own oscillator, not the MCU's: U601 TPS3430-Q1, [Safety outputs and the watchdog](#safety-outputs-and-the-watchdog)) removes the safety outputs if the MCU stops kicking it (`WDT_KICK`). The H723's own IWDG and WWDG reset the MCU besides. | Bench: halt the MCU in the debugger; every safety output goes safe within the watchdog's window. |
@@ -482,9 +496,9 @@ and FSAE 2027 EV.8.7.
 
 | Block | Parts | What it does |
 |---|---|---|
-| Supply | `5V_BSPD` from 02_Rails (U201 TPS7B8150-Q1, EN tied to IN) | the thresholds, pull-ups, timers, latch and relay coil: ~45 mA (relay 40 mA). The comparators and the sensors no longer load it |
-| Comparator supply | R316 100 Ω, C310 1 µF 50 V, C308/C309 | `VCMP` from `LV_PROT`: the LM2901B's inputs work only up to VCC - 2 V (SLCS142H 5.7), so a 5 V supply could not see the 4.85 V short-to-supply threshold |
-| Sensor supply | U306 TPS7B4253-Q1 from `LV_PROT`, ADJ on `5V_BSPD`, C315-C317, TP314 | `BSPD_SENS_5V` (IF-63) tracks `5V_BSPD` within ±4 mV, current-limited (≥ 301 mA) and short-to-battery proof, so a harness short can't take the BSPD's logic down with it (was a 10 Ω resistor from `5V_BSPD`) |
+| Supply | `5V_BSPD` from 02_Rails (U201 TPS7B8150-Q1 on `LV_BSPD`, EN tied to IN) | the thresholds, pull-ups, timers, latch and relay coil: ~45 mA (relay 40 mA). The comparators and the sensors no longer load it |
+| Comparator supply | R316 150 Ω, C310 10 µF 50 V, C308/C309 | `VCMP` from `LV_BSPD` (at 9 V GLV, 5 mA: ≥ 7.0 V; a 1.5 ms RC keeps a surge on `LV_BSPD` under the LM2901B's 38 V): the LM2901B's inputs work only up to VCC - 2 V (SLCS142H 5.7), so a 5 V supply could not see the 4.85 V short-to-supply threshold |
+| Sensor supply | U306 TPS7B4253-Q1 from `LV_BSPD`, ADJ on `5V_BSPD`, C315, C316, C317/C320 (2 x 10 µF 50 V), TP314 | `BSPD_SENS_5V` (IF-63) tracks `5V_BSPD` within ±4 mV, current-limited (≥ 301 mA) and short-to-battery proof, so a harness short can't take the BSPD's logic down with it (was a 10 Ω resistor from `5V_BSPD`) |
 | Inputs | R301/R304 10k series, R302/R305 100k pull-down at the connector side, C301/C302 100 nF 50 V | an open input reads 0 V; a short to LV (up to 34 V) is within the LM2901B's 36 V input rating; 1.6 kHz filter. The pull-down sits before the series resistor, so the comparator sees the sensor without a divider error |
 | Thresholds | R307/R308 16.5k/18.7k 0.1 % (`VTH_I`, 2.656 V), R309/R310 38.3k/19.6k (`VTH_P`), R313-R315 3.01k/93.1k/3.01k (`VTH_HI`, `VTH_LO`), R311/R312 49.9k/49.9k (`VMID`), 100 nF each, TP303-TP307 | ratiometric to `5V_BSPD`, which the sensors' supply tracks. Values from `design_compute_component_value` (E96) and checked with `design_describe_circuits` (ratios 0.339, 0.970, 0.030, 0.500; `VTH_I` 0.531 from the tool's 1.65k/1.87k, scaled ×10) |
 | Condition comparators | U301A current (`I_HIGH`), U301B brake (`P_HIGH`); R303/R306 2.2M hysteresis to the input node; R317/R318 10k pull-ups | open-collector outputs high while the condition holds; 0.85 A of hysteresis on the current (release 5.5 A) |
@@ -492,9 +506,22 @@ and FSAE 2027 EV.8.7.
 | Persistence timer | D301/D302 BAT54H (AND), R321 470k 1 %, C311 1 µF 50 V X7R, U301C against `VMID`, TP309 | C311 charges only while both conditions hold; either one dropping empties it through its diode. U301C pulls `PRE_N` low when `TIMER` passes 2.5 V (EV.8.7.2) |
 | Sensor-fault filter | R322 1M, C312 100 nF, U301D against `VMID`, TP310 | a window fault for 47-92 ms pulls `PRE_N` low; a connector glitch shorter than that doesn't latch the car off |
 | Latch | U303A SN74HCS74-Q1 (Schmitt inputs), D and CLK to GND; `PRE_N` from U301C/U301D (R319 pull-up), TP308, TP311 | `PRE_N` low sets Q (`BSPD_TRIP`) high and holds it. U303B unused, inputs tied to `5V_BSPD` |
-| Reset | R323 1M, C314 1 µF on `CLR_N`; D303 empties C314 when `5V_BSPD` drops; TP312 | the only reset is power-on: a GLV power cycle, which a person at the car makes (EV.8.2.3). With PRE and CLR both low the '74 holds Q high, so a sensor fault present at power-on keeps the relay open; the 70 ms the fault filter takes to settle at power-up ends long before the 0.28 s minimum clear. Was: also an external button (`BSPD_RESET`, IF-16), now dropped |
+| Reset | R323 1M, C314 1 µF on `CLR_N`; D303 empties C314 when `5V_BSPD` drops; TP312 | the only reset is power-on: a GLV power cycle, which a person at the car makes (EV.8.2.3). The island's supply `LV_BSPD` comes from `LV_IN` ahead of U101, so U101's breaker, UVLO or retry never power-cycles it (Q17). With PRE and CLR both low the '74 holds Q high, so a sensor fault present at power-on keeps the relay open; the 70 ms the fault filter takes to settle at power-up ends long before the 0.28 s minimum clear. Was: also an external button (`BSPD_RESET`, IF-16), now dropped |
 | SDC switch | Q301 NTRV4101P (P-MOSFET high side), R324 100k gate pull-up, K301 Omron G5Q-1A4 DC5 (sealed SPST-NO, 40 mA coil), D304 BAT54H flyback, TP313 | relay on only while Q is low. Its NO contact is the BSPD's part of the SDC: `SDC_BSPD_IN` (pin 2) to `SDC_BSPD_OUT` (pin 3), normally open (EV.8.1.4). No `5V_BSPD`, no coil current: open. Coil and contacts are isolated (4 kV), so nothing feeds the SDC (EV.8.1.5) |
 | State lines | U304/U305 SN74LVC2G17-Q1 on `3V3_MCU` | `BSPD_FAULT` (Q), `BSPD_SENSOR_OK` (`SOK_RAW`), `BSPD_CURRENT_HIGH`, `BSPD_BRAKE_HIGH` to 04_MCU. Schmitt inputs take the comparators' slow edges; 5.5 V-tolerant inputs and Ioff (±10 µA), so an unpowered MCU domain neither loads nor back-powers the BSPD (P-10, P-13). Were 74LVC3G34/1G34, whose 10 ns/V input-edge limit the open-collector edges break |
+
+**The island's supply, `LV_BSPD` (01_Power_Input, tq #558).** `LV_IN` → F101 SF-1206F100-2
+(1 A, 63 VDC, 0.132 Ω, melting I²t 0.034 A²s) → D105 NRVBS3100T3G (reverse block, and the -46 V
+side of the input TVS) → R119 10 Ω CRCW2512-HP (pulse proof) → `LV_BSPD`, clamped by D106
+SMBJ33A (VBR 36.7-40.6 V, so it never conducts at 32 V even at -40 °C) with C117 10 µF 50 V
+and TP107. Load about 80 mA (U201 45 mA, U306 and its sensors 30 mA, `VCMP` up to 5 mA): at
+the 9 V minimum `LV_BSPD` is ≥ 7.75 V. Surge: the input TVS holds `LV_IN` at 65.5 V, so R119
+passes (65.5 - 36.7) / 10 = 2.9 A into D106, which then sits at 43.4 V at most (40.6 V plus
+2.9 / 11.3 of its 12.7 V slope), under U201's and U306's 45 V; R316/C310 (1.5 ms) keep `VCMP`
+under the LM2901B's 38 V for a millisecond-long pulse on a 32 V supply (37.8 V; a 12 V GLV
+leaves 20 V of margin). The 2.9 A for about 1 ms is 0.008 A²s, under F101's 0.034. F101
+opens only if D106 or the island fails short. Every part of the island now sits behind
+`LV_IN` alone: the GLVMS is its only off switch.
 
 The sensors (off the board):
 
@@ -700,11 +727,12 @@ SEH and SEL are shared (PG5-PG7, 100 Ω each) and select the channel; the four F
 are wired together with a 10k pull-up (`HS_FAULT`, PG8, 1k). The DTI F-SiC's digital
 inputs take ≤ 28 V, low ≤ 1 V, high ≥ 2 V (`F-SIC-A_inverter_Specification_V1.4`,
 Table 1), so a GLV-level enable from a high side fits them; the inverter's own LV input is
-8-20 V, so the car's GLV is a 12 V system and the enable never exceeds 28 V.
+8-20 V, so the car's GLV is a 12 V system; the board takes 9-32 V, so U606 runs from `12V_AUX` (U105,
+12.0 V; in dropout about 8.4 V at the 9 V minimum) and the enables never exceed 12 V (tq #558).
 
 | Device | Supply | Channels (connector net) | Load (assumed until the harness is fixed) | RCL, limit | Dissipation at 85 °C ambient |
 |---|---|---|---|---|---|
-| U606 | `LV_PROT` | `INV_EN_FL/FR/RL/RR_EXT`, each with a 47k pull-down (R636-R639) and a TP | inverter enable inputs, mA (DTI: ≥ 2 V high) | 4.02k: 0.50 A (0.40-0.60) | negligible; a shorted enable cycles in current limit and thermal shutdown |
+| U606 | `12V_AUX` | `INV_EN_FL/FR/RL/RR_EXT`, each with a 47k pull-down (R636-R639) and a TP | inverter enable inputs, mA (DTI: ≥ 2 V high) | 4.02k: 0.50 A (0.40-0.60) | negligible; a shorted enable cycles in current limit and thermal shutdown |
 | U607 | `ACT_PWR` | `EBS_VALVE_1/2_EXT`, `STEER_EN_EXT` (47k pull-down), ch 4 unused | EBS solenoid valves ≤ 1.5 A each (Q9), steering enable mA | 806 Ω: 2.48 A (2.11-2.85) | 2 x 1.5² x 0.28 = 1.26 W, RθJA 32.7 °C/W: Tj 126 °C |
 | U608 | `LV_PROT` | `DV_RELAY_COIL_EXT`, `RTD_BUZZER_EXT`, `DV_ALERT_SOUND_EXT`, ch 4 unused | relay coil ~0.2 A, buzzer ≤ 0.5 A, alert sounder ≤ 1 A | 1.33k: 1.50 A (1.28-1.73) | (0.2² + 0.5² + 1²) x 0.28 = 0.36 W: Tj 97 °C |
 | U609 | `LV_PROT` | `ASSI_YELLOW_EXT`, `ASSI_BLUE_EXT`, ch 3-4 unused | three DSSI lamps per colour, ≤ 1.5 A per colour (one colour at a time) | 806 Ω: 2.48 A | 1.5² x 0.28 = 0.63 W (1.26 W both on): Tj 106 °C (126 °C) |
@@ -1049,10 +1077,12 @@ INV and DAQ depending on the harness.
 
 | ID | Name | Type | Dir | Domain | Group | Source |
 |---|---|---|---|---|---|---|
-| IF-52 | `VN_UART1_TX/RX` | UART, 3.3 V (USART2) | bidir | MCU | SENSORS | R-22 (ground speed for regen and TC) |
+| IF-52 | `VN_RS232_TX/RX` (MCU side `VN_UART1_TX/RX`) | RS-232 (the VN-300 Rugged's serial 1, UM005 2.2.2) through U1205 MAX3232E-Q1, USART2 | bidir | MCU | SENSORS | R-22 (ground speed for regen and TC) |
 | IF-53 | `VN_UART2` | UART, 3.3 V (or SPI) | bidir | CM5 | SENSORS | `vectornav.nix` `uart`; R-29 |
 | IF-54 | `VN_SYNC_OUT` | the VN's time pulse | in | CM5 | SENSORS | `car-computer.nix` `clockFromVectornav` (Q5) |
 | IF-55 | `VN_PWR` | power out, eFuse | out | MCU | SENSORS | R-29 |
+| IF-69 | `GSS_PWR` | power out, 12 V, 0.5 A (U104) | out | MCU | COCKPIT (J1209-6) | **new**: R-22, ground speed |
+| IF-70 | `GSS_RS232_TX/RX` | RS-232, U1205 channel 2 to the MCU's UART9 (PG1 TX, PD14 RX); return J1209-5 | bidir | MCU | COCKPIT (J1209-7, -8) | **new**: R-22, the OPS243-A-CW-R2 |
 
 ### USB and debug
 
@@ -1062,11 +1092,11 @@ INV and DAQ depending on the harness.
 | IF-57 | `USB_CM5_BOOT` | USB 2.0 device (rpiboot) | bidir | CM5 | DEBUG | R-36 |
 | IF-58 | `USB_ORIN_RECOVERY` | USB 2.0 device, with the recovery strap | bidir | Orin | DEBUG | R-36; `software/os` (jetpack-nixos flashing) |
 | IF-59 | `UART_CM5_CONSOLE` | UART 3.3 V | bidir | CM5 | DEBUG | R-36 |
-| IF-60 | `UART_ORIN_CONSOLE` | UART 3.3 V | bidir | Orin | DEBUG | R-36 |
+| IF-60 | `UART_ORIN_CONSOLE` | UART 3.3 V at J1217 (`ORIN_CON_TX/RX_3V3`), shifted from the module's 1.8 V by U1203/U1204 | bidir | Orin | DEBUG | R-36 |
 | IF-61 | `SWD_MCU` | J4, a 10-pin 1.27 mm Cortex debug header: SWDIO, SWCLK, SWO, NRST, VTref; J5, the BOOT0 jumper | bidir | MCU | DEBUG | R-36; on the MCU sheet |
 | IF-65 | `MCU_CONSOLE_TX/RX` | UART 3.3 V (USART3) | bidir | MCU | DEBUG | R-36 |
 
-68 interfaces (two of them, IF-66 and IF-67, off the board). On the board, not at a
+70 interfaces (two of them, IF-66 and IF-67, off the board). On the board, not at a
 connector: the module links (CM5 and Orin to the switch, the CM5's SPI to the MCU, the MCU's
 power/reset/heartbeat lines to each module, the deserializer's CSI-2 into the Orin), the IMU
 and the DAQ controller on the MCU's SPI, the BSPD's state lines, the NVMe slots.
@@ -1104,9 +1134,20 @@ since this input goes to 32 V):
   is clamped at **34.2 V** on `LV_PROT` (107k/1.91k, 0.6 V) for the circuit-breaker time and
   then cut; every part downstream is rated 36 V (LM61460-Q1, 42 V tolerant) or more. UVLO
   from `LV_IN`, 107k/7.87k: off below **8.0 V**. Current: R101 1 mΩ (WSL2512), RSET 49.9 Ω;
-  the short-circuit comparator's 20 mV is **20 A**; RILIM 37.4k sets the circuit breaker at
-  **16 A** (12·RSET/(ILIM·RSNS)), C110 68 nF gives it **1 ms** (1.2·C/82.3 µA). That's above
-  the board's 12.7 A peak at 9 V (Orin at 25 W). Inrush: C102 47 nF on Q101's gate with the
+  the short-circuit comparator's 20 mV is **20 A**; RILIM 23.2k (R110, tq #558) sets the circuit breaker at
+  **25.8 A** (12·RSET/(ILIM·RSNS)); over the OCP comparator's 1.08-1.32 V, the 82-97 gain and
+  ±2.1 mV offset that is **19.1-32.7 A**, against the **17.6 A** worst case at 9 V (128 W /
+  9 V = 14.2 A, the `LV_PROT` high-side loads 3.2 A, the GSS 0.2 A). The short-circuit
+  comparator gets R121 1.82k in ISCP (Eq. 6): 20 mV + 1.82k x 11 µA = **40 A** (34.7-43.8 A),
+  above the breaker's maximum. **Latch-off** (SNOSDF6 7.3.5): R120 100k across C110 68 nF;
+  the breaker still trips in 1.0-1.7 ms (85 µA into 100k ∥ 68 nF to 1.2 V), and the retry
+  current (2.97 µA x 100k = 0.3 V) can no longer reach V(TMR_FLT), so Q101 stays off until
+  VS is power-cycled (the GLVMS) or EN toggles. Side effect (Q27): the over-voltage clamp's
+  timer (4.5-6.6 µA x 100k = 0.45-0.66 V) no longer reaches V(TMR_OC), so a sustained input
+  above 34.2 V is clamped by Q101 for as long as it lasts instead of being cut after the
+  timer. At 17.6 A Q101 and Q102 each dissipate 1.9 W (6.2 mΩ) to 2.9 W (9.3 mΩ hot): Tj ≤
+  150 °C at 85 °C ambient needs RθJA ≤ 22 °C/W, so each gets a 2 oz pour with thermal vias at
+  layout. The `LV_IN` contacts carry 8.8 A each of 13 A at 17.6 A. Inrush: C102 47 nF on Q101's gate with the
   55 µA HGATE source ramps `LV_PROT` at about 1.2 V/ms (about 0.2 A into the rails' input
   capacitance). C109 1 µF on CAP, C108 1 µF on VS through 10 Ω. Thermal: Q101 and Q102 each
   dissipate 1.0 W at 12.7 A (6.2 mΩ) and need copper; Q101's SOA during a long clamp is the
@@ -1142,10 +1183,14 @@ are the design maxima; thermals at 85 °C ambient.
 |---|---|---|---|---|---|---|
 | input | `LV_PROT` | `LV_IN` | LM74930-Q1, 2 x NVMFS6H836NL | every domain, the BSPD | 9-32 V, clamped at 34.2 V, breaker 16 A; `LV_SENSE`, `LV_FAULT` ([The LV input](#the-lv-input)) | 01 |
 | actuators | `ACT_PWR` | `ACT_IN` (GLVMS, DSMS, RES and EBS relays in the harness) | SMBJ36A, NRVBS3100T3G | EBS valves and `STEER_EN` (U607 TPS4H160B-Q1, 06), steering actuator supply | DT.2.1; never joins `LV_PROT` | 01 |
-| BSPD | `5V_BSPD` | `LV_PROT` | TPS7B8150-Q1 (HVSSOP-8) | the BSPD's thresholds, timers, latch, relay coil | EN tied to IN, no enable from anything (P-13); ~45 mA (relay 40 mA; the comparators and sensors moved to `LV_PROT`): 1.2 W at 32 V; thermal shutdown opens the relay (fail-safe); a 24 V GLV needs a pre-regulator | 02 |
-| BSPD | `BSPD_SENS_5V` | `LV_PROT`, tracking `5V_BSPD` | TPS7B4253-Q1 (U306) | the current sensor, the BSPD brake sensor (IF-63) | ±4 mV tracking (ratiometric with the thresholds), current-limited, short-to-battery proof; ~30 mA | 03 |
-| BSPD | `VCMP` | `LV_PROT` via 100 Ω | | the BSPD's two LM2901B | inputs valid to VCC - 2 V, so the 4.85 V window needs more than 5 V | 03 |
-| MCU | `VIN_MCU` | `LV_PROT` OR `HOLDUP_CM5` | 2 x NRVBS3100T3G | `5V_MCU`'s buck | before any domain switch (P-1); the hold-up leg keeps the MCU up after an LV loss | 02 |
+| BSPD | `LV_BSPD` | `LV_IN` | F101 1 A, D105, R119 10 Ω, D106 SMBJ33A | U201, U306, `VCMP` | ahead of U101, so only the GLVMS power-cycles the island (Q17); ≥ 7.75 V at 9 V GLV, ≤ 43.4 V in a surge | 01 |
+| BSPD | `5V_BSPD` | `LV_BSPD` | TPS7B8150-Q1 (HVSSOP-8) | the BSPD's thresholds, timers, latch, relay coil | EN tied to IN, no enable from anything (P-13); ~45 mA (relay 40 mA; the comparators and sensors moved to `LV_PROT`): 1.2 W at 32 V; thermal shutdown opens the relay (fail-safe); a 24 V GLV needs a pre-regulator | 02 |
+| BSPD | `BSPD_SENS_5V` | `LV_BSPD`, tracking `5V_BSPD` | TPS7B4253-Q1 (U306) | the current sensor, the BSPD brake sensor (IF-63) | ±4 mV tracking (ratiometric with the thresholds), current-limited, short-to-battery proof; ~30 mA | 03 |
+| BSPD | `VCMP` | `LV_BSPD` via 150 Ω, 10 µF | | the BSPD's two LM2901B | inputs valid to VCC - 2 V, so the 4.85 V window needs more than 5 V | 03 |
+| MCU | `VIN_MCU` | `LV_PROT` OR `HOLDUP_MCU` | 2 x NRVBS3100T3G | `5V_MCU`'s buck | before any domain switch (P-1); the hold-up leg keeps the MCU up after an LV loss | 02 |
+| MCU | `HOLDUP_MCU` | `HOLDUP_CM5` | TPS1H200A-Q1 (U208), 1.0 A (R219 2.0k) | D202 | on only while the MCU holds `HOLDUP_EN` (PC1, R220 100k pull-down) | 02 |
+| MCU | `12V_AUX` | `LV_PROT` | LMR36015-Q1 (U105), 400 kHz, 22 µH (SRP6060FA-220M), 100k/9.09k, 3 x 10 µF 50 V | U606 (inverter enables), `GSS_PWR` | 12.0 V, in dropout below about 12.5 V in; TI's 12 V row (SNVSAY8D Table 3) with 22 µH for its 27 µH: 0.89 A ripple at 34.2 V | 01 |
+| MCU | `GSS_PWR` | `12V_AUX` | TPS1H200A-Q1 (U104), 0.5 A (R123 4.02k) | the ground speed sensor (IF-69) | on by default (IN pulled to `3V3_MCU`), DIAG_EN low | 01 |
 | MCU | `5V_MCU` | `VIN_MCU` | LMR36015-Q1, 400 kHz, 15 µH (SRP6060FA), 3 x 22 µF | `3V3_MCU`, CAN transceivers' 5 V, the watchdog, the sensor LDOs' reference | 1.5 A; EN tied to VIN (P-2); ~0.8 A used | 02 |
 | MCU | `3V3_MCU` | `5V_MCU` | TLV767-Q1 (TLV76733, WSON-8) | the MCU, the IMU, the transceivers' I/O, the BSPD's state buffers, pull-ups | 1 A; 0.5 A: 0.85 W, Tj 129 °C | 02 |
 | MCU | `VDDA` | `3V3_MCU` via a ferrite | | the MCU's analog supply | | 04 |
@@ -1155,17 +1200,20 @@ are the design maxima; thermals at 85 °C ambient.
 | MCU | `FRONT_PWR` | `LV_PROT` | TPS1H200A-Q1, limit 1.0 A (2.0k) | the front node (IF-64) | on by default (`EN_FRONT` pulled up), FAULT to `PG_FRONT` | 01 |
 | MCU | `VN_PWR` | `LV_PROT` | TPS1H200A-Q1, limit 0.5 A (4.02k) | the VectorNav (IF-55) | on by default (`EN_VN` pulled up) | 01 |
 | MCU | `DAQ_VSUP` | `LV_PROT` | TPS7B4253-Q1 (U705) tracking 5 x `5V_MCU` | the TCAN4550's VSUP (DAQ bus) | 25.1 V, under its 30 V limit at the 34.2 V clamp; dropout below that; 180 mA worst case ([The CAN buses](#the-can-buses)) | 07 |
-| MCU | `HS_LV` | `LV_PROT` via high sides | TPS4H160B-Q1 U606, U608, U609 | inverter enables, DV relay coil, buzzer, alert, DSSI | pass-through loads, not board power; the EBS valves and `STEER_EN` are on `ACT_PWR` (U607) | 06 |
-| network | `3V3_NET` | `LV_PROT` | LMR36015-Q1, 400 kHz, 10 µH, 4 x 22 µF | the switch, the PHYs | 1.5 A; `EN_NET` (100k pull-down, P-3), PG to `PG_NET` | 02 |
-| network | `1V2_NET` | `LV_PROT` | LMR36015-Q1 (U1002), 400 kHz, 10 µH, 4 x 22 µF, 100k/499k | the switch's core (DVDDL, AVDDL, VDDLS) | 1.23 A at full load (Table 6-1); EN `PG_NET`, PGOOD holds the switch's `RESET_N` | 10 |
+| MCU | `HS_LV` | `LV_PROT` (U608, U609), `12V_AUX` (U606) via high sides | TPS4H160B-Q1 U606, U608, U609 | inverter enables, DV relay coil, buzzer, alert, DSSI | pass-through loads, not board power; the EBS valves and `STEER_EN` are on `ACT_PWR` (U607) | 06 |
+| network | `LV_NET` | `LV_PROT` | TPS1H200A-Q1 (U209), 1.5 A (R218 1.33k), IN on `EN_NET` | U206, U1002 | P-1 eFuse: a short in the network domain current-limits here instead of tripping U101 | 02 |
+| network | `3V3_NET` | `LV_NET` | LMR36015-Q1, 400 kHz, 10 µH, 4 x 22 µF | the switch, the PHYs | 1.5 A; `EN_NET` (100k pull-down, P-3), PG to `PG_NET` | 02 |
+| network | `1V2_NET` | `LV_NET` | LMR36015-Q1 (U1002), 400 kHz, 10 µH, 4 x 22 µF, 100k/499k | the switch's core (DVDDL, AVDDL, VDDLS) | 1.23 A at full load (Table 6-1); EN `PG_NET`, PGOOD holds the switch's `RESET_N` | 10 |
 | network | `2V5_NET` | `3V3_NET` | TLV76701 (U1003), 21.5k/10.0k | the PHYs (AVDDH, VDDHS) | 0.35 A, 0.28 W | 10 |
 | network | `LIDAR_PWR` | `LV_PROT` | LM5060-Q1 (U1004) + NVMFS6H836NL (Q1001) | the OS1 (IF-47) | 3 A at 9.5 V; trip 4.1 A min, latch-off; `EN_LIDAR`, `PG_LIDAR` on the MCU | 10 |
-| CM5 | `HOLDUP_CM5` | `LV_PROT` | hold-up controller, 2 x 60 F | `5V_CM5`'s buck, `3V3_NVME_CM5`'s buck, `CM5_DAQ_VSUP`, `VIN_MCU` | Q13: LTC3350 (U806), 2 x 60 F (Eaton TVA1840) to 5.0 V, charger input 0.74 A, backup 7.0 V below 8.59 V for 11.8 s at 22 W (the MCU cuts it at 2 s) ([The CM5's hold-up](#the-cm5s-hold-up-q13)) | 08 |
+| CM5 | `LV_HU` | `LV_PROT` | LM5060-Q1 (U106) + NVMFS6H836NL (Q103), R126 3.32k: 4.1 A minimum, 12 ms latch-off; EN/UVLO on `3V3_MCU` | U806 (VIN, Q801, R827, C836) | P-1 eFuse; the LTC3350's own input limit covers only its charger | 01 |
+| CM5 | `HOLDUP_CM5` | `LV_HU` | hold-up controller, 2 x 60 F | `5V_CM5`'s buck, `3V3_NVME_CM5`'s buck, `CM5_DAQ_VSUP`, `VIN_MCU` | Q13: LTC3350 (U806), 2 x 60 F (Eaton TVA1840) to 5.0 V, charger input 0.74 A, backup 7.0 V below 8.59 V for 11.8 s at 22 W (the MCU cuts it at 2 s) ([The CM5's hold-up](#the-cm5s-hold-up-q13)) | 08 |
 | CM5 | `5V_CM5` | `HOLDUP_CM5` | LM61460-Q1, 400 kHz, 4.7 µH (SRP1265A), 6 x 22 µF | the CM5, its USB VBUS | 6 A; `EN_CM5` (100k pull-down), PGOOD to `PG_CM5`; 3.4 A peak | 02 |
 | CM5 | `3V3_NVME_CM5` | `HOLDUP_CM5` | LM61460-Q1 (U802), 400 kHz, 4.7 µH, 6 x 22 µF, 100k/43.2k | the logger's NVMe (J801) | `EN` from the CM5's `PCIE_PWR_EN` (100k pull-down); on the hold-up bus so the NVMe outlives an LV loss | 08 |
 | CM5 | `3V3_CM5` | the CM5 | CM5's own regulator (600 mA) | the TCAN4550's VIO, U805, pull-ups, `GPIO_VREF` | rises after `PMIC_Enable` | 08 |
 | CM5 | `CM5_DAQ_VSUP` | `HOLDUP_CM5` | TPS7B4253-Q1 (U804) tracking 5 x `5V_CM5` | the CM5's TCAN4550 VSUP | 25.1 V, as U705 on 07; 0 V with the CM5 domain off | 08 |
-| Orin | `VIN_ORIN` | `LV_PROT` | LM5176-Q1 (U902) 4-switch buck-boost to 12 V, 6 A, 4 x NVMFS6H836NL ([The Orin domain](#the-orin-domain-09_orin)) | the Orin NX module (5-20 V input), `3V3_ORIN`, `5V_ORIN`, the GMSL2 rails | `EN_ORIN` (10k, 100k pull-down), PGOOD to `PG_ORIN` (10k to `3V3_MCU`, 1k series) | 09 |
+| Orin | `LV_ORIN` | `LV_PROT` | LM5060-Q1 (U107) + NVMFS6H836NL (Q104), R127 5.62k: 90 mV ±14 mV over 6.2-9.3 mΩ, 8.2 A minimum (16.8 A cold), 12 ms latch-off; EN/UVLO on `3V3_MCU` | U902 | P-1 eFuse; 6.8 A at 9 V in | 01 |
+| Orin | `VIN_ORIN` | `LV_ORIN` | LM5176-Q1 (U902) 4-switch buck-boost to 12 V, 6 A, 4 x NVMFS6H836NL ([The Orin domain](#the-orin-domain-09_orin)) | the Orin NX module (5-20 V input), `3V3_ORIN`, `5V_ORIN`, the GMSL2 rails | `EN_ORIN` (10k, 100k pull-down), PGOOD (`ORIN_PG`) pulled up from `VIN_ORIN` (R910 15k), to `PG_ORIN` through R911 10k / R930 10k: 6.86 V and 3.43 V | 09 |
 | Orin | `3V3_ORIN` | `VIN_ORIN` | LM61460-Q1 (U903), 400 kHz, 4.7 µH, 6 x 22 µF | the Orin's NVMe (J902), the CAN transceiver's VIO | on when the module releases `SYS_RESET*` (DS-10712 2.6.1); also replaces `3V3_NVME_ORIN` | 09 |
 | Orin | `5V_ORIN` | `VIN_ORIN` | TPS7B8150-Q1 (U904) | U905's VCC, the `SLEEP/WAKE*` pull-up | ~75 mA: 0.5 W at 12 V, Tj +32 °C | 09 |
 | Orin | `1V8_GMSL` | `3V3_ORIN` | TLV76701 (U1105), 12.4k/10.0k (1.79 V) | the deserializer's VDD18 | 190 mA max, 0.29 W; the module's I/O needs no 1.8 V rail, `1V8_ORIN` dropped | 11 |
@@ -1229,6 +1277,47 @@ at 5 V through its buck, 4.4 W), **PBACKUP = 22 W**, step-up efficiency η = 0.9
 | Capacitance test | RTST ≥ 121 Ω; CSTACK = RT / RTST x 336 µF x meas_cap (ctl_cap_scale = 0, large stacks) | R830 121R: 107k / 121 x 336 µF = 0.297 F per LSB, so 30 F reads about 101 (21 F at end of life, 71); leave ctl_cap_scale at 0. ESR test fails above 1024 x RSNSC = 4.1 Ω, far over 26 mΩ |
 | Status | PFO, CAPGD, SMBALERT open drain; I2C | to the CM5: `HU_PFO_N` GPIO22, `HU_CAPGD` GPIO23, `HU_SMBALERT_N` GPIO27 (10k each to `3V3_CM5`), I2C on GPIO3/GPIO2 (4.7k): the logger sees the power fail at once and reads capacitance and ESR. The MCU still sees the LV loss on `LV_SENSE` and `LV_FAULT` |
 
+**GLVMS off: EV.8.9.2a (accepted interpretation, user, tq #558).** EV.8.9.2a asks the GLVMS
+to remove power from all GLV circuits. With the GLVMS open the LTC3350 boosts `HOLDUP_CM5`
+and, through U208 and D202, `VIN_MCU`, for the unmount (about 1 s; the MCU stops it at 2 s).
+The user's decision: this is acceptable because the held-up part is inside the board, powers
+no GLV circuit outside it and enables nothing. Scrutineers may test it; the bench test to show
+them: run the board on a GLV supply through a switch, with the four inverter enables, the DV
+relay coil, the EBS valves, the DSSI, the buzzer, the low sides, `FRONT_PWR`, `VN_PWR`,
+`LIDAR_PWR`, `GSS_PWR`, the USB VBUS, `POC_CAM0/1` and both SDC contacts on loads or meters;
+open the switch and show every one at 0 V (or open) within 10 ms while the CM5 finishes its
+unmount, then the board's own rails fall within 2 s.
+
+Paths checked, from the held-up rails (`HOLDUP_CM5`, `HOLDUP_MCU`, `VIN_MCU`, `5V_MCU`,
+`3V3_MCU`, `5V_CM5`, `3V3_CM5`) outward:
+
+| Path | Why nothing is powered |
+|---|---|
+| `HOLDUP_CM5` to `LV_HU`/`LV_PROT` | Q801 is the LTC3350's input ideal diode (fast-off 30 mV, and off at PFI) |
+| `VIN_MCU` to `LV_PROT` | D201 reverse-biased |
+| `LV_PROT` to `LV_IN`, `ACT_PWR` | U101's Q102 (ideal diode) and D104 block; nothing feeds `LV_PROT` |
+| BSPD island | fed only from `LV_IN` (`LV_BSPD`); its state buffers are Ioff, inputs only |
+| Safety outputs, DV relay coil, EBS, INV_EN, DSSI, buzzer, alert | the high sides' VS is `LV_PROT`, `12V_AUX` or `ACT_PWR`, all dead; the AHCT08 gates can drive IN pins but no supply is behind the switches |
+| Low sides Q601/Q602 | their loads' supply is the harness GLV, dead |
+| `FRONT_PWR`, `VN_PWR`, `GSS_PWR`, `LIDAR_PWR`, `POC_CAM0/1` | their switches' supplies (`LV_PROT`, `12V_AUX`, `VIN_ORIN`) are dead |
+| Network and Orin domains | `LV_NET`, `LV_ORIN` behind `LV_PROT`; MCU lines reach them only through Ioff buffers or FET gates |
+| USB telemetry VBUS (U1201 on `5V_CM5`) | IN gated by D1206/D1207 with "LV present" (`LV_PROT` 22k/10k): VBUS off at LV loss whatever the CM5 does |
+| CAN | U704's VSUP is `DAQ_VSUP` (dead): unpowered, its bus pins are high impedance. U701-U703 stay powered: the MCU sets `CAN_STB` on LV loss (standby: receive only, bus biased to ground, SLLSFJ3D). U803 on `CM5_DAQ_VSUP` stays up until `EN_CM5` drops; the CM5 puts it in standby on `HU_PFO_N`. Dominant bits into unpowered ISO 11898-2 nodes can't power them |
+| VN UART2 to the VN (CM5 TX) | 100R; the VN's UART2 is a 3 V TTL input, 0.33 mA at most into its ESD with the VN off: cannot run a 250 mA unit (residual, firmware drives TX low on `HU_PFO_N`) |
+| VN UART1, GSS (U1205) | RS-232 receivers are 3-7 kΩ to ground: no back-power |
+| `LIDAR_SYNC_OS1` (U1202 on `5V_CM5`) | a 1 Hz signal into the OS1's opto, which enables nothing; the CM5 stops it on `HU_PFO_N` |
+| SDC | K301's coil is on `5V_BSPD` (island, dead); the DV relay coil is on U608 (`LV_PROT`, dead): nothing re-closes the SDC |
+
+**Clean shutdown (hygiene, not the compliance argument).** The MCU asserts `HOLDUP_EN` (PC1)
+after its self-test. On LV loss (`LV_SENSE`, `LV_FAULT`) it sets `CAN_STB`, drops every
+output, asks the CM5 to shut down, and when the CM5 reports the unmount, or after 2 s, drops
+`EN_CM5` and then `HOLDUP_EN`. `HOLDUP_EN` low turns U208 off (no hold-up leg into
+`VIN_MCU`) and, through Q805/R844/D803, pulls OUTFB to INTVCC (`HU_DRVCC`): the LTC3350's
+step-up stops and its output ideal diode turns off above 1.3 V on OUTFB (Rev. D, pin 7 and
+"Ideal Diodes"), so `HOLDUP_CM5` falls to the stack less Q804's body diode with every load's
+enable off; the MCU dies and stays off (its pin, pulled down by R220, keeps both off). D803 is
+a 1N4148WQ: its leakage into OUTFB's 75 kΩ moves the backup VOUT by under 3 %.
+
 ### Sequencing
 
 1. LV arrives. The BSPD's LDO and the MCU domain's buck start on their own (no enable input,
@@ -1245,9 +1334,10 @@ at 5 V through its buck, 4.4 W), **PBACKUP = 22 W**, step-up efficiency η = 0.9
    once its rail is good.
 5. Each module starts its heartbeat. The MCU hands control to a module's requests only by
    the existing rules (500 ms healthy, a lift: `pi-supervisor.md`).
-6. Power-down (LV switched off, or the MCU deciding): the MCU asks each module to shut down
+6. Power-down (LV switched off, or the MCU deciding): the MCU sets `CAN_STB`, asks each module to shut down
    (the CM5's and the Orin's shutdown request pins), waits a bounded time, then cuts the
-   domains. On a sudden LV loss the CM5 runs from its hold-up for that time.
+   domains. On a sudden LV loss the CM5 runs from its hold-up for that time, then the MCU drops
+   `HOLDUP_EN` and turns itself off (EV.8.9.2a above).
 
 ### Power budget
 
@@ -1285,6 +1375,32 @@ sequences it first (step 4).
 Against what the car has: the ACU's GLV current signal tops out at 8.25 A, below this
 board's peak at 12 V. The LV battery's capacity and the GLV fuse need checking
 ([Q12](#open-questions)).
+
+## Ground speed
+
+A 4WD car on hub motors has no free-rolling wheel, so true ground speed needs a sensor of its
+own (R-22: the MCU's regen floor; traction control). Chosen (tq #558): **OmniPreSense
+OPS243-A-CW-R2**, a 24 GHz Doppler radar with its processing on board, RS-232 out
+(product brief OPS-PB-004-D: 5-24 V on rev C units, 1.7 W, -40 to +85 °C, 75 x 90 x 12 mm,
+15 g, 20° x 24° beam, speed reporting to 348 mph, direction in/out).
+
+| Option | Why not |
+|---|---|
+| Parker TGSS (0740051ECD), agricultural radar, frequency out | 0.5-70 km/h (MSG33-5005): an FS car is past 70 km/h in acceleration and on straights |
+| PAS dual-beam radar | 1.8 kg, 457-1524 mm above the ground: neither fits a car with 30-50 mm of ground clearance |
+| PMW3901 flow sensor + ToF | 7.4 rad/s maximum: 0.7 m/s at 100 mm height, 30 m/s needs 300 rad/s |
+| Kistler Correvit class optical | slip angle too, but over ten times the cost |
+
+Slip angle is not from one Doppler beam; the VN-300's dual-antenna heading and velocity give
+it, and the radar gives a speed that doesn't depend on GNSS. Mounting: on the chassis floor
+near the CG, looking forward and down at about 45° (speed = reported / cos 45°, calibrated
+against the VN on a straight), clear of the tyres' spray. Data path: straight to the
+motherboard (the MCU needs it itself, R-22; the front node isn't designed yet), on the
+COCKPIT connector J1209: pin 6 `GSS_PWR` (`12V_AUX` through U104, 0.5 A), pin 7
+`GSS_RS232_TX`, pin 8 `GSS_RS232_RX`, pin 5 ground; U1205's second channel to the MCU's
+UART9 (PD14 RX, PG1 TX). Those pins came from moving `INV_EN_FR` (PD14) to PC0; `HOLDUP_EN`
+took PC1, so PB0, PC4, PC14 and PC15 are spare. Firmware: set the radar's units and report
+rate once, then read speed frames; a missing frame for 100 ms marks the speed invalid.
 
 ## Connectors
 
@@ -1325,7 +1441,7 @@ recovery port, each a sink (CC1/CC2 5.1k to GND), VBUS unused (both modules are
 self-powered; DG-10931 3.2 needs no VBUS for recovery), bench only behind a cap. **Consoles**:
 J1217, a second FTSH-105 (the SWD header's part): the three UARTs, `CM5_NRPIBOOT` and
 `ORIN_FORCE_RECOVERY_N` (the bench adapter's buttons pull them to GND). The Orin's UART is
-1.8 V. J4 (SWD) and J5 (BOOT0) stay on 04_MCU.
+1.8 V on the module and 3.3 V at J1217 (U1203/U1204, tq #558). J4 (SWD) and J5 (BOOT0) stay on 04_MCU.
 
 **Telemetry USB power**: U1201 TPS1H200A-Q1 from `5V_CM5`, on by the CM5's `VBUS_EN`
 (`USB_TELEMETRY_VBUS_EN`, VIH 1.8 V), current limit R1205 4.02k (0.5 A, the part's ICL
@@ -1356,7 +1472,8 @@ the board drives the DV relay's coil (J1205-10).
 | `STEER_EN_EXT` | 2.85 A limit (U607) | 7.5 A | 2.6x |
 | `FRONT_PWR` | 1.0 A limit | 7.5 A | 7.5x |
 | `DV_RELAY_COIL_EXT`, `RTD_BUZZER_EXT`, `DV_ALERT_SOUND_EXT` | 0.2 / 0.5 / 1 A, 1.73 A limit (U608) | 7.5 A | 4.3x on the limit |
-| `INV_EN_*_EXT` | mA, 0.6 A limit | 7.5 A | 12x |
+| `INV_EN_*_EXT` | mA, 0.6 A limit (≤ 12 V, `12V_AUX`) | 7.5 A | 12x |
+| `GSS_PWR` | 0.14 A, 0.5 A limit (U104) | 7.5 A | 15x |
 | `VN_PWR`, `USB_TELEMETRY_VBUS` | 0.6 A limits | 7.5 A | 12x |
 | `SENS_5V_A/B`, `BSPD_SENS_5V` | 0.3 A limit (TPS7B4253-Q1) | 7.5 A | 25x |
 | `GMSL2_CAM0/1` | 0.6 A PoC limit (0.12 A typical) | 1 A (FAKRA centre) | 1.7x |
@@ -1623,7 +1740,7 @@ this board is its second target after rev5.
 
 ## Open questions
 
-Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q12, Q13, Q14, Q16, Q22, Q23, Q24, Q25 and Q26 are decided:
+Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q12, Q13, Q14, Q16, Q17, Q22, Q23, Q24, Q25 and Q26 are decided:
 [Decisions log](#decisions-log).)
 
 - **Q4. The DV relay: on the board or in the harness?** Decided 2026-12-26 (user): **on the
@@ -1678,12 +1795,24 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q1
   P / 100 bar); `BSPD_SENS_5V` tracks `5V_BSPD`, the comparators' reference, so the threshold
   is ratiometric. Left: the rules question (does a second pressure sensor read only by the
   BSPD count as EV.4.6's hard-braking signal); if not, option (b).
-- **Q17. How the BSPD resets.** EV.8.2.3: reset only by a person directly at the vehicle,
-  and the driver can't reactivate the TS. Drawn (03_BSPD): the latch clears only at
-  power-on, a GLV power cycle; the external button (IF-16) is dropped. Recommend: confirm
+- **Q17. How the BSPD resets.** Settled 2026-12-26 (tq #558): the latch clears only at
+  power-on, and the island's supply `LV_BSPD` comes from `LV_IN` ahead of U101, with U101 in
+  latch-off, so only a real GLV power cycle (the GLVMS, a manual act at the car) clears it;
+  no U101 retry, UVLO dip or breaker trip does. The external button (IF-16) stays dropped.
+  Left: Recommend: confirm
   with the rules committee or the inspectors that a GLVMS cycle is an acceptable reset (the
   GLVMS sits by the main hoop, out of the seated driver's reach, T.9.3); if not, add the
   button back on `CLR_N` by the main hoop, keeping the power-on clear.
+- **Q27. U101's over-voltage clamp in latch-off.** With R120 100k across C110 the clamp's
+  timer current (4.5-6.6 µA) can't charge TMR to the trip, so an input held above 34.2 V is
+  clamped by Q101 indefinitely (dissipating (VIN - 34.2) x I) instead of being cut. No value
+  of R gives both latch-off and the clamp timeout over the full spread (latch needs R < 297k,
+  the clamp timeout R > 311k). Recommend: keep 100k (a 12 V GLV can't hold the input above
+  34 V; surges are milliseconds and the TVS takes them), or move to a cut-off at OV (OVCLAMP
+  off) if the GLV battery could be 24 V.
+- **Q28. `VN_PWR` above the VN-300 Rugged's 14 V.** UM005 2.2.1 gives 3.3-14 V; `VN_PWR` is
+  `LV_PROT` through U103 (up to 34.2 V). Recommend: move U103's VS to `12V_AUX` (0.1 A more on
+  U105). Not changed in tq #558.
 - **Q18. The BSPD's hard-braking threshold.** Drawn: R309/R310 38.3k/19.6k, `VTH_P` = 5 x
   19.6 / 57.9 = 1.693 V = 0.3385 VS. With the MLH100's transfer function that is (0.3385 - 0.1)
   / 0.8 x 100 bar = **29.8 bar**, ±2 bar from the sensor's error band (27.8-31.8 bar) plus
