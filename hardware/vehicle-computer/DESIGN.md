@@ -149,6 +149,9 @@ The user (binding):
 | 2026-12-26 | Q11: no 4th CAN (what that changes is open, Q11) | Q11 |
 | 2026-12-26 | Q12: accept the 69 W typical / 128 W peak LV budget | Q12 |
 | 2026-12-26 | Layout: 6 layers, controlled impedance (PCIe, USB, Ethernet 100 Ω differential, CSI-2, 50 Ω coax); fab rules from JLCPCB's and/or PCBWay's published capabilities at layout; starting outline from the enclosure envelope in `analysis/kmslap/chassis` (rev 2), provisional ([Layout setup](#layout-setup)) | none |
+| 2026-12-26 | Q16/Q18: the BSPD's brake sensor is a Honeywell MLH100BST06A (0-100 bar, 0.5-4.5 V ratiometric, DTM04-3P); `VTH_P` stays at 29.8 bar | sensor TBD |
+| 2026-12-26 | Q22/Q24 closed: TPD4E05U06-Q1 ESD arrays, D1003-D1006 on the switch side of T1003/T1004, D1201-D1205 at J1210, J1215-J1217 | not fitted |
+| 2026-12-26 | Q25: the OS1's sync input through a 5 V buffer (U1202 SN74AHCT08Q-Q1, R1208 100R) as `LIDAR_SYNC_OS1`; power and ground at J1210 as drawn | 3.3 V `LIDAR_SYNC` straight to the connector |
 
 Round 2 also chose, within those decisions (each can be revisited): the front node on its
 own CAN FD bus on a native FDCAN, the DAQ bus on an SPI CAN FD controller; the BSPD's own
@@ -1481,7 +1484,7 @@ J1210 SENSORS-A, ATM13-08PC-BM01 (key C), LiDAR power and sync, telemetry radio:
 |---|---|---|---|
 | 1 | `LIDAR_PWR` | ≤ 2.95 A | OS1 power (sensor cable pin 1) |
 | 2 | `GND` | ≤ 2.95 A | OS1 return (pin 7) |
-| 3 | `LIDAR_SYNC` | signal, 3.3 V | OS1 sync input |
+| 3 | `LIDAR_SYNC_OS1` | signal, 5 V, ≤ 10 mA | OS1 SYNC_PULSE_IN (cable pin 2), from U1202 and R1208 (Q25) |
 | 4 | `GND` | signal | sync return |
 | 5 | `USB_TELEMETRY_VBUS` | 0.5 A limit | radio VBUS |
 | 6, 7 | `USB_TELEMETRY_P`, `USB_TELEMETRY_N` | signal | radio D+/D- (full speed) |
@@ -1620,7 +1623,7 @@ this board is its second target after rev5.
 
 ## Open questions
 
-Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q12, Q13, Q14 and Q26 are decided:
+Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q12, Q13, Q14, Q16, Q22, Q23, Q24, Q25 and Q26 are decided:
 [Decisions log](#decisions-log).)
 
 - **Q4. The DV relay: on the board or in the harness?** Decided 2026-12-26 (user): **on the
@@ -1663,28 +1666,31 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q1
   Systems Form). Recommend: build to it (R-38), write the failure-mode description with
   #459, and confirm with the FSAE rules committee or the tech inspectors before the car
   is built, keeping the analog fallback group drawn until then.
-- **Q16. The BSPD's brake sensor.** The BSPD can't read CAN, so it needs an analog brake
-  signal. Options: (a) its own pressure sensor on a brake line near the board, (b) one
-  analog line forward from a sensor at the pedal box. Recommend (a): a short run in the
-  REAR harness instead of an analog line the length of the car; independent of the front
-  node and its supply, so a front node failure can't blind the BSPD; and P-13 stays
-  strict (no sensor shared with the MCU's or the front node's front end). Rules question:
-  EV.8.7.2 names "Demand for Hard Braking EV.4.6", and EV.4.6 points to the BSE (T.4.3),
-  which T.4.3.1 allows to be "a sensor ... to measure ... brake system pressure". Does a
-  second pressure sensor, read only by the BSPD, count as that? Recommend: ask the rules
-  committee; if not, take option (b) from the BSE sensor with a buffered split at the
-    front node.
+- **Q16. The BSPD's brake sensor.** Decided 2026-12-26 (tq #540): option (a), the BSPD's own
+  sensor on a rear brake line near the board: **Honeywell MLH100BST06A**, MLH series heavy-duty
+  transducer, 0-100 bar sealed gauge, 0.5-4.5 V ratiometric from 5 V (output A), integral
+  Deutsch DTM04-3P (connector T), 1/8-27 NPT port (06); proof 200 bar, burst 1000 bar; total
+  error band ±2 %FSS (±2 bar) from -40 to 125 °C (sealed gauge over 300 psi, connector T);
+  response < 2 ms; IP65 or better (Honeywell datasheet 008118 issue 8). Industrial, not AEC:
+  no AEC-Q100 0-100 bar ratiometric part with a public data sheet was found. Wiring as drawn:
+  J1206 (REAR-B) pin 11 `BSPD_SENS_5V`, pin 10 `BSPD_BRAKE_PRESS`, pin 12 `GND`; the harness
+  maps them to the DTM04's supply, output and ground. Transfer function: VOUT = VS (0.1 + 0.8
+  P / 100 bar); `BSPD_SENS_5V` tracks `5V_BSPD`, the comparators' reference, so the threshold
+  is ratiometric. Left: the rules question (does a second pressure sensor read only by the
+  BSPD count as EV.4.6's hard-braking signal); if not, option (b).
 - **Q17. How the BSPD resets.** EV.8.2.3: reset only by a person directly at the vehicle,
   and the driver can't reactivate the TS. Drawn (03_BSPD): the latch clears only at
   power-on, a GLV power cycle; the external button (IF-16) is dropped. Recommend: confirm
   with the rules committee or the inspectors that a GLVMS cycle is an acceptable reset (the
   GLVMS sits by the main hoop, out of the seated driver's reach, T.9.3); if not, add the
   button back on `CLR_N` by the main hoop, keeping the power-on clear.
-- **Q18. The BSPD's hard-braking threshold.** The rules give no number (EV.8.7.2 points to
-  EV.4.6, the BSE). Drawn: 30 bar on a 0.5-4.5 V, 0-100 bar sensor (R309/R310, `VTH_P`
-  1.69 V). Recommend: set it from the brake design as the line pressure of a firm stop
-  below lock-up (both axles lock at 1.3 g), with margin over the 20 bar the VCU holds in
-  driverless, and fix the sensor's part and range with it (Q16).
+- **Q18. The BSPD's hard-braking threshold.** Drawn: R309/R310 38.3k/19.6k, `VTH_P` = 5 x
+  19.6 / 57.9 = 1.693 V = 0.3385 VS. With the MLH100's transfer function that is (0.3385 - 0.1)
+  / 0.8 x 100 bar = **29.8 bar**, ±2 bar from the sensor's error band (27.8-31.8 bar) plus
+  the resistors' 1 %. The sensor-check window (`VTH_LO` 0.15 V, `VTH_HI` 4.85 V) sits outside
+  the MLH's 0.5-4.5 V span, so an open or shorted sensor still trips it. Left (unchanged):
+  set the number from the brake design, the line pressure of a firm stop below lock-up with
+  margin over the 20 bar the VCU holds in driverless; R310 alone moves it.
 - **Q19. The Orin's documents and socket.** Closed (tq #519): the user downloaded DS-10712
   v1.7, DG-10931 v1.5, DA-11434 v1.0, TE's 2309409 drawing and both STEP models. Every U901 pin
   matches v1.7; the socket footprint is built and checked; the changes (`MODULE_ID` pull-up and
@@ -1720,21 +1726,27 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q1
   outline 21-0144 / land pattern 90-0130 (analog.com refuses scripts), so U1103 has no
   footprint. Recommend: download the 48-TQFN outline in a browser into `datasheets/`, then
   build the footprint.
-- **Q22. ESD on the external Ethernet ports.** Not fitted: the TPD4E05U06-Q1 is held by the
-  pin-table check (its table prints "D1–" with a Unicode minus). The transformers isolate
-  1500 Vrms and the switch's pins are rated ±6 kV HBM. Recommend: add a low-capacitance
-  4-line array on the chip side of T1003 and T1004 once a part passes the check.
-- **Q23. The M12 X-coded footprint.** J1212 and J1213 (HARTING 21 03 381 4804) have no
-  footprint: HARTING's per-part data sheet has no drawing and its catalogue page (04-10) is a
-  240 dpi picture whose numbers can't be read; Phoenix Contact, Metz and Bel refuse scripted
-  downloads. Recommend: download the 21 03 381 4804 drawing (HARTING eCatalogue, "Drawing" or
-  the STEP/2D CAD) in a browser into `datasheets/`, then build the footprint from it. TE's
-  AMPSEAL/DTM and Molex MX150 drawings refuse scripts too, which is why the harness connectors
-  are Amphenol's.
-- **Q24. ESD on the USB and console ports.** J1215-J1217 and the telemetry USB have no TVS
-  (bench-only ports behind caps; the radio's lines sit inside the harness). Recommend: a
-  low-capacitance 2-line array on each USB pair once a part passes the pin-table check (as
-  Q22).
+- **Q22. ESD on the external Ethernet ports.** Closed 2026-12-26 (tq #540): D1003-D1006
+  TI TPD4E05U06-Q1 (4 channels, 0.5 pF, VRWM 5.5 V, IEC 61000-4-2 ±12 kV, AEC-Q101) on all
+  16 chip-side lines of T1003 (OS1) and T1004 (debug), `SW_P3_*`/`SW_P4_*`, on 10_Ethernet.
+  On the chip side because diodes to GND on the line side would bridge the transformers'
+  1500 Vrms isolation (IEEE 802.3). The symbol passes the pin-table check with the PDF's
+  en-dash names (D1–, D2–); footprint `TI_DQA0010A_USON10` from TI's DQA0010A example board
+  layout. Found on the way: HARTING's drawing and IEC 61076-2-109 put D3- on pin 7 and D3+
+  on pin 8, while J1212/J1213 carry `TRD3_P` on 7 and `TRD3_N` on 8 (auto-polarity in
+  1000BASE-T corrects it; fix the ports' order with the next 12_Connectors edit).
+- **Q23. The M12 X-coded footprint.** Closed 2026-12-26 (tq #540): the user downloaded
+  HARTING's drawing 21033814804 rev J; `HARTING_21033814804_M12X_ANG` is built from its
+  recommended PCB layout and linked to J1212/J1213. HARTING's STEP is in `datasheets/3D`, not
+  linked yet (its axes need matching in the 3D view).
+- **Q24. ESD on the USB and console ports.** Closed 2026-12-26 (tq #540): D1201-D1205
+  TPD4E05U06-Q1 at the connectors on 12_Connectors: D1201 the MCU and CM5 consoles, D1202
+  the Orin console and the two boot straps (J1217), D1203 the telemetry USB D+/D- and the
+  OS1 sync line (J1210), D1204 J1215 D+/D-/CC1/CC2, D1205 J1216 D+/D-/CC1/CC2. The CC nets
+  are named now (`CM5_CC1/2`, `ORIN_CC1/2`). 5.5 V stand-off over 3.3 V UARTs, USB 2.0 and
+  CC (≤ 2.6 V into the 5.1k Rd); 0.5 pF is far under USB 2.0 HS's budget. The new parts
+  reach the sheet's ports by second ports of the same name (ERC warns "duplicate ports",
+  intended).
 - **Q26. The hold-up cells (C854, C855). Closed 2026-12-26 (tq #540).** The user chose Eaton's
   TVA1840-3R0606-R (60 F, 3.0 V, AEC-Q200) after downloading ELX1087: 13 mΩ max new, ≤ 200 %
   at end of life (26 mΩ, under the 29.5 mΩ limit at 22 W), 2.5 V at +85 °C (the charge target),
@@ -1743,7 +1755,13 @@ Each with a recommendation. These need the user. (Q1, Q2, Q3, Q4, Q6, Q7, Q8, Q1
   current limits, power-fail and backup thresholds, inductor, switches. Changed: CCAP to 6 x
   22 µF (C857, C858 added) for the lower ESR, and VSHUNT to 2.6 V in the CM5's start-up
   ([The CM5's hold-up](#the-cm5s-hold-up-q13)).
-- **Q25. The OS1 cable.** The board splits the OS1's 12-pin sensor cable (datasheet p. 6):
-  pairs to the M12, power and sync to J1210. Recommend: order the flying-lead sensor cable and
-  build that split in the harness; check the OS1's sync input level against the CM5's 3.3 V
-  `SYNC_OUT` in Ouster's hardware manual (not in the repo) before using `LIDAR_SYNC`.
+- **Q25. The OS1 cable.** Decided 2026-12-26 (tq #540) from Ouster's OS1 hardware user
+  manual rev D (downloaded): the sensor cable's pin 1 VCC_24 (22 AWG) and pin 7 GROUND go to
+  J1210-1 `LIDAR_PWR` and J1210-2 `GND` as drawn; pin 2 SYNC_PULSE_IN to J1210-3; pin 3
+  MULTIPURPOSE_IO unused; the four pairs (cable pins 4-6, 8-12) to the M12 (J1212), all in
+  the harness from the flying-lead cable. SYNC_PULSE_IN is optoisolated: high 3.3-15 V at 5 mA
+  minimum (10 mA at full turn-on), low ≤ 1 V. The CM5 PHY's 3.3 V `SYNC_OUT` can't promise
+  3.3 V at 5 mA, so `LIDAR_SYNC` now drives one gate of U1202 SN74AHCT08Q-Q1 (TTL inputs,
+  5 V from `5V_CM5`, ±8 mA, AEC-Q100; spare gates' inputs to GND) through R1208 100R to the
+  new net `LIDAR_SYNC_OS1` on J1210-3 (≥ 3.7 V at 5 mA), with D1203 on the cable side. The
+  sensor's `sync_pulse_in_polarity` is ACTIVE_HIGH.
