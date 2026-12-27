@@ -1720,7 +1720,11 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 | `09_3_Orin_Rails_CAN` | B | U903 `3V3_ORIN` buck, U904 `5V_ORIN` LDO, U905 DAQ CAN transceiver |
 | `09_4_Orin_PCIe_NVMe` | B | U901C PCIe, Ethernet, USB with the PCIe TX AC caps; J902 M.2 NVMe |
 | `09_5_Orin_IO_Cameras` | B | U901D GPIO, UART, I2C, CAN pins (room for #581's UART link); U901E CSI-2 and the unused display pins |
-| `10_Ethernet` | D (re-flow pending) | |
+| `10_Ethernet` | B | block: four page symbols; `SW_STRAPS` and `SW_MDI_P1-4` harnesses and `SW_RESET_N` link the pages |
+| `10_1_Ethernet_Switch` | B | KSZ9477S U1001, SPI level shift to the MCU U1005-U1007 |
+| `10_2_Ethernet_Clock_ESD_LIDAR` | B | 25 MHz crystal, bias and straps, port ESD D1003-D1006, LIDAR power switch U1004, reset Q1002 |
+| `10_3_Ethernet_Supplies` | B | `1V2_NET` buck U1002, `2V5_NET` LDO U1003, decoupling |
+| `10_4_Ethernet_Magnetics` | B | magnetics T1001-T1004, Bob Smith terminations |
 | `11_GMSL2` | B | block: three page symbols, no page-to-page links (every crossing net is a rail, a power port) |
 | `11_1_GMSL2_Deserializer` | B | MAX9296A U1103, crystal, straps, link coupling and termination |
 | `11_2_GMSL2_Decoupling_PoC` | B | deserializer decoupling; camera power-over-coax high sides U1101/U1102 |

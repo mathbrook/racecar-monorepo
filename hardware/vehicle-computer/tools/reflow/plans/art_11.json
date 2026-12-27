@@ -1,0 +1,5 @@
+{"group":"GMSL2 (new)","before":"CM5 block (cleanups)","sha":"d3e7cdb","tag":"GMSL2","pages":[
+ ["11_GMSL2","Block sheet",["Three page symbols and no links between them: every net the pages share is a rail, drawn as a power port."]],
+ ["11_1_GMSL2_Deserializer","Deserializer (U1103)",["MAX9296A: CSI-2 to the Orin, links A and B to the two camera coax inputs, crystal and straps."]],
+ ["11_2_GMSL2_Decoupling_PoC","Decoupling, camera PoC",["Deserializer supply decoupling; TPS1H200A-Q1 high sides U1101/U1102 put VIN_ORIN on POC_CAM0/1."]],
+ ["11_3_GMSL2_Supplies","Supplies",["1V2_GMSL buck U1104 (LMR36015), 1V8_GMSL LDO U1105."]]]}

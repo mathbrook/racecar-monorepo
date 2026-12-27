@@ -12,7 +12,7 @@ Work files go to WORK (default tools/reflow/work, git-ignored).
   reflow.py nl NAME                       recompile, export netlist, compare with plans/baseline_netlist.csv
   reflow.py png SHEET...                  save + export PNG to work/pngs/SHEET.png
 """
-import json, os, re, shutil, sys, urllib.request
+import json, os, re, shutil, sys, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.environ.get("WORK", os.path.join(HERE, "work"))
@@ -54,6 +54,30 @@ def _post(body, timeout=300):
 
 
 def call(tool, args=None, timeout=900):
+    """One tool call; closes Altium's notification popups (they block the bridge) and retries once."""
+    r = _call(tool, args, timeout)
+    raw = str(r.get("raw", "")) if isinstance(r, dict) else ""
+    if "DIALOG IS ON SCREEN" in raw and close_popups():
+        r = _call(tool, args, timeout)
+    elif "polling loop is probably not running" in raw or "not responding" in raw:
+        print("Altium loop stalled: restarting it"); _call("app_recover_script", {"force": True}, 600)
+        r = _call(tool, args, timeout)
+    return r
+
+
+def close_popups():
+    """Close TThemedNotificationPopup windows (licence and update toasts); never other dialogs."""
+    import ctypes
+    u = ctypes.windll.user32; n = 0
+    for d in _call("app_list_open_dialogs", {}).get("dialogs", []):
+        h = d.get("hwnd"); buf = ctypes.create_unicode_buffer(256)
+        if h and u.GetClassNameW(h, buf, 256) and buf.value == "TThemedNotificationPopup":
+            u.PostMessageW(h, 0x0010, 0, 0); n += 1; print("closed Altium popup:", " ".join(d.get("ocr_text", []))[:80])
+    if n: time.sleep(2)
+    return n
+
+
+def _call(tool, args=None, timeout=900):
     """One tool call; returns the parsed reply (dict) or {'raw': text}."""
     global _sess
     if _sess is None:
@@ -143,8 +167,8 @@ def page(key, new, src):
     def batch(tool, items, key):
         # Retry a batch Altium did not answer; stop if any item matched nothing. A retry after a
         # partial apply would see already-done items as unmatched, so retries go item by item.
-        for i in range(0, len(items), 200):
-            b = items[i:i + 200]
+        for i in range(0, len(items), 50):
+            b = items[i:i + 50]
             for t in range(3):
                 r = call(tool, {"items": b}, 1200)
                 if r and r.get("operations_processed") is not None:
@@ -293,7 +317,7 @@ if __name__ == "__main__":
     elif c == "nl": sys.exit(1 if nl(a[0]) else 0)
     elif c == "png": [png(s) for s in a]
     elif c == "cmp": compare(*a)
-    elif c in ("erc", "sync", "titles"): pass
+    elif c in ("erc", "sync", "titles", "restore"): pass
     else: print(__doc__)
 
 
@@ -326,3 +350,24 @@ def titles(path):
 
 if __name__ == "__main__" and sys.argv[1] == "titles":
     titles(sys.argv[2])
+
+
+def restore(prefix):
+    """Undo a failed block run: drop its pages from the project and put the block sheet back from the repo."""
+    import glob
+    pages = sorted({os.path.basename(f)[:-7] for f in glob.glob(D + "\\" + prefix + "_[0-9]_*.SchDoc")})
+    for n in pages:
+        try: call("app_close_document", {"file_path": doc(n), "discard_changes": True})
+        except Exception: pass
+    if pages: print("removed", call("proj_remove_document", {"items": [{"document_path": doc(n)} for n in pages]}).get("succeeded"), pages)
+    for f in glob.glob(D + "\\" + prefix + "_[0-9]_*"): os.remove(f)
+    blk_ = [f for f in glob.glob(os.path.join(HERE, "..", "..", "altium", prefix + "_*.SchDoc")) if not os.path.basename(f)[len(prefix) + 1].isdigit()][0]
+    b = doc(os.path.basename(blk_)[:-7])
+    call("app_close_document", {"file_path": b, "discard_changes": True})
+    shutil.copy(blk_, b)
+    call("obj_run_process", {"process_name": "WorkspaceManager:OpenObject", "parameters": "ObjectKind=Document|FileName=" + b})
+    print("restored", b, len(call("obj_query", {"scope": "doc:" + b, "object_type": "eSchComponent", "properties": "Designator"}).get("objects", [])), "parts")
+
+
+if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "restore":
+    restore(sys.argv[2])

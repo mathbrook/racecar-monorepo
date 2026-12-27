@@ -64,7 +64,7 @@ for k, pg in cfg["pages"].items():
             for i, e in enumerate(m):
                 y = top - 100 * (i + 1); Wr.append({"x1": x0 - 100, "y1": y, "x2": cx, "y2": y}); L.append({"text": e, "x": x0, "y": y})
             ty = top - 100; tx = cx + cw
-            H.append({"vertices": [[tx, ty], [tx + 200, ty]]}); Pt.append({"name": name, "x": tx + 200, "y": ty, "io_type": "bidirectional", "width": 1000, "style": "horizontal"})
+            H.append({"vertices": [[tx, ty], [tx + 200, ty]]}); Pt.append({"name": name, "x": tx + 200, "y": ty, "io_type": "bidirectional", "width": 800, "style": "horizontal"})
             top -= (len(m) + 1) * 100 + 300
         elif kind == "p":
             room(300)

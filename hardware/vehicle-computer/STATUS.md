@@ -66,3 +66,10 @@ CAN driver. No answers yet.
   reworked after 00_Top; new pages are drawn this way.
 - Port cross-references on every sheet port; 00_Top a left-to-right block diagram.
 - reflow.py page must stop on any batch with no reply or any unmatched move (10's failure).
+
+## 2026-12-27 05:30, 10 Ethernet
+- Altium raised a licence notification popup that blocked the bridge. reflow.call() now closes TThemedNotificationPopup windows by WM_CLOSE and retries; any other dialog still stops.
+- 200-item obj_delete batches ran past the bridge's 10 s heartbeat and stalled the script loop. page() batches are now 50, and call() force-restarts a stalled loop once.
+- Run 2: magnetics cut at x 22300 split T1003 from its line-side wiring (12 LIDAR nets). Cut moved to x 19100.
+- Run 3: the mg stub column at x 9200 (from 6300 down) crossed T1004's wiring and merged 9 nets. mg stubs are now only at x 13100. Check stub columns against the page frames before running.
+- `reflow.py restore NN` undoes a failed block run (drops the pages, restores the block sheet from the repo).
