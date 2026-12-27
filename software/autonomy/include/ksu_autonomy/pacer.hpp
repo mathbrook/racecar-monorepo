@@ -9,7 +9,8 @@
 // The energy spent: the BMS's pack voltage times its current (0x6B1, + discharging: charging, as regen
 // would, counts back), integrated as the frames come; drawn toward what the BMS's SOC (0x6B3) says
 // through the pack's energy curve a little each update (soc_weight), and set to it after a gap in
-// the current (a lap of frames lost), so the target is the SOC to finish at. Each sector (a quarter
+// the current (frames lost, or none ever heard: then the SOC alone), the gap held until an SOC frame
+// has set it, so the target is the SOC to finish at. Each sector (a quarter
 // of the lap's planned energy) it compares the energy left with the laps left: the energy a lap the
 // budget allows from here, over what a lap has been costing at this pace (energy a lap ~ pace^2),
 // gives the pace that spends it; the pace moves `gain` of the way there, at most `step_max` an
@@ -90,7 +91,7 @@ class Pacer {
   double offset_kwh_ = 0;  // the SOC's correction to the integral
   double prev_used_ = 0, prev_laps_ = 0;
   int sector_ = 0;  // the sectors done
-  bool rated_ = false;
+  bool rated_ = false, prev_anchored_ = false;
 };
 
 // The plan's energy-weighted place on its lap: laps_done plus the share of e_cum at point i (e_cum

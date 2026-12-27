@@ -10,8 +10,12 @@
 //
 // Regen is never the safety brake: not asked for at all while the stack doesn't drive, once it
 // aborts, or while it holds the car for Finished (those brakes are hydraulic, as the EBS's), and the
-// VCU takes it only while it lets the stack drive. A VCU report that's stale counts as no regen: the
-// hydraulics take all of it.
+// VCU takes it only while it lets the stack drive. A VCU report that's stale (30 ms) means no regen
+// is asked for either (0 on dv_regen_command): the hydraulics take all of it, and the VCU gives none
+// (asking for none, or its own 50 ms stale on the request), so the two never both brake in full.
+// The report lags the ask by a frame: the ask ramps up from what the VCU last gave (kRegenRamp of
+// the target a frame) and the hydraulics leave out only what it has given, so at a brake's onset
+// they overlap by one ramp step at most.
 
 #include <array>
 #include <optional>
@@ -22,11 +26,11 @@
 namespace ksu_autonomy {
 
 struct RegenCar {
-  double max_brake_torque = 0;   // N m at the wheels, all four, at full brake pressure
-  double full_brake_bar = 100;   // that pressure
+  double max_brake_torque = 0;  // N m at the wheels, all four, at full brake pressure
+  double full_brake_bar = 100;  // that pressure
   double brake_bias_front = 0.65;
   double hub_ratio = 1, hub_gear_eff = 1;
-  std::array<bool, 4> hub{};     // a hub motor at fl, fr, rl, rr
+  std::array<bool, 4> hub{};  // a hub motor at fl, fr, rl, rr
   // A motor at the rear axle (the EMRAX through the chain: rwd_emrax, the awd_emrax_* cars), its
   // ratio and efficiency (final_drive, driveline_eff); its regen is the rear's only, so the rear
   // and its hydraulics take at most max_rear_brake_share of the braking (kmslap's
@@ -44,6 +48,10 @@ struct RegenCar {
   // error, if one's missing
   static std::optional<RegenCar> from(const ksu_daq::models::VehicleParams& params, std::string& error);
 };
+
+// The regen asked of a motor rises from what the VCU last gave by this share of its target a frame
+// (10 ms): full in 4 frames, inside the DSB's 50 ms
+constexpr double kRegenRamp = 0.25;
 
 struct BrakeSplit {
   // asked of each hub motor, at its shaft, >= 0; a rear axle motor's half in each rear slot (the

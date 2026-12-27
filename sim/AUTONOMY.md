@@ -1431,57 +1431,6 @@ What the VCU still decided, and where it went:
   (`bms_cell_temps`) carries 0.5 C, and the endurance score reads that. The plant's `pack_temp` (the
   replay's temperature series) is 0x6B2's Average_Temperature, so it moves in whole degrees too.
 
-### 2026-12-27: endurance paced: an energy-budgeted plan, the stack's pacer, both cars finish (#575)
-
-- Design as built: Endurance, above ("The pacing"). With #557's regen merged (the hub car regenerates
-  first on its four motors; rwd_emrax's Cascadia never does).
-- **The budget:** full to 15 % SOC (10 % over the cells' 3.0 V floor at 5.0 %), 5.85 kWh at the
-  terminals, 0.308 kWh a lap. Chosen on kmslap's predictions of the plan at 8-40 % (hydraulics only,
-  both cars finish every one): down to 15 % the lap time doesn't move (ng_4wd_dti 1516-1522 s for 8-15
-  %, rwd_emrax 1523-1530 s; the follower, not the plan's top speeds, sets the lap), so at the same time
-  the energy is only efficiency points; past it time starts to cost (20 % +0.6 %, 30 % +2 %, 40 % +4 %
-  on the 4WD), and whether that buys points depends on the field's best efficiency, which we don't
-  have. 15 % is the last margin that costs no time.
-- **The scores** (FSAE 2027 D.12.13 and D.13.4; no field, so these runs are it: Tmin the fastest
-  finisher, CO2 0.65 kg/kWh, D.13.4.1; laps points pro rata; efficiency's ceiling 20.02 kg CO2 / 100 km,
-  D.13.4.5). `big-sim --fast --mission endurance --check`, once each:
-
-  | | ng_4wd_dti, paced, regen | rwd_emrax, paced | ng_4wd_dti, #538 | rwd_emrax, #538 |
-  |---|--:|--:|--:|--:|
-  | laps | 19 of 19, PASS | 19 of 19, PASS | 15, DNF (flat) | 16, DNF (flat) |
-  | time | 1509.18 s (laps 78.7-84.0 s) | 1556.64 s (81.7-84.2 s) | | |
-  | energy, net | 4.42 kWh (2.53 back by regen), 0.23 kWh a lap, 19.7 kWh / 100 km | 5.84 kWh, 0.307 a lap, 26.0 kWh / 100 km | 6.39 kWh, 0.42 a lap, 36.1 | 6.38 kWh, 0.40 a lap, 33.8 |
-  | SOC at the end | 35.0 % | 15.0 % | 5.0 % | 5.0 % |
-  | hottest cell, lowest cell | 40.5 C, 3.398 V | 34.5 C, 3.144 V | 39.0 C, 2.789 V | 39.0 C |
-  | the pace | 0.93 (laps 1-2, full pack: no room for regen) to 1.15 | 0.97-1.00 | | |
-  | endurance (time + laps) | 250.0 + 25.0 | 225.4 + 25.0 | 0 + 19.7 | 0 + 21.1 |
-  | efficiency | 100 | 52.2 | 0 (over the ceiling) | 0 (over the ceiling) |
-
-  rwd_emrax ends on the target to the tenth (15.0 %): its laps cost 0.306-0.308 kWh against the budget's
-  0.308, the pace trimmed to 0.97-0.98 from lap 2 (it spends 4 % more than kmslap's car on the same
-  speeds) and back to 1.0 as the pack warms. ng_4wd_dti has more than it can spend: with regen (0.15
-  kWh a lap back once the pack has room) its laps cost 0.22 kWh, the pacer runs at its bound, the
-  plan's speeds held to trackdrive's (`v_max`, the conservative DV limits), and it finishes with 35 %;
-  its pace was trimmed only on the first two laps, where a full pack takes no charge. Its laps are
-  0.7 s faster than trackdrive's (#537, 79.4 s): regen brakes it from the first instant, the hydraulics
-  after the DSB's lag.
-- **kmslap's prediction** of the same plans, open loop: ng_4wd_dti 19 laps, 1520.7 s, 4.06 kWh net (2.48
-  back), 41 % at the end; rwd_emrax 19 laps, 1530.1 s, 6.01 kWh (0.317 a lap), 12.2 %. Against the big
-  sim: the 4WD 0.8 % slower and 8 % less energy (it doesn't pace up); the RWD 1.7 % faster on 3 % more
-  energy, which is what the pacer took back (pace 0.97). The calibration from kmslap's first two laps
-  can't see regen (a full pack takes none), so the hub car's plan is budgeted as if it had little; the
-  pacer finds the rest.
-- Unit tests: `pacer_test` (on budget, over by 20 %, under by 20 % and by 40 % to its bound, a 0.5 % SOC
-  with noise, a lap of the current lost, a lap costing 60 % more); `test_endurance_plan` (the OCP: no
-  budget is the plan's speeds, a tighter one slower and coasting more, regen faster on the same budget;
-  the pack's energy; the plan file).
-- Regression (ng_4wd_dti, `--fast --check`): before the merge with #557, unchanged to the hundredth
-  (autocross 30.68 s, trackdrive 803.43 s, ebs-test, `sim/determinism.sh` on the mapped autocross); merged,
-  autocross 30.70 s and trackdrive 806.54 s (#557's regen braking, not the pacer: no other plan has a
-  pacer), ebs-test passes, determinism agrees.
-- Left: ng_4wd_dti's 35 % unspent can't buy time inside the conservative DV limits; a faster ceiling
-  (`--plans fast`'s grip) for endurance would, and is a safety call, not the pacer's.
-
 ### 2026-12-27: the driverless car regenerates, regen first; the 4WD finishes endurance (#557)
 
 - **Design as built:** `firmware/vcu/docs/regen.md`, "Driverless". The stack asks each hub motor for
@@ -1535,3 +1484,54 @@ What the VCU still decided, and where it went:
 - Left: the motors' and inverters' temperatures and derating (regen adds to both); the DSB's 50 ms lag
   against regen dropping out at 8 km/h (the stack's pressure follows one frame later); a hub motor's own
   DTI DC brake current isn't modelled in the plant (the VCU sets it, the plant ignores it).
+
+### 2026-12-27: endurance paced: an energy-budgeted plan, the stack's pacer, both cars finish (#575)
+
+- Design as built: Endurance, above ("The pacing"). With #557's regen merged (the hub car regenerates
+  first on its four motors; rwd_emrax's Cascadia never does).
+- **The budget:** full to 15 % SOC (10 % over the cells' 3.0 V floor at 5.0 %), 5.85 kWh at the
+  terminals, 0.308 kWh a lap. Chosen on kmslap's predictions of the plan at 8-40 % (hydraulics only,
+  both cars finish every one): down to 15 % the lap time doesn't move (ng_4wd_dti 1516-1522 s for 8-15
+  %, rwd_emrax 1523-1530 s; the follower, not the plan's top speeds, sets the lap), so at the same time
+  the energy is only efficiency points; past it time starts to cost (20 % +0.6 %, 30 % +2 %, 40 % +4 %
+  on the 4WD), and whether that buys points depends on the field's best efficiency, which we don't
+  have. 15 % is the last margin that costs no time.
+- **The scores** (FSAE 2027 D.12.13 and D.13.4; no field, so these runs are it: Tmin the fastest
+  finisher, CO2 0.65 kg/kWh, D.13.4.1; laps points pro rata; efficiency's ceiling 20.02 kg CO2 / 100 km,
+  D.13.4.5). `big-sim --fast --mission endurance --check`, once each:
+
+  | | ng_4wd_dti, paced, regen | rwd_emrax, paced | ng_4wd_dti, #538 | rwd_emrax, #538 |
+  |---|--:|--:|--:|--:|
+  | laps | 19 of 19, PASS | 19 of 19, PASS | 15, DNF (flat) | 16, DNF (flat) |
+  | time | 1509.18 s (laps 78.7-84.0 s) | 1556.64 s (81.7-84.2 s) | | |
+  | energy, net | 4.42 kWh (2.53 back by regen), 0.23 kWh a lap, 19.7 kWh / 100 km | 5.84 kWh, 0.307 a lap, 26.0 kWh / 100 km | 6.39 kWh, 0.42 a lap, 36.1 | 6.38 kWh, 0.40 a lap, 33.8 |
+  | SOC at the end | 35.0 % | 15.0 % | 5.0 % | 5.0 % |
+  | hottest cell, lowest cell | 40.5 C, 3.398 V | 34.5 C, 3.144 V | 39.0 C, 2.789 V | 39.0 C |
+  | the pace | 0.93 (laps 1-2, full pack: no room for regen) to 1.15 | 0.97-1.00 | | |
+  | endurance (time + laps) | 250.0 + 25.0 | 225.4 + 25.0 | 0 + 19.7 | 0 + 21.1 |
+  | efficiency | 100 | 52.2 | 0 (over the ceiling) | 0 (over the ceiling) |
+
+  rwd_emrax ends on the target to the tenth (15.0 %): its laps cost 0.306-0.308 kWh against the budget's
+  0.308, the pace trimmed to 0.97-0.98 from lap 2 (it spends 4 % more than kmslap's car on the same
+  speeds) and back to 1.0 as the pack warms. ng_4wd_dti has more than it can spend: with regen (0.15
+  kWh a lap back once the pack has room) its laps cost 0.22 kWh, the pacer runs at its bound, the
+  plan's speeds held to trackdrive's (`v_max`, the conservative DV limits), and it finishes with 35 %;
+  its pace was trimmed only on the first two laps, where a full pack takes no charge. Its laps are
+  0.7 s faster than trackdrive's (#537, 79.4 s): regen brakes it from the first instant, the hydraulics
+  after the DSB's lag.
+- **kmslap's prediction** of the same plans, open loop: ng_4wd_dti 19 laps, 1520.7 s, 4.06 kWh net (2.48
+  back), 41 % at the end; rwd_emrax 19 laps, 1530.1 s, 6.01 kWh (0.317 a lap), 12.2 %. Against the big
+  sim: the 4WD 0.8 % slower and 8 % less energy (it doesn't pace up); the RWD 1.7 % faster on 3 % more
+  energy, which is what the pacer took back (pace 0.97). The calibration from kmslap's first two laps
+  can't see regen (a full pack takes none), so the hub car's plan is budgeted as if it had little; the
+  pacer finds the rest.
+- Unit tests: `pacer_test` (on budget, over by 20 %, under by 20 % and by 40 % to its bound, a 0.5 % SOC
+  with noise, a lap of the current lost, a lap costing 60 % more); `test_endurance_plan` (the OCP: no
+  budget is the plan's speeds, a tighter one slower and coasting more, regen faster on the same budget;
+  the pack's energy; the plan file).
+- Regression (ng_4wd_dti, `--fast --check`): before the merge with #557, unchanged to the hundredth
+  (autocross 30.68 s, trackdrive 803.43 s, ebs-test, `sim/determinism.sh` on the mapped autocross); merged,
+  autocross 30.70 s and trackdrive 806.54 s (#557's regen braking, not the pacer: no other plan has a
+  pacer), ebs-test passes, determinism agrees.
+- Left: ng_4wd_dti's 35 % unspent can't buy time inside the conservative DV limits; a faster ceiling
+  (`--plans fast`'s grip) for endurance would, and is a safety call, not the pacer's.

@@ -206,8 +206,13 @@ sequenceDiagram
   - Its braking overrides its torque, as the pedal's: any regen asked for, no drive.
 - **What the stack does with it** (`software/autonomy` `regen_blend.hpp`): the hydraulics get
   the brake pressure for what the VCU's last `vcu_motor_torque_commands` didn't give (one
-  10 ms frame late; a report older than 30 ms is none). Regen is asked for only while the
-  stack drives, never once it aborts or holds the car for Finished.
+  10 ms frame late). A report older than 30 ms: no regen asked for either (0 on 0x13), so
+  the hydraulics and a VCU still giving the last ask never both brake in full. The report's
+  lag at a brake's onset: the ask rises from what the VCU last gave by a quarter of its
+  target a frame (`kRegenRamp`, full in 40 ms) and the hydraulics leave out only what it
+  gave, so the two overlap by one step at most. Leaving READY_TO_DRIVE the VCU forgets its
+  last command (`Drivetrain::clear_commands`): the report says none. Regen is asked for only
+  while the stack drives, never once it aborts or holds the car for Finished.
 - **Never the safety brake:** DT.3.1: "the Tractive System is not a Brake System". The EBS
   (DT.3.2, passive, mechanical), the remote stop, the stack's abort and a silent stack all
   open the relay: the stack no longer drives that pass, so the VCU commands no regen, and the

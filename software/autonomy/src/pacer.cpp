@@ -117,7 +117,8 @@ void Pacer::on_soc(double /*t*/, double soc) {
 bool Pacer::update(double t, double laps_done) {
   const PacerConfig& c = config_;
   state_.laps_done = laps_done;
-  if (last_power_t_ >= 0 && t - last_power_t_ > c.stale_s) {
+  // The current not heard lately, or never: the integral says nothing, the SOC is the energy spent
+  if (last_power_t_ < 0 || t - last_power_t_ > c.stale_s) {
     gap_ = true;
   }
   const int sector = int(std::floor(laps_done * c.sectors));
@@ -130,7 +131,8 @@ bool Pacer::update(double t, double laps_done) {
 
   // The SOC's word on what was spent, over the frames since the last update against the integral at
   // each: draws the integral a little toward it, or after a gap sets it there
-  if (soc_n_ > 0) {
+  const bool anchored = soc_n_ > 0;
+  if (anchored) {
     const double soc_avg = soc_sum_ / soc_n_, vi_avg = vi_at_soc_sum_ / soc_n_;
     const double spent = usable - c.energy_above_end(soc_avg);
     const double off = spent - vi_avg;
@@ -142,13 +144,15 @@ bool Pacer::update(double t, double laps_done) {
   const double used = state_.energy_vi_kwh + offset_kwh_;
   state_.energy_used_kwh = used;
 
-  // What a lap costs at pace 1, from this sector's energy (not the first: the start from standing,
-  // nor across a gap)
+  // What a lap costs at pace 1, from this sector's energy (not the first: the start from standing).
+  // Across a gap the integral's figure is the SOC's: taken only when the SOC set both ends of the
+  // sector, and a quarter as much (its 0.5 % steps are a third of a sector's energy)
   const double dd = laps_done - prev_laps_;
-  if (!gap_ && prev_laps_ > 0 && dd > 0.5 / c.sectors) {
+  const bool soc_both_ends = gap_ && anchored && prev_anchored_;
+  if ((!gap_ || soc_both_ends) && prev_laps_ > 0 && dd > 0.5 / c.sectors) {
     const double sample = (used - prev_used_) / dd / std::pow(state_.pace, c.exponent);
-    state_.lap_kwh_at_1 =
-        rated_ ? state_.lap_kwh_at_1 + c.rate_weight * (sample - state_.lap_kwh_at_1) : sample;
+    const double w = gap_ ? c.rate_weight / 4 : c.rate_weight;
+    state_.lap_kwh_at_1 = rated_ ? state_.lap_kwh_at_1 + w * (sample - state_.lap_kwh_at_1) : sample;
     rated_ = true;
   }
 
@@ -169,7 +173,9 @@ bool Pacer::update(double t, double laps_done) {
   ++state_.updates;
   prev_used_ = used;
   prev_laps_ = laps_done;
-  gap_ = false;
+  // A gap holds until an SOC frame has set the integral to what the SOC says
+  gap_ = gap_ && !anchored;
+  prev_anchored_ = anchored;
   return true;
 }
 

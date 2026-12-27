@@ -60,38 +60,37 @@ BrakeSplit blend_brakes(const RegenCar& car, double brake_bar,
   if (!regen || !(bar > 0) || !car.any_regen()) {
     return out;
   }
+  // No word from the VCU (its report stale): no regen asked for either, the hydraulics take it all.
+  // The VCU, not hearing dv_regen_command's regen, drops any it still gives
+  if (!vcu_motor_nm) {
+    return out;
+  }
   // The brake torque asked for at the wheels, each axle the hydraulics' share, each wheel half its
   // axle's; a motor's regen at its wheel is through the gearbox the other way (x ratio / eff)
   const double wheels_nm = bar / car.full_brake_bar * car.max_brake_torque;
   const double axle[2] = {wheels_nm * car.brake_bias_front, wheels_nm * (1 - car.brake_bias_front)};
-  for (size_t w = 0; w < 4; ++w) {
-    if (car.hub[w]) {
-      out.regen_motor_nm[w] = axle[w / 2] / 2 * car.hub_gear_eff / car.hub_ratio;
-    }
-  }
   // A rear axle motor (rwd_emrax, firmware/vcu docs/regen.md "rwd_emrax"): its regen is the rear's
   // alone, rear_axle_share() of the brake, so the rear's share of all of it (its hydraulics' and
-  // the regen) stays max_rear_brake_share; half in each rear slot. Not with rear hubs (no car has both)
+  // the regen) stays max_rear_brake_share; half in each rear slot, through the chain. Not with rear
+  // hubs (no car has both); with front hubs (awd_emrax_*) the rear's is the bias's share
   const bool axle_motor = car.rear_axle && !car.hub[2] && !car.hub[3];
-  if (axle_motor) {
-    // With front hubs (awd_emrax_*) the rear's is the bias's share, as the hub cars'
-    const double share = car.any_hub() ? 1 - car.brake_bias_front : car.rear_axle_share();
-    const double motor = wheels_nm * share * car.driveline_eff / car.final_drive;
-    out.regen_motor_nm[2] = out.regen_motor_nm[3] = motor / 2;
-  }
-  // What the VCU gives (its last command), and the hydraulics the rest
-  if (vcu_motor_nm) {
-    for (size_t w = 0; w < 4; ++w) {
-      const double m = (*vcu_motor_nm)[w];
-      if (!std::isfinite(m) || !(m < 0)) {
-        continue;
-      }
-      if (car.hub[w]) {
-        out.regen_wheel_nm += -m * car.hub_ratio / car.hub_gear_eff;
-      } else if (axle_motor && w >= 2) {
-        out.regen_wheel_nm += -m * car.final_drive / car.driveline_eff;
-      }
+  const double axle_share = car.any_hub() ? 1 - car.brake_bias_front : car.rear_axle_share();
+  for (size_t w = 0; w < 4; ++w) {
+    const bool hub = car.hub[w];
+    if (!hub && !(axle_motor && w >= 2)) {
+      continue;
     }
+    const double ratio = hub ? car.hub_ratio : car.final_drive;
+    const double eff = hub ? car.hub_gear_eff : car.driveline_eff;
+    const double target = hub ? axle[w / 2] / 2 * eff / ratio : wheels_nm * axle_share / 2 * eff / ratio;
+    // What the VCU gave last frame (its report lags the ask by one): the ask rises from it by
+    // kRegenRamp of the target a frame, and the hydraulics leave out only what it has given (no
+    // more than is asked now). At the onset, then, the regen and the hydraulics overlap by at most
+    // one ramp step, not the whole regen; past its bounds the VCU's report is what counts
+    const double m = (*vcu_motor_nm)[w];
+    const double given = std::isfinite(m) && m < 0 ? -m : 0.0;
+    out.regen_motor_nm[w] = std::min(target, given + kRegenRamp * target);
+    out.regen_wheel_nm += std::min(out.regen_motor_nm[w], given) * ratio / eff;
   }
   const double rest = std::max(wheels_nm - out.regen_wheel_nm, 0.0);
   out.brake_bar = bar * rest / wheels_nm;

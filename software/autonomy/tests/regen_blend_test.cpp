@@ -3,7 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 using ksu_autonomy::blend_brakes;
+using ksu_autonomy::BrakeSplit;
 using ksu_autonomy::RegenCar;
 
 namespace {
@@ -23,12 +26,46 @@ RegenCar hub_car() {
 
 TEST(RegenBlend, AsksEachMotorItsAxlesBiasShare) {
   const RegenCar c = hub_car();
-  const auto s = blend_brakes(c, 40, std::nullopt, true);  // 600 N m at the wheels
-  EXPECT_NEAR(s.regen_motor_nm[0], 600 * 0.728 / 2 * 0.97 / 13, 1e-9);
+  // 600 N m at the wheels; the VCU gives all it was asked for, so the ask is the whole target
+  const double front = 600 * 0.728 / 2 * 0.97 / 13, rear = 600 * 0.272 / 2 * 0.97 / 13;
+  const auto s = blend_brakes(c, 40, std::array<double, 4>{-front, -front, -rear, -rear}, true);
+  EXPECT_NEAR(s.regen_motor_nm[0], front, 1e-9);
   EXPECT_NEAR(s.regen_motor_nm[1], s.regen_motor_nm[0], 1e-12);
-  EXPECT_NEAR(s.regen_motor_nm[2], 600 * 0.272 / 2 * 0.97 / 13, 1e-9);
-  // Nothing from the VCU yet: all hydraulic
+  EXPECT_NEAR(s.regen_motor_nm[2], rear, 1e-9);
+  EXPECT_NEAR(s.brake_bar, 0, 1e-9);
+}
+
+TEST(RegenBlend, AStaleReportAsksForNoRegen) {
+  // The VCU's report stale: it may still be giving what it was asked for, so none is asked (it drops
+  // it) and the hydraulics take it all: never both in full
+  const auto s = blend_brakes(hub_car(), 40, std::nullopt, true);
+  for (double r : s.regen_motor_nm) {
+    EXPECT_EQ(r, 0);
+  }
   EXPECT_DOUBLE_EQ(s.brake_bar, 40);
+}
+
+TEST(RegenBlend, AtTheOnsetRegenRampsAndOverlapsTheHydraulicsByAStepAtMost) {
+  // A brake from nothing; the VCU gives what it's asked for, its report a frame late
+  const RegenCar c = hub_car();
+  const double wheels = 600;       // 40 bar
+  std::array<double, 4> report{};  // driving: no regen reported
+  double worst = 0;
+  BrakeSplit s;
+  for (int frame = 0; frame < 8; ++frame) {
+    s = blend_brakes(c, 40, report, true);
+    // What brakes the car this frame: the hydraulics asked for, and the regen the VCU gives (as asked)
+    double regen = 0;
+    for (size_t w = 0; w < 4; ++w) {
+      regen += s.regen_motor_nm[w] * c.hub_ratio / c.hub_gear_eff;
+      report[w] = -s.regen_motor_nm[w];
+    }
+    const double total = s.brake_bar / c.full_brake_bar * c.max_brake_torque + regen;
+    worst = std::max(worst, total - wheels);
+    EXPECT_GE(total, wheels - 1e-9) << frame;  // never short of what's asked
+  }
+  EXPECT_LE(worst, ksu_autonomy::kRegenRamp * wheels + 1e-9);  // one ramp step, not the regen twice
+  EXPECT_NEAR(s.brake_bar, 0, 1e-9);                           // then all regen
 }
 
 TEST(RegenBlend, TheHydraulicsTakeWhatTheVcuDoesntGive) {
@@ -38,9 +75,12 @@ TEST(RegenBlend, TheHydraulicsTakeWhatTheVcuDoesntGive) {
   const auto half = blend_brakes(c, 40, std::array<double, 4>{-m, -m, -m, -m}, true);
   EXPECT_NEAR(half.regen_wheel_nm, 300, 1e-9);
   EXPECT_NEAR(half.brake_bar, 20, 1e-9);
-  // All of it: no hydraulics
-  const double all = 600.0 / 4 * 0.97 / 13;
-  EXPECT_NEAR(blend_brakes(c, 40, std::array<double, 4>{-all, -all, -all, -all}, true).brake_bar, 0, 1e-9);
+  // All of it (each motor its axle's share): no hydraulics
+  const double f = 600.0 * 0.728 / 2 * 0.97 / 13, r = 600.0 * 0.272 / 2 * 0.97 / 13;
+  EXPECT_NEAR(blend_brakes(c, 40, std::array<double, 4>{-f, -f, -r, -r}, true).brake_bar, 0, 1e-9);
+  // More than asked of a motor reported counts as no more than asked: the hydraulics don't go short
+  const double even = 600.0 / 4 * 0.97 / 13;  // the rears over their share, the fronts under
+  EXPECT_GT(blend_brakes(c, 40, std::array<double, 4>{-even, -even, -even, -even}, true).brake_bar, 0);
   // Driving torque reported counts for nothing
   EXPECT_DOUBLE_EQ(blend_brakes(c, 40, std::array<double, 4>{5, 5, 5, 5}, true).brake_bar, 40);
 }
@@ -55,7 +95,7 @@ TEST(RegenBlend, NoneWhenNotAskedForOrNoHubs) {
     EXPECT_EQ(r, 0);
   }
   // No brake: nothing
-  EXPECT_EQ(blend_brakes(c, 0, std::nullopt, true).regen_motor_nm[0], 0);
+  EXPECT_EQ(blend_brakes(c, 0, std::array<double, 4>{}, true).regen_motor_nm[0], 0);
   // rwd_emrax: no hub motors
   c.hub = {false, false, false, false};
   const auto none = blend_brakes(c, 40, std::nullopt, true);
@@ -85,34 +125,37 @@ TEST(RegenBlend, RearAxleMotorTakesTheRearShareThatKeepsTheBalance) {
   // (0.55 - 0.35) / 0.65 of the brake: the hydraulics on the rest, the rear's share of all 0.55
   const double k = 0.2 / 0.65;
   EXPECT_NEAR(c.rear_axle_share(), k, 1e-12);
-  const auto s = blend_brakes(c, 40, std::nullopt, true);  // 600 N m at the wheels
-  const double motor = 600 * k * 0.95 / 4.18;
-  EXPECT_NEAR(s.regen_motor_nm[2] + s.regen_motor_nm[3], motor, 1e-9);
+  const double motor = 600 * k * 0.95 / 4.18;  // 600 N m at the wheels
+  // At the onset (the VCU giving nothing yet): a ramp step of it, the hydraulics all of the brake
+  const auto s = blend_brakes(c, 40, std::array<double, 4>{}, true);
+  EXPECT_NEAR(s.regen_motor_nm[2] + s.regen_motor_nm[3], ksu_autonomy::kRegenRamp * motor, 1e-9);
   EXPECT_NEAR(s.regen_motor_nm[2], s.regen_motor_nm[3], 1e-12);
   EXPECT_EQ(s.regen_motor_nm[0], 0);
   EXPECT_EQ(s.regen_motor_nm[1], 0);
-  EXPECT_DOUBLE_EQ(s.brake_bar, 40);  // nothing from the VCU yet
-  // The VCU gives all of it, halved in the rear slots: the hydraulics the rest, and the rear's
-  // share of the total (hydraulic rear plus regen) is 0.55
+  EXPECT_DOUBLE_EQ(s.brake_bar, 40);
+  // The VCU gives all of it, halved in the rear slots: asked for all of it, the hydraulics the
+  // rest, and the rear's share of the total (hydraulic rear plus regen) is 0.55
   const auto given = blend_brakes(c, 40, std::array<double, 4>{0, 0, -motor / 2, -motor / 2}, true);
+  EXPECT_NEAR(given.regen_motor_nm[2] + given.regen_motor_nm[3], motor, 1e-9);
   EXPECT_NEAR(given.regen_wheel_nm, 600 * k, 1e-9);
   const double hydraulic = given.brake_bar / 100 * 1500;
   EXPECT_NEAR(hydraulic + given.regen_wheel_nm, 600, 1e-9);
   EXPECT_NEAR((hydraulic * 0.35 + given.regen_wheel_nm) / 600, 0.55, 1e-9);
   // Stale (nothing from the VCU) or not asked: all hydraulic
   EXPECT_DOUBLE_EQ(blend_brakes(c, 40, std::nullopt, true).brake_bar, 40);
+  EXPECT_EQ(blend_brakes(c, 40, std::nullopt, true).regen_motor_nm[2], 0);
   EXPECT_EQ(blend_brakes(c, 40, std::array<double, 4>{0, 0, -5, -5}, false).regen_motor_nm[2], 0);
   // A share no bigger than the hydraulics' own rear share: no regen
   RegenCar tight = c;
   tight.max_rear_brake_share = 0.35;
-  EXPECT_EQ(blend_brakes(tight, 40, std::nullopt, true).regen_motor_nm[2], 0);
+  EXPECT_EQ(blend_brakes(tight, 40, std::array<double, 4>{}, true).regen_motor_nm[2], 0);
 }
 
 TEST(RegenBlend, FromTheCarsParameters) {
   std::string error;
   for (const char* v : {"ng_4wd_dti", "rwd_emrax", "awd_emrax_dti"}) {
-    const auto params =
-        ksu_daq::models::VehicleParams::load(std::string(KSU_AUTONOMY_DATA_DIR) + "/vehicle_params/" + v + ".toml", error);
+    const auto params = ksu_daq::models::VehicleParams::load(
+        std::string(KSU_AUTONOMY_DATA_DIR) + "/vehicle_params/" + v + ".toml", error);
     ASSERT_TRUE(params) << error;
     const auto car = RegenCar::from(*params, error);
     ASSERT_TRUE(car) << error;

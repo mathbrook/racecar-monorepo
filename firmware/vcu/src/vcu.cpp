@@ -75,6 +75,7 @@ void VCU::drop_out() {
   error_code = ts_error_bits();
   drivetrain->set_enable(false);
   drivetrain->set_torque_limits(false);
+  drivetrain->clear_commands();
   buzzer_active = false;
   hal::digital_write(BUZZER, false);
 
@@ -97,6 +98,7 @@ void VCU::drop_out() {
 void VCU::leave_ready_to_drive() {
   drivetrain->set_enable(false);
   drivetrain->set_torque_limits(false);
+  drivetrain->clear_commands();
   buzzer_active = false;
   hal::digital_write(BUZZER, false);
   current_state = TRACTIVE_SYSTEM_ENERGIZED;
