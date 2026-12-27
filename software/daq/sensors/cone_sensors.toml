@@ -1,0 +1,53 @@
+# The cone sensors the plant simulates (sim/AUTONOMY.md, "Sensors"): what perception would
+# report, as a filter over the track's cones. One file for every number, so a different camera
+# or LiDAR changes this and not the code. Each [table] is one sensor, published on the topic
+# perception/<table>/cones. ksu_daq/sim/cone_sensor.hpp says what each number does.
+#
+# Mounts are placeholders until the sensors' places on the car are designed: metres forward
+# (x) and left (y) of the car's origin (the plant's X, Y: its base_link), and the boresight's
+# angle left of straight ahead.
+#
+# The noise, miss and confusion numbers are guesses of the right order, not measurements:
+# nothing is known of this stack's detectors yet. Recalibrate them against recorded detections
+# (step 4 renders the sensors) rather than trusting them.
+
+# Stereolabs ZED 2i: about 110 x 70 degrees, 30 Hz at 1080p. The cone detector is a network on
+# the images and the depth comes from the stereo pair, so range error grows with distance and
+# colour comes from the image itself.
+[zed2i]
+enabled = true
+rate_hz = 30
+mount_x = 0.5
+mount_y = 0.0
+mount_yaw_deg = 0.0
+fov_h_deg = 110
+range_min_m = 1.0
+range_max_m = 15.0
+range_sigma_m = 0.05          # the range error's standard deviation, at the sensor
+range_sigma_per_m = 0.015     # and how much more for each metre of range
+bearing_sigma_deg = 0.3       # the sideways error, as an angle
+miss_near = 0.02              # the chance a cone in view isn't reported: at no range ...
+miss_far = 0.45               # ... and at range_max_m (it grows with the square of the range)
+colour_confusion_near = 0.01  # the chance a blue or yellow cone is reported as the other
+colour_confusion_far = 0.10   # (an orange one as yellow), the same way
+strays_per_scan = 0.05        # false detections in each scan, on average, anywhere in view
+
+# Ouster OS1, 360 degrees. LiDAR finds the cones well and further out; its colours come from a
+# classifier on the camera's crops, so they are worse.
+[os1]
+enabled = true
+rate_hz = 10
+mount_x = 0.3
+mount_y = 0.0
+mount_yaw_deg = 0.0
+fov_h_deg = 360
+range_min_m = 1.5
+range_max_m = 25.0
+range_sigma_m = 0.03
+range_sigma_per_m = 0.002
+bearing_sigma_deg = 0.2
+miss_near = 0.01
+miss_far = 0.30
+colour_confusion_near = 0.04
+colour_confusion_far = 0.20
+strays_per_scan = 0.10

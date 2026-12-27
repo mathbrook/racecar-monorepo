@@ -1,13 +1,14 @@
 #pragma once
-// Which car the firmware is for (docs/vehicles.md). The five drivetrains
-// kmslap simulates, named the same, with the same inverters as
-// protocols/can's spec/cars.toml. platformio.ini picks one with
-// -D VEHICLE_<NAME>, along with that car's CAN library (custom_vehicle).
-// The node IDs are cars.toml's: AMK uses 1, 2, 5, 6, since node n's
-// Actual Values 2 sits at n + 2 and would collide.
+// Which car the firmware is for (docs/vehicles.md). The seven cars kmslap
+// simulates (five drivetrains on today's car, two on the next-gen car),
+// named the same, with the same inverters as protocols/can's
+// spec/cars.toml. platformio.ini picks one with -D VEHICLE_<NAME>, along
+// with that car's CAN library (custom_vehicle). The node IDs are
+// cars.toml's: AMK uses 1, 2, 5, 6, since node n's Actual Values 2 sits at
+// n + 2 and would collide.
 //
-// rwd_emrax builds; 4wd_dti builds natively (tests) while its VCU side is
-// written; the others need their inverters first.
+// rwd_emrax builds; 4wd_dti and ng_4wd_dti build natively (tests, SIL)
+// while their VCU side is written; the others need their inverters first.
 #include <stddef.h>
 #include <stdint.h>
 
@@ -35,10 +36,22 @@ struct Vehicle {
   const Drive *drives;
   size_t drive_count;
   // The brake pedal travel that's regen only, before the hydraulics
-  // (T.3.2.4a: up to 0.9), as a fraction. 0: no regen. The BSE measures
+  // (T.3.2.4a: up to 0.9), as a fraction. 0: none (no regen, or rwd_emrax's
+  // on top of the hydraulics: rear_axle_regen). The BSE measures
   // travel; the pedal box needs that free travel before the master
   // cylinders
   double regen_brake_travel;
+  // The hydraulics' front share of the brake torque (kmslap's
+  // brake_bias_front, the car's vehicle_params): the stack's regen
+  // (docs/regen.md, "Driverless") keeps the rear's share no bigger, so
+  // regen never moves the balance rearward
+  double brake_bias_front;
+  // The EMRAX at the rear axle regenerates through its Cascadia (rwd_emrax
+  // only, docs/regen.md "rwd_emrax"): on top of the hydraulics, held below
+  // the rear's ideal share of the braking at the car's deceleration
+  // (car_model::ideal_rear_share, less REGEN_REAR_SHARE_MARGIN). false: the
+  // Cascadia never regenerates (the awd_emrax_* cars: their hubs do)
+  bool rear_axle_regen;
 };
 
 // kmslap's Car.hub_ratio and hub_gear_eff: ESTIMATES until the hub
@@ -90,17 +103,28 @@ constexpr Drive FOUR_WD_AMK_DRIVES[] = {
 
 template <size_t N>
 constexpr Vehicle make(const char *name, const Drive (&drives)[N],
-                       double regen_brake_travel) {
-  return {name, drives, N, regen_brake_travel};
+                       double regen_brake_travel, double brake_bias_front,
+                       bool rear_axle_regen = false) {
+  return {name, drives, N, regen_brake_travel, brake_bias_front,
+          rear_axle_regen};
 }
 
 constexpr Vehicle ALL[] = {
-    // The hub cars: kmslap's 0.9 (laptime.run's default with hub motors)
-    make("rwd_emrax", RWD_EMRAX_DRIVES, 0.0),
-    make("awd_emrax_dti", AWD_EMRAX_DTI_DRIVES, 0.9),
-    make("awd_emrax_amk", AWD_EMRAX_AMK_DRIVES, 0.9),
-    make("4wd_dti", FOUR_WD_DTI_DRIVES, 0.9),
-    make("4wd_amk", FOUR_WD_AMK_DRIVES, 0.9),
+    // The hub cars: kmslap's 0.9 (laptime.run's default with hub motors).
+    // The brake bias: kmslap's, today's car 0.65, the next-gen car's ideal
+    // for 1.3 g (car/nextgen.py ideal_brake_bias).
+    // rwd_emrax: no regen travel (its pedal box works the hydraulics from
+    // the start), regen on top of them at the rear, the rear's share of all
+    // braking below its ideal at the deceleration (docs/regen.md, "rwd_emrax")
+    make("rwd_emrax", RWD_EMRAX_DRIVES, 0.0, 0.65, true),
+    make("awd_emrax_dti", AWD_EMRAX_DTI_DRIVES, 0.9, 0.65),
+    make("awd_emrax_amk", AWD_EMRAX_AMK_DRIVES, 0.9, 0.65),
+    make("4wd_dti", FOUR_WD_DTI_DRIVES, 0.9, 0.65),
+    make("4wd_amk", FOUR_WD_AMK_DRIVES, 0.9, 0.65),
+    // The next-gen car (kmslap car/nextgen.py): the 4wd drivetrains in another
+    // car (its mass, geometry and tires: car_model.hpp)
+    make("ng_4wd_dti", FOUR_WD_DTI_DRIVES, 0.9, 0.728),
+    make("ng_4wd_amk", FOUR_WD_AMK_DRIVES, 0.9, 0.728),
 };
 
 // The one this build is for, and which inverter code it needs
@@ -110,9 +134,13 @@ static constexpr const Vehicle &THIS = ALL[0];
 #elif defined(VEHICLE_4WD_DTI)
 static constexpr const Vehicle &THIS = ALL[3];
 #define VEHICLE_HAS_DTI 1
+#elif defined(VEHICLE_NG_4WD_DTI)
+static constexpr const Vehicle &THIS = ALL[5];
+#define VEHICLE_HAS_DTI 1
+#define VEHICLE_NEXTGEN 1
 #elif defined(VEHICLE_AWD_EMRAX_DTI) || defined(VEHICLE_AWD_EMRAX_AMK) ||      \
-    defined(VEHICLE_4WD_AMK)
-#error "only rwd_emrax and 4wd_dti build so far: this car's inverters aren't written yet (docs/vehicles.md)"
+    defined(VEHICLE_4WD_AMK) || defined(VEHICLE_NG_4WD_AMK)
+#error "only rwd_emrax, 4wd_dti and ng_4wd_dti build so far: this car's inverters aren't written yet (docs/vehicles.md)"
 #else
 #error "no vehicle chosen: platformio.ini sets -D VEHICLE_<NAME>"
 #endif

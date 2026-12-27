@@ -87,7 +87,7 @@ public:
   // request can never be over, whatever the inverters say now
   double full_scale() const;
   // Full regen, the same way: what the regen-capable motors can take back
-  // at the wheels (positive; 0 on rwd_emrax)
+  // at the wheels (positive)
   double max_regen_request();
   // The driver's (or traction control's, or the Pi's) request, in those
   // units, out to the motors: on the hub cars split by torque_split.
@@ -102,10 +102,47 @@ public:
   // driver's request, EV.3.1.3); then the power limit as for command()
   void command_motors(const double *pi_motor_nm, double max_total,
                       uint32_t now_ms);
+  // The stack's regen (docs/regen.md, "Driverless"): asked_motor_nm[i] for
+  // drive i, at its motor's shaft, generating (0 or more; what dv_regen_command
+  // asks of its position). The VCU only bounds it, the split is the stack's:
+  // each motor times `fade` (EV.3.3.3's speed rule, 0..1), held to what it
+  // can take back at its speed (its inverter's regen limit: none on the
+  // Cascadia); then the BMS's charge limit and the pack voltage, all alike,
+  // and each wheel's slip, as for the pedal's; then the rear axle's regen to
+  // no more than the hydraulic bias's rear share of it (set_brake_bias), so
+  // regen never moves the braking rearward
+  void command_regen(const double *asked_motor_nm, double fade,
+                     uint32_t now_ms);
+  // The hydraulics' front share of the brake torque (vehicle::THIS's)
+  void set_brake_bias(double front) { brake_bias_front = front; }
+  // The Cascadia regenerates (vehicle::THIS.rear_axle_regen: rwd_emrax
+  // only), its regen held against the hydraulics (set_hydraulic_brake) and
+  // the deceleration (set_motion)
+  void set_rear_axle_regen(bool on) { rear_axle_regen = on; }
+  // The hydraulic brakes' torque now on each axle, N m at the wheels: the
+  // stack's pressure in Driverless Mode, the AN1's line pressures otherwise
+  void set_hydraulic_brake(double front_nm, double rear_nm) {
+    hydraulic_front_nm = front_nm > 0 ? front_nm : 0; // and NaN
+    hydraulic_rear_nm = rear_nm > 0 ? rear_nm : 0;
+  }
+  // The most regen the rear axle may add (N m at the wheels) to hydraulics
+  // of front_nm and rear_nm, decelerating at decel_ms2: the rear's share of
+  // all of it at most s = car_model::ideal_rear_share(decel) less
+  // REGEN_REAR_SHARE_MARGIN, (s (F + R) - R) / (1 - s). 0 once the
+  // hydraulics alone are at s
+  static double rear_regen_room(double front_nm, double rear_nm,
+                                double decel_ms2);
   // What the last command put on all the wheels together, N m (hub cars)
   double total_wheel_torque() const;
   // ...and on drive i's motor
   double motor_torque(size_t i) const { return motor_nm[i]; }
+  // Forget the last command's torques (leaving READY_TO_DRIVE): what the VCU
+  // reports it gives (vcu_motor_torque_commands) is 0 once it gives nothing,
+  // not the last regen or drive it sent
+  void clear_commands() {
+    for (size_t i = 0; i < MAX_DRIVES; i++)
+      wheel[i] = motor_nm[i] = 0;
+  }
   // For the split by axle load: speed (m/s) and acceleration (m/s^2)
   void set_motion(double vx, double ax);
   void set_split(torque_split::Mode mode, double front_bias);
@@ -158,6 +195,12 @@ private:
   // Regen's limits on the motor torques in motor_nm (all negative or 0):
   // the charge limit and the voltage, all alike, then each wheel's slip
   void limit_regen(uint32_t now_ms);
+  // The rear axle's regen held to brake_bias_front's rear share of the
+  // front's (motor_nm and wheel, all negative or 0)
+  void balance_regen();
+  double brake_bias_front = 0.65;
+  bool rear_axle_regen = false;
+  double hydraulic_front_nm = 0, hydraulic_rear_nm = 0;
   double vx = 0, ax = 0;
   torque_split::Mode split_mode = torque_split::Mode::LOAD;
   double front_bias = 0.45;

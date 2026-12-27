@@ -6,7 +6,7 @@ let
   cfg = config.ksu.carComputer;
 
   # protocols/can is the source of truth for the vehicles and the bus bitrate.
-  spec = builtins.fromTOML (builtins.readFile "${inputs.ksu-ms-dbc}/spec/cars.toml");
+  spec = builtins.fromTOML (builtins.readFile "${inputs.can}/spec/cars.toml");
   vehicleNames = builtins.attrNames spec.cars;
   defaultVehicle = lib.findFirst
     (name: spec.cars.${name}.default or false)

@@ -8,8 +8,10 @@ Checks, from vcu_pi_status: the VCU takes the Pi's ceiling while the controller 
 with a bad CRC is rejected and control comes back after; killing the controller drops the VCU
 to local control (silent); stopping it hands control back (not requested).
 """
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -88,7 +90,8 @@ try:
     # it has to settle again before the VCU hands control back
     rejected = status()["vcu_pi_rejected_frames"]
     restarted = time.monotonic()
-    pi = start_control("--ceiling", "100")
+    summary_path = tempfile.mktemp(prefix="control_summary_")
+    pi = start_control("--ceiling", "100", "--summary", summary_path)
     wait_for("the Pi in control again", lambda s: s["vcu_pi_mode"] == "pi", 3)
     if status()["vcu_pi_rejected_frames"] != rejected:
         sys.exit(f"FAIL: the restart counted as rejected frames: {rejected} -> {status()['vcu_pi_rejected_frames']}")
@@ -102,6 +105,13 @@ try:
     pi.terminate()
     if pi.wait(timeout=5) != 0:
         sys.exit("FAIL: ksu_daq_control didn't exit cleanly on SIGTERM")
+    # Its summary is written on the signal too (big-sim stops it that way)
+    with open(summary_path) as f:
+        written = dict(line.strip().split("=", 1) for line in f if "=" in line)
+    os.unlink(summary_path)
+    if written.get("controller") != "fixed" or int(written.get("frames_sent", 0)) < 10:
+        sys.exit(f"FAIL: no summary written on SIGTERM: {written}")
+    print(f"ok: the summary written on SIGTERM: {written['frames_sent']} frames")
     wait_for("then silent", lambda s: s["vcu_pi_reason"] == "silent", 1)
     # It says it's giving control back for a moment before going quiet
     with lock:

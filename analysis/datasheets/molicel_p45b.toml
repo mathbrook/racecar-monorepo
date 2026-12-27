@@ -1,0 +1,36 @@
+# Molicel INR-21700-P45B, 21700 cylindrical. From E-One Moli's "Cell Specifications of
+# INR-21700-P45B", doc INR21700P45B-01 v0.2 (sections 2.4 and 4), copy at
+# https://www.kronium.cz/uploads/p45b-datasheet.pdf. Values marked UNVERIFIED (and listed
+# in `unverified`) are not in that document. Read by kmslap/accumulator/.
+
+model = "INR-21700-P45B"
+form = "cylindrical"
+chemistry = "Li-ion"
+diameter_mm = 21.55                      # 21.40 +/- 0.15
+height_mm = 70.15                        # 70.00 +/- 0.15
+mass_kg = 0.070                          # "70.0 (Max)"
+
+nominal_voltage = 3.6
+capacity_ah = 4.5                        # typical; 4.35 Ah minimum
+voltage_min = 2.5
+voltage_max = 4.2                        # 4.20 +/- 0.05
+
+[discharge]
+continuous_a = 45.0                      # "cycle life is reduced at high rates"
+peak_a = 90.0                            # UNVERIFIED: no pulse rating in the spec; 2x continuous
+peak_s = 1.0                             # UNVERIFIED
+
+[charge]
+continuous_a = 9.0
+
+[resistance]                             # ohms
+acir = 0.008                             # "<= 8 mOhm", 1 kHz, at shipping (30% SOC)
+dcir = 0.015                             # UNVERIFIED: not in the spec, a guess from the
+                                         # P50B sheet's 12.8 mOhm
+
+[temperature_max_c]
+charge_continuous = 60                   # ambient; cell surface limit 70
+discharge_continuous = 60                # ambient
+discharge_intermittent = 80              # cell surface limit
+
+unverified = ["discharge.peak_a", "discharge.peak_s", "resistance.dcir"]

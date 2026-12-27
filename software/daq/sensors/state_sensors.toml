@@ -1,0 +1,28 @@
+# What the stack's own state estimate (software/autonomy, sim/AUTONOMY.md step 3) has to cope
+# with: noise and bias on the VectorNav's frames and on the wheel speeds. The plant sends them
+# exact unless it is run with --state-noise; then this file's numbers are added to every frame
+# it sends. ksu_daq/sim/state_sensors.hpp says what each number does.
+#
+# These are guesses of the right order for a VectorNav GNSS/INS with RTK-less GNSS, held to a
+# few centimetres by the INS between fixes, and for hall-effect wheel speed sensors. Nothing
+# here is measured: recalibrate them against a recorded run of the car (the logger's MCAP).
+# The CAN frames' own resolution (0.01 m/s, 0.01 degrees, 0.01 rad/s, 1 rpm) applies on top.
+#
+# Known: at these numbers the VCU (STANDSTILL_SPEED_MS, 0.1 m/s on the VectorNav's speed, no
+# debounce) loses its standstill on a noisy frame while the car creeps to rest, so Finished can
+# become Emergency in about half the skidpad and autocross runs (tq: VCU standstill debounce).
+
+[vectornav]
+position_sigma_m = 0.05          # per frame, in each of north and east
+position_bias_m = [0.05, -0.05]  # a constant offset, north and east
+velocity_sigma_mps = 0.02        # per frame, in each of north and east; the VCU calls the car stopped under 0.1 m/s
+                                 # of the two together, so a sigma near 0.05 loses it at a standstill (Finished -> Emergency)
+yaw_sigma_deg = 0.2
+yaw_bias_deg = 0.3               # a constant offset
+gyro_sigma_radps = 0.004         # per frame
+gyro_bias_radps = 0.006          # a constant offset, in the yaw rate
+accel_sigma_mps2 = 0.08          # per frame
+accel_bias_mps2 = 0.04           # a constant offset, in both x and y
+
+[wheel_speed]
+sigma_rpm = 3                    # per frame, in each wheel; 1 rpm is 0.024 m/s

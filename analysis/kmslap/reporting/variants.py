@@ -8,7 +8,7 @@ torque controller (vcu/torque_control); the current car with the VCU's traction 
 """
 import numpy as np
 
-from kmslap.car.drivetrain import variant
+from kmslap.car.drivetrain import base_car, variant
 from kmslap.car.params import Car
 from kmslap.events.accel import Result
 
@@ -50,7 +50,7 @@ def accel_run(drivetrain: str, mode: str = "qp", inverters=None, base: Car = Non
     from kmslap.driving.follower import ScriptedDriver
     from kmslap.vcu.firmware import FirmwareController
 
-    car = variant(drivetrain, base or Car().open_aero())
+    car = variant(drivetrain, base or base_car(drivetrain).open_aero())
     controller = FirmwareController(mode="mu_adaptive", belief=car) if mode == "vcu" else None
     res = drive(ScriptedDriver(pedal=lambda t: min(t / 0.1, 1.0)), car, controller=controller,
                 t_max=5.0, log_period=1e-3, torque_mode="load" if mode == "vcu" else mode,

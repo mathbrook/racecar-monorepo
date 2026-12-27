@@ -1,0 +1,11 @@
+{
+  "name": "ksu_devices",
+  "version": "0.1.0",
+  "description": "sim/devices: the device emulations the simulations share (Cascadia CM, ACU): no CAN, no dependencies. For PlatformIO's native env; the other models need toml++ and build with CMake",
+  "platforms": "native",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include",
+    "srcFilter": ["-<*>", "+<cascadia_cm.cpp>", "+<acu.cpp>"]
+  }
+}

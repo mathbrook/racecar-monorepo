@@ -1,0 +1,59 @@
+syntax = "proto3";
+
+package ksu.autonomy.v1;
+
+import "ksu/autonomy/v1/header.proto";
+
+// The stack's yaw rate request to the car computer's torque vectoring (#445): what its path
+// follower plans where the car is, so the hub motors' yaw moment helps follow the line. Published
+// on control/yaw_request by ksu_autonomy_driver every 10 ms while it drives; taken by
+// ksu_daq_control --controller qp|yaw --yaw-request. A request, not a command: the controller
+// takes it only while fresh (stamp within 100 ms of its clock, seq counting up), aims for its own
+// target from the steer once it isn't, and the VCU's supervisor still bounds every motor's torque
+// and their sum (firmware/vcu/docs/pi-supervisor.md). Not the safety path: that stays on CAN.
+message YawRequest {
+  // stamp_ns: when the stack made it, on its clock (the sim's with --fast, CLOCK_REALTIME on the
+  // car); seq: one more each request, so a late or repeated one is dropped
+  Header header = 1;
+  // The stack follows a plan and asks for this. False: it doesn't (not driving, no line, done):
+  // the controller drops any request it holds at once
+  bool active = 2;
+  // The plan's road wheel angle where the car is (its steer feedforward), rad, + left
+  double steer_rad = 3;
+  // The plan's yaw rate there at the car's speed, rad/s, + left (counter-clockwise from above)
+  double yaw_rate_rad_s = 4;
+}
+
+// The endurance pacer's state (#575, software/autonomy pacer.hpp): published on control/pacer by
+// ksu_autonomy_driver each time it trims the pace (every quarter of a lap's planned energy) and
+// every second while it drives an endurance plan. The stack's own: the VCU bounds the torque as
+// ever and knows nothing of the pace (#543).
+message PacerStatus {
+  Header header = 1;
+  // The plan's speeds are scaled by this (never past trackdrive's), and what the budget asks for
+  double pace = 2;
+  double pace_target = 3;
+  // The plan's laps done, weighed by its energy along the lap, and the laps it paces for
+  double laps_done = 4;
+  int32 laps = 5;
+  // kWh spent: the BMS's pack voltage x current integrated, that drawn to what its SOC says (the
+  // pacer's figure), and the SOC's alone
+  double energy_vi_kwh = 6;
+  double energy_used_kwh = 7;
+  double energy_soc_kwh = 8;
+  // kWh left to spend before the plan's soc_end; what a lap may spend from here; what a lap costs at
+  // the plan's own speeds, as measured; left over at the finish if the pace holds (- : short)
+  double remaining_kwh = 9;
+  double need_lap_kwh = 10;
+  double lap_kwh_as_planned = 11;
+  double end_margin_kwh = 12;
+  // The BMS's SOC (0..1) and the plan's to finish with
+  double soc = 13;
+  double soc_end = 14;
+  // The BMS's pack voltage (V) and current (A, + discharging) last heard
+  double pack_voltage = 15;
+  double pack_current = 16;
+  // Trims so far, and whether the last one followed a gap in the current (the SOC's energy taken)
+  uint32 updates = 17;
+  bool gap = 18;
+}

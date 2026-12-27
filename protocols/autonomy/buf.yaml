@@ -1,0 +1,11 @@
+# buf lint (STANDARD) runs in software/autonomy's flake checks
+version: v2
+lint:
+  use:
+    - STANDARD
+  # Foxglove's own schemas, copied as they are (foxglove/LICENSE): not ours to lint
+  ignore:
+    - foxglove
+breaking:
+  use:
+    - FILE

@@ -294,20 +294,22 @@ written. For the Cascadia, the CM manual's command rules:
   M170).
 - **Direction change while enabled:** the inverter disables silently.
 - **Command lost:** RUN fault 0x800 when commands stop or the counter's debounce
-  reaches 20. Fault clearing (a write of 0 to parameter 20) is honoured only while
-  disabled.
+  reaches 20. Clear Faults (a write of 0 to parameter 20) clears them with no condition
+  on the inverter being disabled (5.6.2), all but the hardware gate fault (Appendix D.2).
 - **Its state machines:** the VSM states (start, precharge, wait, ready, running,
   fault, ...) and the inverter states.
 
 Likewise the BMS's current limits and the DTI's drive enable. That code is written once
-per device, in one shared library of device models (C++, with Python bindings, as daq's
-`ksu_daq_models` already does), and used by every simulation:
+per device, in one shared library of device models, `sim/devices` (C++ with Python bindings;
+its own CMake project and Nix flake, with its own tests; the C++ API is still
+`ksu_daq::models`), and used by every simulation:
 
-| Today | Uses |
+| Simulation | Uses (2026-12-23) |
 |---|---|
-| `firmware/vcu/lib/vcu_sim/sim_car.cpp` (Cascadia, BMS) | the Cascadia and Orion models |
-| `firmware/vcu/renode/fakecar.py` (ACU, Cascadia, dash) | the same models, from Python |
-| `software/daq/ksu_daq_plant_app` (Cascadia) and `ksu_daq_bms_sim_app` (Orion) | the same models, in the virtual car |
+| `software/daq/ksu_daq_plant_app` (the virtual car) | `CascadiaCm`: the VCU's M192 goes through the model, which says M170/M171 and the torque the plant gets |
+| `software/daq/ksu_daq_bms_sim_app` (the virtual car) | `Acu` (shutdown relays, precharge) and the pack model; the Orion's frames are still the BMS sim's own |
+| `firmware/vcu/lib/vcu_sim/sim_car.cpp` (the VCU's tests and SIL) | `CascadiaCm`, opt in per test (`Car::inverter_model`), built from `lib/ksu_devices`, a symlink to `sim/devices`; its ACU and BMS helpers are still hand-written frames |
+| `firmware/vcu/renode/fakecar.py` (ACU, Cascadia, dash) | not yet: the Python module has to be built into the Renode tests' environment |
 
 Physics stays where it is: kmslap's models, exported to daq. A device model turns plant
 state into the device's frames, and the VCU's commands into plant inputs.
@@ -346,7 +348,7 @@ can be added later if a message needs one.
   old logs keep working.
 - **The logger's protobuf schema**, from the spec rather than from the DBC
   (`dbc_to_proto.py` today). It keeps today's names and fields so old logs still decode,
-  and gains real enums. The car computer's Ethernet messages (ZeroMQ + protobuf) are
+  and gains real enums. The car computer's Ethernet messages (Zenoh + protobuf) are
   declared in the same spec when they arrive, so a value has one definition whichever
   link carries it.
 - **Docs**: a page per bus and per node listing what's sent, how often and with what

@@ -19,6 +19,11 @@ VCU::VCU(Pedals *pedals, Drivetrain *drivetrain, Accumulator *accumulator,
 }
 
 bool VCU::try_ts_enabled() {
+  // Driverless Mode: ready to drive only by the remote stop's Go, after 5 s
+  // in Ready (DD.3.2.2). The Driverless System has checked the DSB's brakes
+  // for Ready; the RTD button does nothing (nobody's in the car)
+  if (dv_hardware.dsms_on && dv::driverless(dv_hardware.mission))
+    return dv_out.ready_to_drive;
   // EV.10.6.2: the mechanical brakes engaged, so past any regen travel
   if (RTD_button_pressed &&
       (pedals->hydraulic_travel() > MINIMUM_BRAKE_FOR_RTD)) {
@@ -70,6 +75,7 @@ void VCU::drop_out() {
   error_code = ts_error_bits();
   drivetrain->set_enable(false);
   drivetrain->set_torque_limits(false);
+  drivetrain->clear_commands();
   buzzer_active = false;
   hal::digital_write(BUZZER, false);
 
@@ -87,6 +93,15 @@ void VCU::drop_out() {
   current_state = TRACTIVE_SYSTEM_DISABLED;
   hal::digital_write(LOWSIDE1, false);
   hal::digital_write(LOWSIDE2, false);
+}
+
+void VCU::leave_ready_to_drive() {
+  drivetrain->set_enable(false);
+  drivetrain->set_torque_limits(false);
+  drivetrain->clear_commands();
+  buzzer_active = false;
+  hal::digital_write(BUZZER, false);
+  current_state = TRACTIVE_SYSTEM_ENERGIZED;
 }
 
 bool VCU::set_state(state target_state) {
@@ -344,6 +359,8 @@ void VCU::update_inv_can() {
     const Drivetrain::Heard heard = drivetrain->on_frame(msg_in, now_ms);
     if (heard.feedback != Inverter::NOT_MINE) {
       Inverter &inv = drivetrain->inverter(heard.index);
+      if (heard.feedback & Inverter::MOTOR_SPEED)
+        motor_speed_heard[heard.index].heard(now_ms);
       // Traction control works off the rear axle's motor, if there is one
       if (&inv == drivetrain->rear_axle()) {
         if (heard.feedback & Inverter::MOTOR_SPEED)
@@ -384,14 +401,46 @@ void VCU::update_daq_can(uint32_t now) {
 
     if (updater && ota::Service::wants(msg_in))
       updater->on_frame(msg_in, now);
-    else if (msg_in.id == ksu::can::pi_torque_command::kId)
-      pi.on_frame(msg_in.buf.byte, msg_in.length, now);
-    else if (msg_in.id == ksu::can::pi_motor_torque_command::kId)
-      pi.on_motor_frame(msg_in.buf.byte, msg_in.length, now, hub_positions());
-    else
+    else if (!msg_in.is_extended && links::stream_of(msg_in.id) >= 0) {
+      // A module's command, its backup path: taken only if its stream is on
+      // CAN (command_links.hpp)
+      const auto s = links::Stream(links::stream_of(msg_in.id));
+      if (links.admit_can(s, msg_in.buf.byte, msg_in.length, now))
+        on_command(s, msg_in.buf.byte, msg_in.length, now);
+    } else
       update_vehicle_sensors(msg_in);
   }
 }
+
+void VCU::update_links(uint32_t now) {
+  links.receive(now, [&](links::Stream s, const uint8_t *d, uint8_t len) {
+    on_command(s, d, len, now);
+  });
+}
+
+void VCU::on_command(links::Stream s, const uint8_t *data, uint8_t len,
+                     uint32_t now) {
+  switch (s) {
+  case links::PI_CEILING:
+    pi.on_frame(data, len, now);
+    break;
+  case links::PI_MOTORS:
+    pi.on_motor_frame(data, len, now, hub_positions());
+    break;
+  case links::DV_DRIVE:
+    in.dv_command.on_frame(data, len, now);
+    break;
+  case links::DV_REGEN:
+    in.dv_regen.on_frame(data, len, now);
+    break;
+  }
+}
+
+void VCU::send_daq(const can_message &msg) {
+  daq_can->send_controller_message(msg);
+  links.reply(msg.id, msg.buf.byte, msg.length);
+}
+
 
 void VCU::update_vehicle_sensors(const can_message &msg) {
   namespace can = ksu::can;
@@ -411,6 +460,23 @@ void VCU::update_vehicle_sensors(const can_message &msg) {
       break;
     traction.vectornav_accel(float(m.vn_accel_x));
     vn_accel = m.vn_accel_x;
+    break;
+  }
+  // The AN1's brake line pressures (rwd_emrax's regen, docs/regen.md)
+  case can::an1_front_brakepressure::kId: {
+    can::an1_front_brakepressure m;
+    if (from_frame(msg, m)) {
+      brake_front_kpa = m.pressure_kPa;
+      brake_pressure_heard.heard(now_ms);
+    }
+    break;
+  }
+  case can::an1_rear_brakepressure::kId: {
+    can::an1_rear_brakepressure m;
+    if (from_frame(msg, m)) {
+      brake_rear_kpa = m.pressure_kPa;
+      brake_rear_heard.heard(now_ms);
+    }
     break;
   }
   // The four wheels' frames share a layout
@@ -612,7 +678,7 @@ void VCU::send_pi_status_message() {
   m.vcu_pi_driver_torque = nm(driver_nm);
   m.vcu_pi_torque_sent = nm(torque_nm);
   m.vcu_pi_ceiling = ceiling < 0 ? 6553.5 : nm(ceiling);
-  daq_can->send_controller_message(frame(out.pi_status));
+  send_daq(frame(out.pi_status));
 }
 
 uint8_t VCU::hub_positions() const {
@@ -632,6 +698,10 @@ void VCU::send_motor_torque_message() {
     const auto p = size_t(drivetrain->drive(i).position);
     if (p < pi_frame::MOTORS)
       motor[p] = drivetrain->motor_torque(i);
+    // The rear axle's motor (the EMRAX): half its torque in each rear slot,
+    // as dv_regen_command asks of it (docs/regen.md, "rwd_emrax")
+    else if (drivetrain->drive(i).position == vehicle::Position::REAR_AXLE)
+      motor[2] = motor[3] = drivetrain->motor_torque(i) / 2;
   }
   // The codec saturates out of range values, and sends NaN as 0
   auto &m = out.motor_torque.msg;
@@ -639,7 +709,7 @@ void VCU::send_motor_torque_message() {
   m.vcu_motor_torque_fr = motor[1];
   m.vcu_motor_torque_rl = motor[2];
   m.vcu_motor_torque_rr = motor[3];
-  daq_can->send_controller_message(frame(out.motor_torque));
+  send_daq(frame(out.motor_torque));
 }
 
 void VCU::send_traction_control_message() {
@@ -657,4 +727,111 @@ void VCU::send_traction_control_message() {
   m.vcu_tc_scale = traction.scale();
   m.vcu_tc_grip = traction.grip();
   daq_can->send_controller_message(frame(out.traction));
+}
+
+void VCU::send_dv_status_message() {
+  auto &m = out.dv_status.msg;
+  const dv::Mission mission = driverless.mission() != dv::Mission::NONE
+                                  ? driverless.mission()
+                                  : dv_hardware.mission;
+  m.vcu_dv_state = uint8_t(dv_out.status);
+  m.vcu_dv_mission = uint8_t(mission);
+  m.vcu_dv_reason = uint8_t(driverless.reason());
+  m.vcu_dv_relay_closed = dv_out.close_relay;
+  m.vcu_dv_stack_drives = dv_out.stack_drives;
+  m.vcu_dv_hold_brakes = dv_out.hold_brakes;
+  m.vcu_dv_ebs = uint8_t(dv_hardware.ebs);
+  m.vcu_dv_dsms = dv_hardware.dsms_on;
+  m.vcu_dv_remote_stop = dv_hardware.remote_stop;
+  m.vcu_dv_go = dv_hardware.go;
+  m.vcu_dv_stack_alive = in.dv_command.valid(now_ms);
+  // The stack's reason for the Emergency it asked for, or for the abort that
+  // holds the relay open before it ever closed
+  m.vcu_dv_abort_reason = uint8_t(driverless.abort_holds_relay()
+                                      ? driverless.held_reason()
+                                      : driverless.abort_reason());
+  m.vcu_dv_abort_held = driverless.abort_holds_relay();
+  m.vcu_dv_rejected_frames = in.dv_command.bad_frames();
+  send_daq(frame(out.dv_status));
+}
+
+void VCU::send_dv_actuators_message() {
+  auto clamp = [](double v, double lo, double hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  };
+  const auto &cmd = in.dv_command.msg;
+  auto &m = out.dv_actuators.msg;
+  m.vcu_dv_steering_enable = dv_out.stack_drives;
+  m.vcu_dv_steering_target =
+      dv_out.stack_drives ? clamp(cmd.dv_steering_angle, -dv::STEER_LIMIT_DEG,
+                                  dv::STEER_LIMIT_DEG)
+                          : 0.0;
+  // The stack's pressure while it drives, at least the hold's once it has
+  // asked for Finished (#543: a weak brake mustn't leave the car creeping)
+  const double stack_bar =
+      dv_out.brake_floor && cmd.dv_brake_pressure < dv::HOLD_BRAKE_BAR
+          ? dv::HOLD_BRAKE_BAR
+          : cmd.dv_brake_pressure;
+  m.vcu_dv_brake_target = dv_out.stack_drives ? stack_bar
+                          : dv_out.hold_brakes ? dv::HOLD_BRAKE_BAR
+                                               : 0.0;
+  inv_can->send_controller_message(frame(out.dv_actuators));
+}
+
+bool VCU::motors_stopped() const {
+  if (drivetrain->count() == 0)
+    return false;
+  for (size_t i = 0; i < drivetrain->count(); i++) {
+    if (!motor_speed_heard[i].fresh(now_ms, MOTOR_SPEED_STALE_MS))
+      return false;
+    const double rpm = drivetrain->inverter(i).get_motor_rpm();
+    const double wheel_ms = (rpm < 0 ? -rpm : rpm) /
+                            drivetrain->drive(i).gear_ratio *
+                            WHEEL_CIRCUMFRANCE_M / 60;
+    if (!(wheel_ms < dv::STANDSTILL_SPEED_MS))
+      return false;
+  }
+  return true;
+}
+
+double VCU::dv_regen_request(size_t i) const {
+  const auto &m = in.dv_regen.msg;
+  double nm = 0;
+  switch (drivetrain->drive(i).position) {
+  case vehicle::Position::FL: nm = m.dv_regen_fl; break;
+  case vehicle::Position::FR: nm = m.dv_regen_fr; break;
+  case vehicle::Position::RL: nm = m.dv_regen_rl; break;
+  case vehicle::Position::RR: nm = m.dv_regen_rr; break;
+  // The rear axle's motor (the EMRAX, docs/regen.md "rwd_emrax"): the two
+  // rear slots together, at its shaft
+  case vehicle::Position::REAR_AXLE:
+    nm = (m.dv_regen_rl > 0 ? m.dv_regen_rl : 0) +
+         (m.dv_regen_rr > 0 ? m.dv_regen_rr : 0);
+    break;
+  default: return 0;
+  }
+  return nm > 0 ? nm : 0; // and NaN
+}
+
+double VCU::dv_torque_request() const {
+  const double nm = in.dv_command.msg.dv_torque_request;
+  const double most = drivetrain->max_request();
+  return nm < 0 ? 0 : (nm > most ? most : nm);
+}
+
+void VCU::send_command_links_message() {
+  auto &m = out.command_links.msg;
+  m.vcu_link_pi_ceiling_source = links.arbiter(links::PI_CEILING).source();
+  m.vcu_link_pi_motor_source = links.arbiter(links::PI_MOTORS).source();
+  m.vcu_link_dv_drive_source = links.arbiter(links::DV_DRIVE).source();
+  m.vcu_link_dv_regen_source = links.arbiter(links::DV_REGEN).source();
+  m.vcu_link_cm5_up = links.up(links::CM5, now_ms);
+  m.vcu_link_orin_up = links.up(links::ORIN, now_ms);
+  m.vcu_link_switches = links.switches();
+  m.vcu_link_cm5_bad = links.bad_packets(links::CM5);
+  m.vcu_link_orin_bad = links.bad_packets(links::ORIN);
+  m.vcu_link_misrouted = links.misrouted_frames();
+  m.vcu_link_dropped = links.dropped_packets();
+  m.vcu_link_rejected = links.rejected_frames();
+  send_daq(frame(out.command_links));
 }

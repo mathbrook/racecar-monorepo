@@ -49,11 +49,53 @@ def cornering_stiffness(car: Car, tire=None, v: float = 15.0, frac: float = 0.0)
     return out[0], out[1]
 
 
+def steady_state_feedforward(car: Car, k, v, tire=None):
+    """(steer at the road wheels rad, body slip rad, yaw rate rad/s) holding the car on
+    curvature k (1/m) at speed v (m/s), arrays: the single-track model on the tires' own
+    lateral curves (no load transfer), each axle at the slip angle that makes its share of
+    m v^2 k. Steer L k + a_f - a_r, body slip lr k - a_r: past kinematic by the understeer.
+    Past an axle's peak it holds the peak's slip angle."""
+    from kmslap.car.tire import default_tire
+    tire = tire or default_tire()
+    k, v = np.asarray(k, float), np.asarray(v, float)
+    lr = car.front_weight * car.wheelbase                       # CG to the rear axle
+    speeds = np.arange(0.0, max(float(v.max()), 1.0) + 1.0)     # the curves every 1 m/s
+    curves = [[_lateral_curve(tire, fz) for fz in _tire_loads(car, s)] for s in speeds]
+    slip = np.zeros((2, len(k)))
+    for n, (kn, vn) in enumerate(zip(k, v)):
+        for axle, share in ((0, lr / car.wheelbase), (1, 1 - lr / car.wheelbase)):
+            a, fy = curves[min(int(round(vn)), len(speeds) - 1)][axle]
+            peak = int(np.argmax(fy)) + 1
+            slip[axle, n] = math.copysign(np.interp(car.mass * vn ** 2 * abs(kn) * share / 2, fy[:peak], a[:peak]), kn)
+    return car.wheelbase * k + slip[0] - slip[1], lr * k - slip[1], v * k
+
+
 def peak_lateral_accel(car: Car, tire=None, v: float = 15.0) -> float:
     """m/s^2 the four tires' peak lateral forces give (no load transfer)."""
     from kmslap.car.tire import default_tire
     tire = tire or default_tire()
     return 2 * sum(_lateral_curve(tire, fz)[1].max() for fz in _tire_loads(car, v)) / car.mass
+
+
+def power_limited_accel(car: Car, a_max: float, peak_torque: float | None = None):
+    """m/s^2 at speed v (a function): the car pulls at most a_max, within the motor's peak
+    torque (the EMRAX datasheet's, PEAK_TORQUE) and the VCU's power cap, torque <= power
+    limit x motor_eff / motor speed (firmware/vcu power_loop.hpp), through the chain, less
+    drag and rolling. Hub-motor cars: a_max (their power is shared out by the torque split).
+    A profile built with it doesn't ask for speeds the cap keeps the car from."""
+    if car.hub_front or car.hub_rear:
+        return lambda v: a_max
+    from kmslap.car.powertrain import PEAK_TORQUE
+    peak = PEAK_TORQUE["228HV"] if peak_torque is None else peak_torque
+
+    def accel(v: float) -> float:
+        v = max(float(v), 0.1)
+        omega = v / car.tire_radius * car.final_drive
+        t = min(peak, car.power_limit * car.motor_eff / omega)
+        force = t * car.final_drive * car.driveline_eff / car.tire_radius
+        drag = 0.5 * car.rho * car.cda * v * v + car.crr * car.mass * 9.81
+        return min(a_max, (force - drag) / car.mass)
+    return accel
 
 
 def lateral_lqr_gains(car: Car, speeds, fracs=(0.0,), q=(1.0 / 0.1 ** 2, 0.0, 1.0 / 0.05 ** 2, 0.0),
@@ -149,7 +191,7 @@ class PathFollower:
     speed_ki: float = 1.0            # m/s^2 per (m/s * s)
     accel_max: float = 6.0           # m/s^2
     brake_max: float = 16.0          # m/s^2
-    peak_torque: float = 230.0       # Nm at full pedal (the VCU pedal map)
+    peak_torque: float = 240.0       # Nm at full pedal (the VCU pedal map: MAX_TORQUE_LIMIT_NM; the EMRAX itself makes 230)
     slide_lift: tuple = (math.radians(7), math.radians(12))   # rear slip angle: start lifting, fully off
     laps: int | None = None
     coast_time: float = 0.0

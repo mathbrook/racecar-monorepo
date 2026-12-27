@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package ksu.autonomy.v1;
+
+import "ksu/autonomy/v1/header.proto";
+
+// The stack's estimate of the car's own state, from the VectorNav and the wheel speeds on CAN
+// (what the car senses of itself, not the plant's truth). Published on state/estimate.
+//
+// header.frame_id is the frame the pose is in. For now that is the track's frame ("map": x
+// east, y north, m from the track's origin, heading counter-clockwise from east); once the
+// stack maps the track for itself, it is the frame it starts in. The velocities are in the
+// car's own frame (x forward, y left), the rates positive counter-clockwise.
+message StateEstimate {
+  Header header = 1;
+
+  double x = 2;         // m
+  double y = 3;         // m
+  double yaw = 4;       // rad, counter-clockwise from the x axis, in (-pi, pi]
+  double vx = 5;        // m/s, forward
+  double vy = 6;        // m/s, left
+  double yaw_rate = 7;  // rad/s
+  // The last accelerometer reading, m/s^2 (x forward, y left): not filtered
+  double accel_x = 8;
+  double accel_y = 9;
+
+  // The yaw rate gyro's estimated bias, rad/s
+  double gyro_bias = 10;
+
+  // One standard deviation of each estimate, from the filter's covariance
+  double x_std = 11;
+  double y_std = 12;
+  double yaw_std = 13;
+  double vx_std = 14;
+  double vy_std = 15;
+  double yaw_rate_std = 16;
+}

@@ -1,0 +1,101 @@
+Circuit: * S1 LV input front end - r5_short24
+
+WARNING: Less than two connections to node VDS1.  This node is used by BVDS1.
+WARNING: Less than two connections to node VDS2.  This node is used by BVDS2.
+WARNING: Less than two connections to node VGS1.  This node is used by BVGS1.
+WARNING: Less than two connections to node VGS2.  This node is used by BVGS2.
+WARNING: Less than two connections to node GV.  This node is used by BGV.
+WARNING: Less than two connections to node ICAP.  This node is used by BICAP.
+WARNING: Less than two connections to node PTVS.  This node is used by BPTVS.
+WARNING: Less than two connections to node PR6.  This node is used by BPR6.
+WARNING: Less than two connections to node PCL.  This node is used by BPCL.
+WARNING: Less than two connections to node PFET.  This node is used by BPFET.
+WARNING: Less than two connections to node PR6B.  This node is used by BPR6B.
+Direct Newton iteration failed to find .op point.  (Use ".option noopiter" to skip.)
+Starting Gmin stepping
+Gmin = 10
+Gmin = 1.07374
+vernier = 0.5
+Gmin = 0.20016
+vernier = 0.25
+vernier = 0.125
+vernier = 0.0625
+vernier = 0.03125
+vernier = 0.015625
+Gmin = 0.20016
+vernier = 0.0078125
+vernier = 0.00390625
+vernier = 0.00195313
+vernier = 0.000976563
+Gmin = 0.200013
+vernier = 0.000488281
+Gmin = 0
+Gmin stepping succeeded in finding the operating point.
+
+
+vlvin_max: MAX(v(lvin))=2513 FROM 0 TO 0.095
+vlvin_min: MIN(v(lvin))=-2.04554e-016 FROM 0 TO 0.095
+vo_max: MAX(v(vo))=2512.14 FROM 0 TO 0.095
+vo_min: MIN(v(vo))=-378.69 FROM 0 TO 0.095
+lvp_max: MAX(v(lvp))=23.8113 FROM 0 TO 0.095
+lvp_min: MIN(v(lvp))=-4.65715e-012 FROM 0 TO 0.095
+vinp_max: MAX(v(vinp))=39.6114 FROM 0 TO 0.095
+vinp_min: MIN(v(vinp))=-8.67087e-012 FROM 0 TO 0.095
+g_max: MAX(v(g))=2461.25 FROM 0 TO 0.095
+g_min: MIN(v(g))=-374.166 FROM 0 TO 0.095
+gv_max: MAX(v(gv))=20.4868 FROM 0 TO 0.095
+vds1_max: MAX(v(vds1))=958.392 FROM 0 TO 0.095
+vds1_min: MIN(v(vds1))=-1.98385e-007 FROM 0 TO 0.095
+vds2_max: MAX(v(vds2))=0.741124 FROM 0 TO 0.095
+vds2_min: MIN(v(vds2))=-1.40542 FROM 0 TO 0.095
+vgs1_max: MAX(v(vgs1))=19.0816 FROM 0 TO 0.095
+vgs1_min: MIN(v(vgs1))=-22.6454 FROM 0 TO 0.095
+vgs2_max: MAX(v(vgs2))=19.0816 FROM 0 TO 0.095
+vgs2_min: MIN(v(vgs2))=-22.5759 FROM 0 TO 0.095
+isns_max: MAX(i(vsns))=554.723 FROM 0 TO 0.095
+isns_min: MIN(i(vsns))=-1.51589 FROM 0 TO 0.095
+icap_max: MAX(v(icap))=553.613 FROM 0 TO 0.095
+pr6_max: MAX(v(pr6))=6116.55 FROM 0 TO 0.095
+pcl_max: MAX(v(pcl))=97.8927 FROM 0 TO 0.095
+ptvs_max: MAX(v(ptvs))=1.28028e+006 FROM 0 TO 0.095
+itvs_max: MAX(i(d1a))=509.518 FROM 0 TO 0.095
+itvs_min: MIN(i(d1a))=-3.94461e-024 FROM 0 TO 0.095
+pfet_max: MAX(v(pfet))=5851.52 FROM 0 TO 0.095
+efet: INTEG(v(pfet))=4.17861 FROM 0 TO 0.095
+etvs: INTEG(v(ptvs))=0.0440317 FROM 0 TO 0.095
+uvnode_max: MAX(v(uv))=30.2628 FROM 0 TO 0.095
+uvnode_min: MIN(v(uv))=-1.28496e-017 FROM 0 TO 0.095
+ovnode_max: MAX(v(ov))=7.23355 FROM 0 TO 0.095
+ovnode_min: MIN(v(ov))=-3.31283e-018 FROM 0 TO 0.095
+lat_max: MAX(v(lat))=1 FROM 0 TO 0.095
+isns_pk: MAX(i(vsns))=554.723 FROM 0.0799 TO 0.095
+t_ipk: i(vsns)=25.8 AT 0.0800011
+t_open: v(lat)=0.5 AT 0.081499
+i_at_open: i(vsns)=554.667 at 0.081499
+e_fet5: INTEG(v(pfet))=3.78279 FROM 0.0799 TO 0.095
+i2t: INTEG(i(vsns)*i(vsns))=455.953 FROM 0.0799 TO 0.095
+vds_pk: MAX(v(vds1))=958.392 FROM 0.0799 TO 0.095
+vlvin_min5: MIN(v(lvin))=8.3788 FROM 0.0799 TO 0.095
+vo_min5: MIN(v(vo))=-378.69 FROM 0.0799 TO 0.095
+vo_max5: MAX(v(vo))=2512.14 FROM 0.0799 TO 0.095
+pfet_pk: MAX(v(pfet))=5851.52 FROM 0.0799 TO 0.095
+
+
+Date: Sun Dec 27 15:44:33 2026
+Total elapsed time: 2.037 seconds.
+
+tnom = 27
+temp = 27
+method = modified trap
+totiter = 112213
+traniter = 110704
+tranpoints = 49451
+accept = 48883
+rejected = 568
+matrix size = 95
+fillins = 49
+solver = Normal
+Thread vector: 11.0/6.2[2] 2.4/1.8[2] 2.6/1.9[2] 0.1/0.4[1]  2592/500
+Matrix Compiler1: 5.97 KB object code size  1.2/0.6/[0.5]
+Matrix Compiler2: 7.00 KB object code size  0.4/0.6/[0.4]
+

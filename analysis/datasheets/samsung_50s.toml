@@ -1,0 +1,39 @@
+# Samsung SDI INR21700-50S, 21700 cylindrical (power-tool cell). Samsung's spec
+# (INR21700-50S v0.2, Sep 2020) couldn't be read here: the max height is its outline
+# drawing as quoted by resellers, capacity and voltages are the cell's rating, and the rest
+# come from reseller listings (18650batterystore.com, nkon.nl) and are UNVERIFIED (listed
+# in `unverified`). Check them against Samsung's spec before relying on them.
+# Read by kmslap/accumulator/.
+
+model = "INR21700-50S"
+form = "cylindrical"
+chemistry = "Li-ion"
+diameter_mm = 21.25                      # UNVERIFIED
+height_mm = 70.62                        # max, Samsung outline drawing (via reseller)
+mass_kg = 0.072                          # UNVERIFIED: listings say 70-72.7 g
+
+nominal_voltage = 3.6                    # UNVERIFIED
+capacity_ah = 5.0
+voltage_min = 2.5
+voltage_max = 4.2
+
+[discharge]
+continuous_a = 25.0                      # UNVERIFIED: listings say 25 A (some 35 A)
+peak_a = 35.0                            # UNVERIFIED
+peak_s = 1.0                             # UNVERIFIED
+
+[charge]
+continuous_a = 6.0                       # UNVERIFIED
+
+[resistance]                             # ohms
+acir = 0.014                             # UNVERIFIED: "<= 14 mOhm", 1 kHz, reseller table
+dcir = 0.018                             # UNVERIFIED: estimate, ~1.3x the AC figure
+
+[temperature_max_c]
+charge_continuous = 45                   # UNVERIFIED
+discharge_continuous = 60                # UNVERIFIED
+discharge_intermittent = 60              # UNVERIFIED
+
+unverified = ["diameter_mm", "mass_kg", "nominal_voltage", "discharge.continuous_a",
+              "discharge.peak_a", "discharge.peak_s", "charge.continuous_a",
+              "resistance.acir", "resistance.dcir", "temperature_max_c"]

@@ -11,7 +11,7 @@ add board support.
 
 What it sets up:
 
-- **Vehicle:** `ksu.carComputer.vehicle` (default: ksu-ms-dbc's default vehicle) picks the
+- **Vehicle:** `ksu.carComputer.vehicle` (default: the default vehicle in `spec/cars.toml`) picks the
   DBC and the CAN bitrate from protocols/can's `spec/cars.toml`, the source of truth. Don't
   set a bitrate here.
 - **CAN:** any `can*` interface comes up at that bitrate when it appears (systemd-networkd),
@@ -40,7 +40,7 @@ What it sets up:
 ## Pre-reqs
 
 - for non-nixOs systems that have the nix package manager installed:
-    - enable nix flakes (Better tutorial in the ksu_daq repo)
+    - enable nix flakes (software/daq/README.md)
     - install `qemu-user-static qemu-user-binfmt qemu-user curl git` package then in `/etc/nix/nix.conf` add:
         `extra-platforms = aarch64-linux arm-linux`
         `trusted-users = root <your-user-here>`
@@ -99,8 +99,8 @@ are forwarded to localhost; recordings land in `~/.local/state/ksu-virtual/recor
 card drops some frames when the SIL VCU bursts, so watch data with it, but test with
 something else:
 
-- the logger alone, natively: `nix run github:KSU-MS/ksu_daq/cpp-logger -- -c vcan_daq`
-- automated checks: ksu_daq's `checks.x86_64-linux.vm-test`, all virtual CAN in one VM
+- the logger alone, natively, from the repo root: `nix run ./software/daq -- -c vcan_daq`
+- automated checks: software/daq's `checks.x86_64-linux.vm-test`, all virtual CAN in one VM
 
 ## Updating
 
@@ -119,6 +119,6 @@ Over SSH, from this repo:
 `./deploy.sh <host> status` shows generations, failed units and whether a reboot is
 needed. A board that doesn't boot can pick an older generation in its boot menu.
 
-## Updating the DBC or ksu_daq
+## Updating the DBC or the logger
 
-    nix flake update ksu-ms-dbc data_acq
+    nix flake update can data_acq   # re-locks the in-repo protocols/can and software/daq

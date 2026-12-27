@@ -1,0 +1,121 @@
+{
+ "pages": {
+  "sw": {
+   "file": "10_1_Ethernet_Switch.SchDoc",
+   "title": "KSZ9477S switch, SPI level shift",
+   "cols": [
+    [
+     800,
+     3600
+    ],
+    [
+     4100,
+     3600
+    ],
+    [
+     7400,
+     3600
+    ],
+    [
+     10700,
+     3600
+    ]
+   ]
+  },
+  "ck": {
+   "file": "10_2_Ethernet_Clock_ESD_LIDAR.SchDoc",
+   "title": "Clock, straps, ESD, LIDAR power, reset",
+   "cols": [
+    [
+     13100,
+     10300
+    ]
+   ]
+  },
+  "pw": {
+   "file": "10_3_Ethernet_Supplies.SchDoc",
+   "title": "Switch supplies 1V2, 2V5",
+   "x": 13000,
+   "top": 10300
+  },
+  "mg": {
+   "file": "10_4_Ethernet_Magnetics.SchDoc",
+   "title": "Magnetics T1001-T1004",
+   "cols": [
+    [
+     13100,
+     10300
+    ]
+   ]
+  }
+ },
+ "harness": {
+  "SW_STRAPS": [
+   "SW_XI",
+   "SW_XO",
+   "SW_ISET",
+   "SW_S_REXT",
+   "SW_PME_N",
+   "SW_INTRP_N",
+   "SW_SDI",
+   "SW_SDO",
+   "SW_GPIO_1",
+   "SW_SYNCLKO",
+   "SW_LED2_0",
+   "SW_LED2_1",
+   "SW_LED3_1",
+   "SW_LED4_0",
+   "SW_LED4_1",
+   "SW_LED5_1"
+  ],
+  "SW_MDI_P1": [
+   "SW_P1_A_P",
+   "SW_P1_A_N",
+   "SW_P1_B_P",
+   "SW_P1_B_N",
+   "SW_P1_C_P",
+   "SW_P1_C_N",
+   "SW_P1_D_P",
+   "SW_P1_D_N"
+  ],
+  "SW_MDI_P2": [
+   "SW_P2_A_P",
+   "SW_P2_A_N",
+   "SW_P2_B_P",
+   "SW_P2_B_N",
+   "SW_P2_C_P",
+   "SW_P2_C_N",
+   "SW_P2_D_P",
+   "SW_P2_D_N"
+  ],
+  "SW_MDI_P3": [
+   "SW_P3_A_P",
+   "SW_P3_A_N",
+   "SW_P3_B_P",
+   "SW_P3_B_N",
+   "SW_P3_C_P",
+   "SW_P3_C_N",
+   "SW_P3_D_P",
+   "SW_P3_D_N"
+  ],
+  "SW_MDI_P4": [
+   "SW_P4_A_P",
+   "SW_P4_A_N",
+   "SW_P4_B_P",
+   "SW_P4_B_N",
+   "SW_P4_C_P",
+   "SW_P4_C_N",
+   "SW_P4_D_P",
+   "SW_P4_D_N"
+  ]
+ },
+ "single": [
+  "SW_RESET_N"
+ ],
+ "order": [
+  "sw",
+  "ck",
+  "pw",
+  "mg"
+ ]
+}

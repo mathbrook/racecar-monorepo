@@ -26,6 +26,10 @@ remote_app = typer.Typer(no_args_is_help=True, help="Run jobs on another machine
 cluster_app = typer.Typer(no_args_is_help=True, help="Spread jobs over machines (ops.cluster).")
 app.add_typer(remote_app, name="remote")
 app.add_typer(cluster_app, name="cluster")
+from kmslap.accumulator.cli import app as _accumulator_app  # noqa: E402  light: typer only
+app.add_typer(_accumulator_app, name="accumulator")
+from kmslap.chassis.cli import app as _chassis_app  # noqa: E402  light: typer only
+app.add_typer(_chassis_app, name="chassis")
 
 Out = Annotated[Optional[str], typer.Option(help="where to write (default: out/<command>/ in the repo)")]
 
@@ -62,6 +66,11 @@ class Tire(str, Enum):
     curve = "curve"
 
 
+class DvProfile(str, Enum):
+    conservative = "conservative"
+    fast = "fast"
+
+
 class TrackName(str, Enum):
     michigan2026 = "michigan2026"
     ac18 = "ac18"
@@ -69,7 +78,7 @@ class TrackName(str, Enum):
 
 # car/drivetrain.VARIANTS and vcu/torque_control.MODES, here so the CLI stays light
 Drivetrain = Enum("Drivetrain", {k: k for k in ("rwd_emrax", "awd_emrax_dti", "awd_emrax_amk", "4wd_dti",
-                                                "4wd_amk")}, type=str)
+                                                "4wd_amk", "ng_4wd_dti", "ng_4wd_amk")}, type=str)
 TorqueMode = Enum("TorqueMode", {k: k for k in ("fixed", "load", "yaw", "qp", "qp_lc")}, type=str)
 
 
@@ -170,6 +179,30 @@ def endurance(laps: int = 18, margin: Annotated[float, typer.Option(help="fracti
     """Endurance event: wing closed / open / DRS / lift-and-coast compared."""
     from kmslap.events.endurance import compare
     compare(laps, margin, _into(dirs.out("endurance", out, "endurance.png")))
+
+
+@app.command("endurance-trackdrive")
+def endurance_trackdrive(drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
+                         laps: Annotated[Optional[int], typer.Option(help="default: about 22 km of ac18 (19)")] = None,
+                         soc: Annotated[float, typer.Option(help="the pack's charge at the start (D.13.2.2: full)")] = 1.0,
+                         regen: Annotated[bool, typer.Option(help="the stack's braking, regen first on the hub "
+                                                                  "motors (#557); --no-regen: hydraulics only")] = True,
+                         out: Out = None):
+    """big-sim's driverless endurance mission predicted: the trackdrive plan for ~22 km, one stint
+    (no driver change), energy, SOC, pack temperature and each lap (endurance_trackdrive.json)."""
+    import json
+    from pathlib import Path
+    from kmslap.events.endurance import trackdrive_endurance
+    res = trackdrive_endurance(drivetrain.value, laps, soc, regen=regen)
+    s = res.summary
+    for k, v in s.items():
+        if not isinstance(v, list):
+            print(f"  {k}: {v:.4g}" if isinstance(v, float) else f"  {k}: {v}")
+    for n, (t, e, r) in enumerate(zip(s["lap_times_s"], s["lap_energy_kwh"], s["lap_regen_kwh"]), 1):
+        print(f"  lap {n}: {t:.2f} s, {e:.4f} kWh net, {r:.4f} kWh back by regen")
+    path = Path(_into(dirs.out("endurance-trackdrive", out))) / f"endurance_trackdrive_{drivetrain.value}.json"
+    path.write_text(json.dumps(s, indent=1))
+    print(f"  {path}")
 
 
 @app.command()
@@ -334,6 +367,64 @@ def export_plan(track: Annotated[TrackName, typer.Argument()] = TrackName.ac18,
                lateral.value if lateral else None, soc)
 
 
+@app.command("export-dv")
+def export_dv(seed: Annotated[Optional[list[int]], typer.Option("--seed", help="an autocross course per seed "
+                                                                 "(repeatable; default 1, 2, 3)")] = None,
+              drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
+              grip: Annotated[Optional[float], typer.Option(help="the plans' fraction of the tires' grip "
+                                                            "(default: the profile's)")] = None,
+              profile: Annotated[DvProfile, typer.Option(help="the plans' limits: conservative (grip 0.7, "
+                                                         "6 m/s^2) or fast (the car's envelope with a margin, "
+                                                         "plans/dv_*_<drivetrain>_fast)")] = DvProfile.conservative,
+              out: Out = None):
+    """The FSAE Driverless tracks for ksu_daq's plant and the stack's driver: acceleration
+    and skidpad from the rules' layouts, the EBS test, generated autocross courses, each with its cones
+    coloured and a plan to drive it (tracks/dv_*.json, plans/dv_*_<drivetrain>[_fast].{csv,json})."""
+    from pathlib import Path
+    from kmslap.car.export_plant import write_dv
+    write_dv(seed or [1, 2, 3], drivetrain.value, grip, Path(_into(dirs.out("export-dv", out))), profile.value)
+
+
+@app.command("export-trackdrive")
+def export_trackdrive(drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
+                      grip: Annotated[Optional[float], typer.Option(help="the plan's fraction of the tires' grip "
+                                                                    "(default: the conservative DV plans' 0.7)")] = None,
+                      out: Out = None):
+    """The driverless trackdrive plan on ac18 (big-sim --mission trackdrive): the course's centreline
+    as a loop, at the conservative DV plans' limits (plans/ac18_trackdrive_<drivetrain>.{csv,json})."""
+    from pathlib import Path
+    from kmslap.car.export_trackdrive import write_trackdrive
+    write_trackdrive(drivetrain.value, Path(_into(dirs.out("export-trackdrive", out))), grip)
+
+
+@app.command("export-endurance")
+def export_endurance(drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
+                     soc_end: Annotated[float, typer.Option(help="the SOC to finish with (the pack gives out "
+                                                            "at ~0.05)")] = 0.15,
+                     laps: Annotated[int, typer.Option(help="ac18's laps (19: D.12.2.1's ~22 km)")] = 19,
+                     regen: Annotated[Optional[bool], typer.Option("--regen/--no-regen",
+                                                                   help="regen first, #557 (default: the hub cars; rwd_emrax's "
+                                                                        "rear regen is nil at this braking, #580)")] = None,
+                     predict: Annotated[bool, typer.Option(help="then drive it in kmslap, every lap, open loop "
+                                                           "(endurance_plan_<drivetrain>.json)")] = False,
+                     out: Out = None):
+    """The driverless endurance plan (big-sim --mission endurance, #575): trackdrive's line with its speeds
+    the fastest within the pack's usable energy over the laps (mintime.solve_on_line), and what the stack's
+    pacer works to (plans/ac18_endurance_<drivetrain>.{csv,json})."""
+    import json
+    from pathlib import Path
+    from kmslap.car.export_trackdrive import endurance_plan, write_endurance
+    where = Path(_into(dirs.out("export-endurance", out)))
+    plan = endurance_plan(drivetrain.value, soc_end, laps, regen)
+    write_endurance(drivetrain.value, where, plan=plan)
+    if predict:
+        from kmslap.events.endurance import trackdrive_endurance
+        s = trackdrive_endurance(drivetrain.value, laps, regen=bool(plan.regen), plan=plan).summary
+        for k in ("finished", "laps", "driving_time_s", "energy_kwh", "soc_end", "pack_temp_max_c", "fade_s"):
+            print(f"  {k}: {s[k]:.4g}" if isinstance(s[k], float) else f"  {k}: {s[k]}")
+        (where / f"endurance_plan_{drivetrain.value}.json").write_text(json.dumps(s, indent=1))
+
+
 @app.command("torque-bench")
 def torque_bench(car: Annotated[list[Drivetrain], typer.Option("--car", "-c", help="variants (repeatable)")] = [],
                  mode: Annotated[list[TorqueMode], typer.Option("--mode", "-m", help="modes (repeatable)")] = [],
@@ -377,6 +468,13 @@ def dyno(out: Out = None):
     """Dyno pulls vs the inverter logs and the motor model (validation.dyno)."""
     from kmslap.validation.dyno import run_all
     run_all(_into(dirs.out("dyno", out)))
+
+
+@app.command()
+def overpeak(out: Out = None):
+    """Commands above the old 230 N m peak in the dyno logs vs the plant's model (validation.overpeak)."""
+    from kmslap.validation.overpeak import run_all
+    run_all(_into(dirs.out("overpeak", out)))
 
 
 @app.command()

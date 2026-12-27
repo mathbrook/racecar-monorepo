@@ -4,6 +4,8 @@
 #include <cstdint>
 
 #include "accumulator.hpp"
+#include "command_links.hpp"
+#include "driverless.hpp"
 #include "drivetrain.hpp"
 #include "freshness.hpp"
 #include "inverter.hpp"
@@ -81,6 +83,10 @@ private:
     ksu::can::Rx<ksu::can::precharge_status> precharge;
     // VectorNav's speed, for the split by axle load and regen
     ksu::can::Rx<ksu::can::vectornav_velocity> vn_velocity;
+    // The autonomy stack's drive request (driverless.hpp)
+    ksu::can::Rx<ksu::can::dv_drive_command> dv_command;
+    // ...and the regen it asks of each hub motor (docs/regen.md, "Driverless")
+    ksu::can::Rx<ksu::can::dv_regen_command> dv_regen;
   } in;
   uint8_t torque_mode = 0; // Legacy
 
@@ -88,6 +94,8 @@ private:
   uint16_t ts_error_bits();
   bool buzzer_active = false;
   bool RTD_button_pressed = false;
+  // ENABLED or READY_TO_DRIVE was entered by Go, not the RTD button
+  bool rtd_by_go = false;
   bool bspd_ok_hs = false;
   bool bspd_brake_high = false;
   bool bspd_current_high = false;
@@ -109,6 +117,19 @@ private:
   // the most regen asked for this pass (0..1, after the speed rule)
   Freshness charge_limit_heard;
   double regen_share = 0;
+  // rwd_emrax: the brake pedal's regen on top of the hydraulics this pass, N m
+  // at the EMRAX (0 or more; docs/regen.md, "rwd_emrax")
+  double pedal_rear_regen_nm = 0;
+  // The AN1's brake line pressures (0x384 front, 0x385 rear), kPa, and when
+  // each was last heard: rwd_emrax's regen is sized on them
+  Freshness brake_pressure_heard, brake_rear_heard;
+  double brake_front_kpa = 0, brake_rear_kpa = 0;
+  // The stack's regen this pass, per drive, at the motor (0 or more), and
+  // whether it asks for any: only while it drives and its frame is valid
+  double dv_regen_nm[Drivetrain::MAX_DRIVES] = {};
+  bool dv_regen_on = false;
+  // EV.3.3.3's speed rule this pass, 0..1
+  double regen_fade = 0;
 
   // The inverters' frames: their rates are the vendor's (protocols/can devices)
   Periodic timer_10hz = Periodic(100);     // Used for inverter ping
@@ -131,6 +152,9 @@ private:
     ksu::can::Tx<ksu::can::vcu_traction_control> traction;
     ksu::can::Tx<ksu::can::vcu_pi_status> pi_status;
     ksu::can::Tx<ksu::can::vcu_motor_torque_commands> motor_torque;
+    ksu::can::Tx<ksu::can::vcu_dv_status> dv_status;
+    ksu::can::Tx<ksu::can::vcu_dv_actuators> dv_actuators;
+    ksu::can::Tx<ksu::can::vcu_command_links> command_links;
   } out;
 
   state state_last_tick = STARTUP; // To spot transitions in tick()
@@ -144,10 +168,22 @@ public:
   Accumulator *accumulator;
   TractionControl traction;
   PiSupervisor pi;
+  // The Driverless System Status (docs/driverless.md). `dv_hardware`: its
+  // inputs that aren't on CAN yet (the DSMS, the mission switch, the EBS and
+  // DSB, the remote stop, the steering), set by the board or the sim; tick()
+  // fills in the rest (the stack, the TS, the standstill) and keeps the
+  // outputs in `dv_out`
+  dv::DriverlessSystem driverless;
+  dv::Inputs dv_hardware;
+  dv::Outputs dv_out;
 
   canMan *acc_can;
   canMan *inv_can;
   canMan *daq_can;
+  // The modules' command streams: their on-board links (none attached: CAN
+  // only, as the current car) and which source each is taken from
+  // (command_links.hpp, docs/onboard-link.md)
+  links::CommandLinks links;
 
   VCU(Pedals *pedals, Drivetrain *drivetrain, Accumulator *accumulator,
       canMan *acc_can, canMan *inv_can, canMan *daq_can);
@@ -184,6 +220,9 @@ public:
   // that's a fault and there may still be high voltage, else back to
   // TRACTIVE_SYSTEM_DISABLED
   void drop_out();
+  // Ready to drive (or its buzzer) taken back to TRACTIVE_SYSTEM_ENERGIZED:
+  // inverter off, the TS still live
+  void leave_ready_to_drive();
 
   void update_acc_can();
   void update_inv_can();
@@ -191,6 +230,14 @@ public:
   // wheel speed nodes)
   void update_vehicle_sensors(const can_message &msg);
   void update_daq_can(uint32_t now);
+  // The on-board links' packets (before the DAQ bus, each pass)
+  void update_links(uint32_t now);
+  // A command frame its stream's arbiter took, to its receiver
+  void on_command(links::Stream s, const uint8_t *data, uint8_t len,
+                  uint32_t now);
+  // A frame of ours on the DAQ bus, and to the links that want it
+  void send_daq(const can_message &msg);
+  void send_command_links_message();
 
   // OTA is optional, the VCU runs the same without it
   inline void attach_updater(ota::Service *service) { updater = service; }
@@ -221,6 +268,21 @@ public:
   void send_board_readings_messages();
   void send_traction_control_message();
   void send_pi_status_message();
+  void send_dv_status_message();
+  // The actuators' commands: the stack's while it drives, the VCU's hold
+  // before that, nothing otherwise (docs/driverless.md)
+  void send_dv_actuators_message();
+  // dv_drive_command's torque, held to the drivetrain's most (its units)
+  double dv_torque_request() const;
+  // dv_regen_command's regen for drive i's position, N m at the motor, 0 or
+  // more (0 for a drive with no hub position: the EMRAX)
+  double dv_regen_request(size_t i) const;
+  // The Driverless System's standstill while the VectorNav is quiet (#543):
+  // every motor's speed heard within MOTOR_SPEED_STALE_MS, each under
+  // dv::STANDSTILL_SPEED_MS at its wheel
+  bool motors_stopped() const;
+  static constexpr uint32_t MOTOR_SPEED_STALE_MS = 100;
+  Freshness motor_speed_heard[Drivetrain::MAX_DRIVES];
   // The hub cars: what each motor was sent (vcu_motor_torque_commands)
   void send_motor_torque_message();
   // Which of FL, FR, RL, RR the car has: bit n for vehicle::Position n

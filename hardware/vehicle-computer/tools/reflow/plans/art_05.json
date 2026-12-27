@@ -1,0 +1,8 @@
+{"group":"MCU inputs (new)","before":"CM5 block (cleanups)","sha":"1dc0ef5","tag":"MCU inputs","pages":[
+ ["05_MCU_Analog","Block sheet",["Six page symbols, one per four input channels. DIN_SENSE carries the conditioned digital inputs from 05_5 to the buffers on 05_6.","The block keeps its 42 single ports to 00_Top until 00_Top is re-flowed."]],
+ ["05_1_Analog_In_A","APPS, BSE, steering",["Divider, RC filter, BAT54S clamp to 3V3_MCU and a test point per channel."]],
+ ["05_2_Analog_In_B","Brake and EBS pressure",["The second half of the old analog group, so its frame is headed '(continued)'."]],
+ ["05_3_Spare_Analog_A","Spare analog 1-4",["Spare channels, same conditioning as the sensor inputs."]],
+ ["05_4_Spare_Analog_B","Spare 5-6, SDC sense",["Spare channels 5 and 6 and the SDC_BSPD_IN/OUT sense dividers."]],
+ ["05_5_Digital_In_A","DSMS, RES",["DSMS and RES go/stop input conditioning; DIN_SENSE harness to 05_6."]],
+ ["05_6_Digital_In_B","EBS state, TS active, buffers",["EBS state and TS active conditioning, and the U501-U503 buffers to the MCU.","The DIN_SENSE harness connector sits under the inputs because the buffers fill the right side."]]]}

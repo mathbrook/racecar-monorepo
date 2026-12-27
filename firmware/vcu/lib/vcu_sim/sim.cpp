@@ -106,6 +106,15 @@ bool flexcan_1_has_new_msg(can_message *out) { return read_bus(buses[0], out); }
 bool flexcan_2_has_new_msg(can_message *out) { return read_bus(buses[1], out); }
 bool flexcan_3_has_new_msg(can_message *out) { return read_bus(buses[2], out); }
 
-void flexcan_1_send_msg(can_message *m) { buses[0].tx.push_back(*m); }
-void flexcan_2_send_msg(can_message *m) { buses[1].tx.push_back(*m); }
-void flexcan_3_send_msg(can_message *m) { buses[2].tx.push_back(*m); }
+void flexcan_1_send_msg(can_message *m) {
+  buses[0].tx.push_back(*m);
+  buses[0].tx_total++;
+}
+void flexcan_2_send_msg(can_message *m) {
+  buses[1].tx.push_back(*m);
+  buses[1].tx_total++;
+}
+void flexcan_3_send_msg(can_message *m) {
+  buses[2].tx.push_back(*m);
+  buses[2].tx_total++;
+}

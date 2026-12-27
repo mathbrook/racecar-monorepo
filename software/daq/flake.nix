@@ -21,9 +21,35 @@
     # The VCU firmware as a Linux program (its SIL), for checking the controller against
     # the VCU's supervisor in the VM test. On its own nixpkgs, the one it's tested with.
     kms-vcu.url = "path:../../firmware/vcu";
+
+    # The stack's transport and messages, for the plant's cone sensors to publish on (built from
+    # these sources: software/autonomy takes this directory the same way)
+    autonomy_src = {
+      url = "path:../autonomy";
+      flake = false;
+    };
+    autonomy_protos = {
+      url = "path:../../protocols/autonomy";
+      flake = false;
+    };
+
+    # The device models (Cascadia, ACU, the pack ...), the one emulation every simulation uses
+    # (protocols/DESIGN.md "One emulation per device"): built into the plant and the BMS sim from
+    # these sources
+    devices_src = {
+      url = "path:../../sim/devices";
+      flake = false;
+    };
+
+    # kmslap's launch/traction controller, the one the VCU vendors (lib/vcu_control): the Pi's slip
+    # control builds from the same source, not a copy
+    vcu_control_src = {
+      url = "path:../../firmware/vcu/lib/vcu_control";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, ... }:
+  outputs = { self, nixpkgs, can_pkg_flake, kms-vcu, autonomy_src, autonomy_protos, vcu_control_src, devices_src, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
@@ -36,10 +62,17 @@
       my_overlays = [
         (final: prev: {
           foxglove-sdk = final.callPackage ./nix/foxglove-sdk.nix { };
+          # zenoh 1.10.1 for the stack's transport: nixpkgs' pin here has an older one
+          zenoh-c = final.callPackage "${autonomy_src}/nix/zenoh-c.nix" { };
+          zenoh-cpp = final.callPackage "${autonomy_src}/nix/zenoh-cpp.nix" { };
           ksu_can = perVehicle (vehicle: final.callPackage ./nix/vehicle-can.nix { inherit vehicle; });
           ksu_can_default_vehicle = defaultVehicle;
           ksu_daq = perVehicle (vehicle: final.callPackage ./nix/ksu-daq-cpp.nix {
             inherit vehicle;
+            autonomySrc = autonomy_src;
+            autonomyProtos = autonomy_protos;
+            vcuControlSrc = vcu_control_src;
+            devicesSrc = devices_src;
             daqRev = self.shortRev or self.dirtyShortRev or "unknown";
             # The DBC is in this repo (protocols/can), so its revision is the repo's
             dbcRev = can_pkg_flake.shortRev or self.shortRev or self.dirtyShortRev or "unknown";
@@ -70,7 +103,6 @@
         inherit (pkgs) can_pkg foxglove-sdk;
         default = pkgs.ksu_daq.${defaultVehicle};
         ksu_daq = pkgs.ksu_daq.${defaultVehicle};
-        ksu_daq_models_py = pkgs.callPackage ./nix/ksu-daq-models-py.nix { };
         virtual-car = pkgs.callPackage ./nix/virtual-car.nix { ksu_daq = pkgs.ksu_daq.${defaultVehicle}; };
       }
       // nixpkgs.lib.mapAttrs' (vehicle: pkg: nixpkgs.lib.nameValuePair "ksu-can-${vehicle}" pkg) pkgs.ksu_can

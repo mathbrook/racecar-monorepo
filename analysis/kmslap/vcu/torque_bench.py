@@ -21,8 +21,7 @@ from multiprocessing import Pool
 
 import numpy as np
 
-from kmslap.car.drivetrain import variant
-from kmslap.car.params import Car
+from kmslap.car.drivetrain import base_car, variant
 
 CARS = ("4wd_dti", "4wd_amk", "awd_emrax_dti", "awd_emrax_amk")
 MODES = ("load", "yaw", "qp")
@@ -48,7 +47,7 @@ def accel(name, mode, params, inverters=None):
     from kmslap.driving.drive import drive
     from kmslap.driving.follower import ScriptedDriver
     from kmslap.reporting.variants import as_accel_result
-    car = variant(name, Car().open_aero())
+    car = variant(name, base_car(name).open_aero())
     d = drive(ScriptedDriver(pedal=lambda t: min(t / 0.1, 1.0)), car, t_max=5.0, log_period=1e-3,
               torque_controller=_controller(car, mode, params), inverters=_inverters(car, inverters)).df
     r = as_accel_result(d, car)

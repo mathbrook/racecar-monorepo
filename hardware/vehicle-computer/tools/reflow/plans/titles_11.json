@@ -1,0 +1,4 @@
+{"11_GMSL2":"GMSL2 cameras (block): pages and their links",
+ "11_1_GMSL2_Deserializer":"GMSL2: MAX9296A deserializer U1103",
+ "11_2_GMSL2_Decoupling_PoC":"GMSL2: deserializer decoupling, camera power-over-coax switches",
+ "11_3_GMSL2_Supplies":"GMSL2: 1V2_GMSL buck U1104, 1V8_GMSL LDO U1105"}

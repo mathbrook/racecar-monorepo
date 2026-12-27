@@ -2,3 +2,8 @@ result
 result-*
 .lfs-cardata-id
 *.egg-info/
+
+# Rules, SES/ESF templates and reference documents in the root: copyrighted, never committed
+/*.pdf
+/*.xlsx
+/*.docx

@@ -42,6 +42,7 @@ class PlantModel {
   const std::vector<double>& state() const { return state_; }
   const std::vector<double>& inputs() const { return inputs_; }
   const std::vector<double>& outputs() const { return outputs_; }
+  const std::vector<double>& params() const { return params_; }
   const std::vector<double>& initial_state() const { return initial_state_; }
 
  private:

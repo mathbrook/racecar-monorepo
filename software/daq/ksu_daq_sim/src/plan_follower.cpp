@@ -36,7 +36,7 @@ double pymod(double a, double b) {
 
 }  // namespace
 
-std::optional<Plan> Plan::load(const std::string& json_path, std::string& error) {
+std::optional<Plan> Plan::load(const std::string& json_path, std::string& error, bool with_line) {
   try {
     std::ifstream jin(json_path);
     if (!jin) {
@@ -45,8 +45,12 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
     }
     const auto j = nlohmann::json::parse(jin);
     Plan p;
-    p.length = j.at("plan").at("line_length_m").get<double>();
-    p.lap_time = j.at("plan").value("lap_time_s", 0.0);
+    if (with_line) {
+      p.length = j.at("plan").at("line_length_m").get<double>();
+      p.lap_time = j.at("plan").value("lap_time_s", 0.0);
+      p.closed = j.at("plan").value("closed", true);
+      p.s_finish = j.at("plan").value("s_finish", -1.0);
+    }
     const auto& g = j.at("follower").at("gains");
     p.lateral = g.value("lateral", "lqr");
     if (p.lateral != "lqr" && p.lateral != "pid") {
@@ -58,6 +62,7 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
     p.k_yaw = g.at("k_yaw").get<double>();
     p.k_lateral_i = g.at("k_lateral_i").get<double>();
     p.speed_preview = g.at("speed_preview").get<double>();
+    p.steer_preview = g.value("steer_preview", 0.0);
     p.speed_kp = g.at("speed_kp").get<double>();
     p.speed_ki = g.at("speed_ki").get<double>();
     p.accel_max = g.at("accel_max").get<double>();
@@ -75,6 +80,9 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
     if (p.lqr.size() != p.lqr_speeds.size() || p.lqr.front().size() != p.lqr_fracs.size()) {
       error = json_path + ": the LQR table doesn't match its speeds and fractions";
       return std::nullopt;
+    }
+    if (!with_line) {
+      return p;
     }
 
     std::string csv_path = json_path;
@@ -104,6 +112,13 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
       }
       at.push_back(col[name]);
     }
+    // The pacer's columns: both or neither, and both when the plan has a pacer (#575)
+    const bool paced = j.at("plan").contains("pacer");
+    if (col.contains("v_max") != col.contains("e_cum") || (paced && !col.contains("v_max"))) {
+      error = csv_path + ": " + (paced ? "an endurance plan (plan.pacer) needs" : "a plan has both or neither of") +
+              " the columns v_max and e_cum";
+      return std::nullopt;
+    }
     while (std::getline(cin, line)) {
       std::istringstream row(line);
       std::vector<double> cells;
@@ -112,6 +127,12 @@ std::optional<Plan> Plan::load(const std::string& json_path, std::string& error)
       }
       for (size_t f = 0; f < at.size(); ++f) {
         fields[f]->push_back(cells.at(at[f]));
+      }
+      // An endurance plan's (kmslap export-endurance, #575): the most the pacer may ask for, and the
+      // plan's energy along the lap. Neither, or both
+      if (col.contains("v_max") && col.contains("e_cum")) {
+        p.v_max.push_back(cells.at(col["v_max"]));
+        p.e_cum.push_back(cells.at(col["e_cum"]));
       }
     }
     if (p.s.size() < 10) {
@@ -150,6 +171,10 @@ std::optional<PlanFollower> PlanFollower::create(Plan plan, const models::Vehicl
 
 // Path.ahead: the first point at least dist past point i, around the loop
 size_t PlanFollower::ahead(size_t i, double dist) const {
+  if (!plan_.closed) {  // an open line stops at its end
+    const double s = std::min(plan_.s[i] + dist, plan_.s.back());
+    return std::min(size_t(std::lower_bound(plan_.s.begin(), plan_.s.end(), s) - plan_.s.begin()), plan_.s.size() - 1);
+  }
   const double rem = pymod(plan_.s[i] + dist, plan_.length);
   return size_t(std::lower_bound(plan_.s.begin(), plan_.s.end(), rem) - plan_.s.begin()) % plan_.s.size();
 }
@@ -158,10 +183,13 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
   const auto& p = plan_;
   const size_t n = p.s.size();
 
-  // The nearest point, searching forward from the last
+  // The nearest point, searching forward from the last (on an open line, to its end)
   size_t best = i_;
   double best_d = INFINITY;
   for (size_t k = 0; k < 200; ++k) {
+    if (!p.closed && i_ + k >= n) {
+      break;
+    }
     const size_t j = (i_ + k) % n;
     const double d = std::hypot(p.x[j] - o.X, p.y[j] - o.Y);
     if (d < best_d) {
@@ -169,12 +197,21 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
       best = j;
     }
   }
-  if (best + n / 2 < i_) {
+  const double dt = t_last_ ? t - *t_last_ : 0.0;
+  // Continuity: on along the line no further than the car could have gone (round the loop's end
+  // on a closed plan). The first step on a plan has nothing to compare with
+  if (placed_) {
+    const double along = best >= i_ ? p.s[best] - p.s[i_] : p.s[best] + p.length - p.s[i_];
+    if (along > std::hypot(o.vx, o.vy) * dt + kJumpMarginM) {
+      continuity_lost_ = true;
+    }
+  }
+  placed_ = true;
+  if (p.closed && best + n / 2 < i_) {
     ++laps_done_;
     lap_times_.push_back(t);
   }
   i_ = best;
-  const double dt = t_last_ ? t - *t_last_ : 0.0;
   t_last_ = t;
   const size_t i = i_;
 
@@ -187,10 +224,15 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
   const double beta = lr * p.k[i] + (p.beta_ff[i] - lr * p.k[i]) * slip;
   h = h - beta;  // the body's planned heading
   const double e_head = pymod(o.psi - h + kPi, 2 * kPi) - kPi;
-  const size_t j = ahead(i, 0.0);  // the plan's steer already leads: no preview
+  e_head_ = e_head;
+  // A minimum-time plan's steer already leads (steer_preview 0); a DV plan's is kinematic, and
+  // looks ahead by the steering's lag
+  const size_t j = ahead(i, p.steer_preview * o.vx);
   const double kin = car_.wheelbase * p.k[j];
   const double delta_ff = kin + (p.steer_ff[j] - kin) * slip;
   const double yaw_ref = p.yaw_ff[i] * ratio;
+  steer_ff_ = delta_ff;
+  yaw_rate_ff_ = yaw_ref;
 
   // The lateral feedback: LQR on the path errors (its gains for this speed and how near the
   // tires are to their peak), or the PID's fixed gains
@@ -225,12 +267,23 @@ DriverCommand PlanFollower::operator()(double t, const DriverObs& o) {
   const size_t end = ahead(i, p.speed_preview * o.vx);
   double target = INFINITY;
   for (size_t w = i;; w = (w + 1) % n) {
-    target = std::min(target, p.v[w]);
+    target = std::min(target, target_speed(w));  // the plan's own at pace 1 (x 1 is exact)
     if (w == end) {
       break;
     }
   }
-  const double a_ff = p.a_target[end];
+  // At a pace, v dv/ds scales by its square; held to v_max, the plan's own there
+  double a_ff = p.a_target[end] * (p.v_max.empty() || pace_ * p.v[end] <= p.v_max[end] ? pace_ * pace_ : 1.0);
+  // A stop set (set_stop): the target held to what braking at its rate leaves, from the end of
+  // the preview, and that rate as the feedforward while it's the lower
+  if (stop_at_ >= 0) {
+    const double to_go = stop_at_ - (distance() + p.speed_preview * std::max(o.vx, 0.0));
+    const double cap = to_go > 0 ? std::sqrt(2 * stop_decel_ * to_go) : 0.0;
+    if (cap < target) {
+      target = cap;
+      a_ff = cap > 0 ? -stop_decel_ : std::min(a_ff, 0.0);
+    }
+  }
   const double err = target - o.vx;
   double a_des = a_ff + p.speed_kp * err + integral_;
   if (std::abs(a_ff) < 0.5 && -p.brake_max < a_des && a_des < p.accel_max) {

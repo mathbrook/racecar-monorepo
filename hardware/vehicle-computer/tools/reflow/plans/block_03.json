@@ -1,0 +1,55 @@
+{
+ "pages": {
+  "s1": {
+   "file": "03_1_BSPD_Sensing.SchDoc",
+   "title": "BSPD sensing and comparators",
+   "x": 12700,
+   "top": 10300
+  },
+  "s2": {
+   "file": "03_2_BSPD_Timer_Latch.SchDoc",
+   "title": "BSPD timer and latch",
+   "x": 12700,
+   "top": 10300
+  },
+  "s3": {
+   "file": "03_3_BSPD_Thresholds_Status.SchDoc",
+   "title": "BSPD thresholds and status",
+   "x": 12700,
+   "top": 10300
+  }
+ },
+ "harness": {
+  "BSPD_THR": [
+   "VTH_I",
+   "VTH_P",
+   "VMID",
+   "VTH_HI",
+   "VTH_LO"
+  ],
+  "BSPD_CMP": [
+   "I_HIGH",
+   "P_HIGH",
+   "SOK_RAW"
+  ],
+  "BSPD_TMR": [
+   "TIMER",
+   "PRE_N",
+   "SOK_FILT"
+  ]
+ },
+ "single": [
+  "BSPD_TRIP"
+ ],
+ "order": [
+  "s1",
+  "s2",
+  "s3"
+ ],
+ "io": {
+  "BSPD_TRIP": {
+   "s2": "output",
+   "s3": "input"
+  }
+ }
+}

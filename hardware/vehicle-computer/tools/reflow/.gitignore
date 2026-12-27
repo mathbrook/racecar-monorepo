@@ -1,0 +1,9 @@
+# work outputs
+*.json
+!plans/*.json
+*.csv
+!plans/baseline_netlist.csv
+pngs/
+work/
+docs.txt
+__pycache__/

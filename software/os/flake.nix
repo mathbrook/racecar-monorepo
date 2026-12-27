@@ -25,7 +25,7 @@
     jetpack.url = "github:anduril/jetpack-nixos/61216b6fc78a0cbb0de2e45adb9c7131afe78d3c";
 
     # The source of truth for the DBC, the vehicles and the CAN bitrate.
-    ksu-ms-dbc = {
+    can = {
       url = "path:../../protocols/can";
       inputs.nixpkgs.follows = "nixpkgs";
     };
@@ -33,7 +33,7 @@
     data_acq = {
       url = "path:../daq";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.can_pkg_flake.follows = "ksu-ms-dbc";
+      inputs.can_pkg_flake.follows = "can";
     };
 
     data_offload_app.url = "github:KSU-ms/data_offload_app";

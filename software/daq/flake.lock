@@ -1,5 +1,29 @@
 {
   "nodes": {
+    "autonomy_protos": {
+      "flake": false,
+      "locked": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../protocols/autonomy",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "autonomy_src": {
+      "flake": false,
+      "locked": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "original": {
+        "path": "../autonomy",
+        "type": "path"
+      },
+      "parent": []
+    },
     "can": {
       "inputs": {
         "nixpkgs": "nixpkgs"
@@ -28,6 +52,18 @@
       },
       "original": {
         "path": "../../protocols/can",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "devices_src": {
+      "flake": false,
+      "locked": {
+        "path": "../../sim/devices",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../sim/devices",
         "type": "path"
       },
       "parent": []
@@ -116,9 +152,13 @@
     },
     "root": {
       "inputs": {
+        "autonomy_protos": "autonomy_protos",
+        "autonomy_src": "autonomy_src",
         "can_pkg_flake": "can_pkg_flake",
+        "devices_src": "devices_src",
         "kms-vcu": "kms-vcu",
-        "nixpkgs": "nixpkgs_3"
+        "nixpkgs": "nixpkgs_3",
+        "vcu_control_src": "vcu_control_src"
       }
     },
     "systems": {
@@ -135,6 +175,18 @@
         "repo": "default",
         "type": "github"
       }
+    },
+    "vcu_control_src": {
+      "flake": false,
+      "locked": {
+        "path": "../../firmware/vcu/lib/vcu_control",
+        "type": "path"
+      },
+      "original": {
+        "path": "../../firmware/vcu/lib/vcu_control",
+        "type": "path"
+      },
+      "parent": []
     }
   },
   "root": "root",

@@ -1,0 +1,103 @@
+Circuit: * S1 LV input front end - r4b_iso1_v1
+
+WARNING: Less than two connections to node VDS1.  This node is used by BVDS1.
+WARNING: Less than two connections to node VDS2.  This node is used by BVDS2.
+WARNING: Less than two connections to node VGS1.  This node is used by BVGS1.
+WARNING: Less than two connections to node VGS2.  This node is used by BVGS2.
+WARNING: Less than two connections to node GV.  This node is used by BGV.
+WARNING: Less than two connections to node ICAP.  This node is used by BICAP.
+WARNING: Less than two connections to node PTVS.  This node is used by BPTVS.
+WARNING: Less than two connections to node PR6.  This node is used by BPR6.
+WARNING: Less than two connections to node PCL.  This node is used by BPCL.
+WARNING: Less than two connections to node PFET.  This node is used by BPFET.
+WARNING: Less than two connections to node PR6B.  This node is used by BPR6B.
+Direct Newton iteration failed to find .op point.  (Use ".option noopiter" to skip.)
+Starting Gmin stepping
+Gmin = 10
+Gmin = 1.07374
+vernier = 0.5
+Gmin = 0.20016
+vernier = 0.25
+vernier = 0.125
+vernier = 0.0625
+vernier = 0.03125
+vernier = 0.015625
+Gmin = 0.20016
+vernier = 0.0078125
+vernier = 0.00390625
+vernier = 0.00195313
+vernier = 0.000976563
+Gmin = 0.200013
+vernier = 0.000488281
+Gmin = 0
+Gmin stepping succeeded in finding the operating point.
+
+
+vlvin_max: MAX(v(lvin))=24.6659 FROM 0 TO 0.25
+vlvin_min: MIN(v(lvin))=-39.5544 FROM 0 TO 0.25
+vo_max: MAX(v(vo))=23.8165 FROM 0 TO 0.25
+vo_min: MIN(v(vo))=3.96806e-007 FROM 0 TO 0.25
+lvp_max: MAX(v(lvp))=23.8116 FROM 0 TO 0.25
+lvp_min: MIN(v(lvp))=3.96724e-007 FROM 0 TO 0.25
+vinp_max: MAX(v(vinp))=24.4592 FROM 0 TO 0.25
+vinp_min: MIN(v(vinp))=-34.8193 FROM 0 TO 0.25
+g_max: MAX(v(g))=35.3405 FROM 0 TO 0.25
+g_min: MIN(v(g))=-34.8195 FROM 0 TO 0.25
+gv_max: MAX(v(gv))=18.7123 FROM 0 TO 0.25
+vds1_max: MAX(v(vds1))=23.9713 FROM 0 TO 0.25
+vds1_min: MIN(v(vds1))=-0.646622 FROM 0 TO 0.25
+vds2_max: MAX(v(vds2))=46.9784 FROM 0 TO 0.25
+vds2_min: MIN(v(vds2))=-0.618418 FROM 0 TO 0.25
+vgs1_max: MAX(v(vgs1))=18.7485 FROM 0 TO 0.25
+vgs1_min: MIN(v(vgs1))=-0.0361859 FROM 0 TO 0.25
+vgs2_max: MAX(v(vgs2))=18.7485 FROM 0 TO 0.25
+vgs2_min: MIN(v(vgs2))=-0.0567432 FROM 0 TO 0.25
+isns_max: MAX(i(vsns))=11.6887 FROM 0 TO 0.25
+isns_min: MIN(i(vsns))=-14.7711 FROM 0 TO 0.25
+icap_max: MAX(v(icap))=11.0767 FROM 0 TO 0.25
+pr6_max: MAX(v(pr6))=0.0221371 FROM 0 TO 0.25
+pcl_max: MAX(v(pcl))=0.10201 FROM 0 TO 0.25
+ptvs_max: MAX(v(ptvs))=4.10841e-008 FROM 0 TO 0.25
+itvs_max: MAX(i(d1a))=1.0246e-009 FROM 0 TO 0.25
+itvs_min: MIN(i(d1a))=-1.0395e-009 FROM 0 TO 0.25
+pfet_max: MAX(v(pfet))=243.921 FROM 0 TO 0.25
+efet: INTEG(v(pfet))=0.838277 FROM 0 TO 0.25
+etvs: INTEG(v(ptvs))=6.02997e-009 FROM 0 TO 0.25
+uvnode_max: MAX(v(uv))=1.50761 FROM 0 TO 0.25
+uvnode_min: MIN(v(uv))=-0.642268 FROM 0 TO 0.25
+ovnode_max: MAX(v(ov))=0.388686 FROM 0 TO 0.25
+ovnode_min: MIN(v(ov))=-0.165587 FROM 0 TO 0.25
+lat_max: MAX(v(lat))=0 FROM 0 TO 0.25
+ptvs_pk: MAX(v(ptvs))=4.10841e-008 FROM 0.0799 TO 0.0875
+etvs_pulse: INTEG(v(ptvs))=1.06034e-010 FROM 0.0799 TO 0.0875
+itvs_pk: MAX(i(d1a))=1.0246e-009 FROM 0.0799 TO 0.0875
+itvs_neg: MIN(i(d1a))=-1.0395e-009 FROM 0.0799 TO 0.0875
+vlvin_pk: MAX(v(lvin))=24.6659 FROM 0.0799 TO 0.0875
+vlvin_neg: MIN(v(lvin))=-39.5544 FROM 0.0799 TO 0.0875
+vlvp_pre: v(lvp)=23.8058 at 0.0799
+vlvp_min_dist: MIN(v(lvp))=1.74591 FROM 0.0799 TO 0.2
+t_rec: v(lvp)=20 AT 0.0991715
+vinp_pk: MAX(v(vinp))=24.4592 FROM 0.0799 TO 0.0875
+vinp_neg: MIN(v(vinp))=-34.8193 FROM 0.0799 TO 0.0875
+pr6_pulse: MAX(v(pr6))=0.0221371 FROM 0.0799 TO 0.0875
+pcl_pulse: MAX(v(pcl))=0.10201 FROM 0.0799 TO 0.0875
+
+
+Date: Sun Dec 27 15:46:07 2026
+Total elapsed time: 2.088 seconds.
+
+tnom = 27
+temp = 27
+method = modified trap
+totiter = 122533
+traniter = 121041
+tranpoints = 52715
+accept = 51907
+rejected = 808
+matrix size = 90
+fillins = 49
+solver = Normal
+Thread vector: 17.0/6.5[2] 1.9/1.6[2] 2.9/1.5[2] 0.2/0.4[1]  2592/500
+Matrix Compiler1: 5.87 KB object code size  1.1/0.4/[0.4]
+Matrix Compiler2: off  [0.4]/0.6/0.5
+

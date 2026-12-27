@@ -23,6 +23,9 @@ void usage(const char* program, std::ostream& out) {
       << "  -s, --stats-interval SEC   seconds between log lines with counts (default 60, 0 = off)\n"
       << "      --chrony-sock PATH     send the VectorNav's time (vectornav_time frames) to chrony\n"
       << "      --vectornav-epoch E    what vectornav_time counts from: unix (default) or gps\n"
+      << "      --clock NAME           the sim's: step on its clock in lockstep as member NAME, each frame\n"
+      << "                             stamped with the sim's time (sim/AUTONOMY.md \"The clock\"); the\n"
+      << "                             clock's transport: --run NAME, --connect LOC, --listen LOC, --no-scout\n"
       << "  -h, --help                 show this help\n";
 }
 
@@ -38,7 +41,8 @@ bool parse_number(const char* text, T max, T& out) {
   return true;
 }
 
-enum Long { NoRecord = 1000, RotateMib, Host, ChronySock, VectornavEpoch };
+enum Long { NoRecord = 1000, RotateMib, Host, ChronySock, VectornavEpoch, ClockOpt, RunOpt, ConnectOpt, ListenOpt,
+            NoScoutOpt };
 
 }  // namespace
 
@@ -53,6 +57,11 @@ std::optional<Args> parse_args(int argc, char** argv, int& exit_code) {
     {"stats-interval", required_argument, nullptr, 's'},
     {"chrony-sock", required_argument, nullptr, ChronySock},
     {"vectornav-epoch", required_argument, nullptr, VectornavEpoch},
+    {"clock", required_argument, nullptr, ClockOpt},
+    {"run", required_argument, nullptr, RunOpt},
+    {"connect", required_argument, nullptr, ConnectOpt},
+    {"listen", required_argument, nullptr, ListenOpt},
+    {"no-scout", no_argument, nullptr, NoScoutOpt},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0},
   };
@@ -96,6 +105,21 @@ std::optional<Args> parse_args(int argc, char** argv, int& exit_code) {
         break;
       case Host:
         args.host = optarg;
+        break;
+      case ClockOpt:
+        args.clock = optarg;
+        break;
+      case RunOpt:
+        args.run = optarg;
+        break;
+      case ConnectOpt:
+        args.connect.emplace_back(optarg);
+        break;
+      case ListenOpt:
+        args.listen.emplace_back(optarg);
+        break;
+      case NoScoutOpt:
+        args.scout = false;
         break;
       case 'p':
         if (!parse_number<uint16_t>(optarg, std::numeric_limits<uint16_t>::max(), args.port)) {

@@ -2,6 +2,7 @@
 # the sandbox, which can't create vcan interfaces) and the smoke test, which writes an MCAP
 # with one channel per message of the vehicle's schema and checks it with the mcap CLI.
 { lib, stdenv, cmake, protobuf, foxglove-sdk, spdlog, gtest, tomlplusplus, nlohmann_json, mcap-cli, ksu_can, vehicle
+, zenoh-c, zenoh-cpp, autonomySrc, autonomyProtos, vcuControlSrc, devicesSrc
 , daqRev ? "unknown", dbcRev ? "unknown" }:
 
 let
@@ -22,11 +23,11 @@ stdenv.mkDerivation {
       ../ksu_daq_control_app
       ../ksu_daq_core
       ../ksu_daq_logging
-      ../ksu_daq_models
       ../ksu_daq_plant_app
       ../ksu_daq_sim
       ../plans
       ../plant
+      ../sensors
       ../tracks
       ../vehicle_params
       ../tests
@@ -34,13 +35,20 @@ stdenv.mkDerivation {
   };
 
   nativeBuildInputs = [ cmake mcap-cli ];
-  buildInputs = [ protobuf foxglove-sdk spdlog gtest tomlplusplus nlohmann_json ];
+  buildInputs = [ protobuf foxglove-sdk spdlog gtest tomlplusplus nlohmann_json zenoh-c zenoh-cpp ];
 
   cmakeFlags = [
     "-DKSU_CAN_DIR=${can}"
     "-DKSU_VEHICLE=${vehicle}"
     "-DKSU_DAQ_REV=${daqRev}"
     "-DKSU_DBC_REV=${dbcRev}"
+    # The stack's transport and messages, for the plant's cone sensors
+    "-DKSU_AUTONOMY_DIR=${autonomySrc}"
+    "-DKSU_AUTONOMY_PROTO_DIR=${autonomyProtos}"
+    # The controller the VCU runs, for slip control on the Pi
+    "-DKSU_VCU_CONTROL_DIR=${vcuControlSrc}"
+    # The device models (sim/devices), shared with every simulation
+    "-DKSU_DEVICES_DIR=${devicesSrc}"
   ];
 
   outputs = [ "out" "tests" ];
@@ -57,7 +65,7 @@ stdenv.mkDerivation {
   postInstall = ''
     install -Dm755 socket_can_test $tests/bin/socket_can_test
     mkdir -p $out/share
-    cp -r $src/vehicle_params $src/tracks $src/plans $out/share/
+    cp -r $src/vehicle_params $src/tracks $src/plans $src/sensors $out/share/
     mkdir -p $out/share/plant && cp $src/plant/*.json $out/share/plant/
   '';
 

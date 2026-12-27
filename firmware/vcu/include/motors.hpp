@@ -19,11 +19,12 @@ struct MotorSpec {
 
 namespace motors {
 
-// The car today, through the chain. kmslap: PEAK_TORQUE, Motor('228HV');
+// The car today, through the chain. kmslap: PEAK_TORQUE (the datasheet's 240 N m "for a few
+// seconds"), Motor('228HV');
 // peak power from EMRAX's technical data 4.5 (100 kW). rwd_emrax doesn't
 // use the curve (the Cascadia is run on its torque limit and the power loop,
 // as it always was); the peak power is the ceiling for the power limit
-constexpr MotorSpec EMRAX_228_HV{"EMRAX 228 HV", 230.0, 0.0, 6500.0, 10, 0.0,
+constexpr MotorSpec EMRAX_228_HV{"EMRAX 228 HV", 240.0, 0.0, 6500.0, 10, 0.0,
                                  100.0};
 
 // DTI F-MOT hub motor (datasheets/dti_fmot.toml)

@@ -40,6 +40,7 @@ ksu_can = storage / "ksu_can"
 ksu_can.mkdir(parents=True, exist_ok=True)
 link(ksu_can / "ksu_can.hpp", codec / vehicle / "ksu_can.hpp")
 link(ksu_can / "ksu_can_core.hpp", codec / "include" / "ksu_can_core.hpp")
+link(ksu_can / "ksu_link.hpp", codec / "include" / "ksu_link.hpp")  # the on-board links (#582)
 link(ksu_can / "car.dbc", codec / vehicle / "car.dbc")  # for the Python tools (ksu_can.load)
 link(ksu_can / "runtime.json", codec / vehicle / "runtime.json")
 env.Append(LIBSOURCE_DIRS=[str(storage)])

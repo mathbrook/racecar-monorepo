@@ -1,0 +1,35 @@
+# Molicel INR-21700-P50B, 21700 cylindrical. From E-One Moli's product data sheet v1.1,
+# copy at https://www.fsaeonline.com/content/Molicel-TDS--INR-21700-P50B-80122.pdf.
+# Values marked UNVERIFIED (and listed in `unverified`) are not on that sheet.
+# Read by kmslap/accumulator/.
+
+model = "INR-21700-P50B"
+form = "cylindrical"
+chemistry = "Li-ion"
+diameter_mm = 21.55                      # max
+height_mm = 70.15                        # max
+mass_kg = 0.071                          # "71 g (Max)"
+
+nominal_voltage = 3.6
+capacity_ah = 5.0                        # typical; 4.85 Ah minimum
+voltage_min = 2.5
+voltage_max = 4.2
+
+[discharge]
+continuous_a = 60.0                      # "80 C cut-off"
+peak_a = 120.0                           # UNVERIFIED: no pulse rating printed; 2x continuous
+peak_s = 1.0                             # UNVERIFIED
+
+[charge]
+continuous_a = 25.0                      # maximum (70 C cut-off); standard 5 A
+
+[resistance]                             # ohms
+acir = 0.0065                            # typical, 30% SOC
+dcir = 0.0128                            # typical, 50% SOC
+
+[temperature_max_c]
+charge_continuous = 60                   # ambient
+discharge_continuous = 60                # ambient
+discharge_intermittent = 80              # the continuous rating's cut-off
+
+unverified = ["discharge.peak_a", "discharge.peak_s"]

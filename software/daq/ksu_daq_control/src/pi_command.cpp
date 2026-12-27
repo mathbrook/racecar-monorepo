@@ -24,6 +24,24 @@ std::array<uint8_t, 8> pi_torque_command(double ceiling_nm, bool engage, uint8_t
   return data;
 }
 
+uint32_t pi_motor_torque_command_id() { return ksu::can::pi_motor_torque_command::kId; }
+
+std::array<uint8_t, 8> pi_motor_torque_command(const std::array<double, 4>& motor_nm, bool engage, uint8_t counter) {
+  using M = ksu::can::pi_motor_torque_command;
+  const auto finite = [](double v) { return std::isfinite(v) ? v : 0.0; };
+  M message;
+  message.pi_motor_torque_fl = finite(motor_nm[0]);
+  message.pi_motor_torque_fr = finite(motor_nm[1]);
+  message.pi_motor_torque_rl = finite(motor_nm[2]);
+  message.pi_motor_torque_rr = finite(motor_nm[3]);
+  message.pi_motor_engage = engage;
+
+  std::array<uint8_t, 8> data{};
+  message.encode(data.data());
+  ksu::can::seal<M>(data.data(), counter);
+  return data;
+}
+
 bool unpack_vcu_pi_status(const uint8_t* data, uint8_t len, VcuPiStatus& out) {
   using Status = ksu::can::vcu_pi_status;
   Status message;

@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package ksu.autonomy.v1;
+
+// What every message the stack sends starts with.
+message Header {
+  // When what the message describes happened, ns on the sender's clock (the sim's clock in
+  // the sim, CLOCK_REALTIME on the car)
+  uint64 stamp_ns = 1;
+  // Counts up by one per message on its topic, so a receiver can see what it missed
+  uint32 seq = 2;
+  // The frame its positions are in: "map", "base_link", a sensor's name
+  string frame_id = 3;
+}

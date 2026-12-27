@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package ksu.autonomy.v1;
+
+import "ksu/autonomy/v1/header.proto";
+
+// The cones of FSAE Driverless 2026 DD.1.1.
+enum ConeColor {
+  CONE_COLOR_UNSPECIFIED = 0;
+  // Small, the track's left edge
+  CONE_COLOR_BLUE = 1;
+  // Small, the track's right edge
+  CONE_COLOR_YELLOW = 2;
+  // Small, the entry and exit lanes
+  CONE_COLOR_ORANGE = 3;
+  // Large, around the start, finish and timing lines
+  CONE_COLOR_ORANGE_LARGE = 4;
+}
+
+message Cone {
+  // In header.frame_id, m
+  double x = 1;
+  double y = 2;
+  ConeColor color = 3;
+  // How sure the sender is that it's there and is this colour, 0 to 1 (1 for ground truth)
+  float confidence = 4;
+}
+
+// Cones: the track's (ground truth, for the scorer and Foxglove), a sensor's, or the map's.
+//
+// A cone sensor's detections (the plant's, in the sim) go out as one ConeArray per scan on
+// perception/<sensor>/cones, in header.frame_id "base_link" (the car's origin; x forward, y
+// left). They are what a detector reports and nothing more: a colour that can be wrong, a
+// position with noise, cones missing, and detections of nothing, which have a low confidence.
+message ConeArray {
+  Header header = 1;
+  repeated Cone cones = 2;
+}
+
+// A cone in the stack's own map: where the mapper puts it, from every detection of it.
+message MapCone {
+  // In the map's frame, m. confidence is the share of the colour votes the colour has
+  Cone cone = 1;
+  // How many scans saw it
+  uint32 observations = 2;
+  // One standard deviation of its position, m
+  double std_m = 3;
+}
+
+// The stack's map of the cones it has seen: the detections on perception/<sensor>/cones, put
+// where the stack's own state estimate says the car was. Published on map/cones, in the
+// estimate's frame (the StateEstimate's header.frame_id). Only cones seen often enough to be
+// sure of are in it.
+message ConeMap {
+  Header header = 1;
+  repeated MapCone cones = 2;
+}

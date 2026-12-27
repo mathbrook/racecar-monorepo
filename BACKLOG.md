@@ -43,8 +43,9 @@ Nothing has run on a real Teensy or the car since the rewrite. Check, in this or
   `datasheets/dti_fmot.toml`), and send 0x20 (ERPM, input voltage) and 0x21 (AC/DC current).
   AMK isn't written on the VCU side yet. Also for autodrive: a torque allocator (kmslap's
   `TorqueController`, "load" mode first, then its QP) and the hub-car pedal and regen law.
-- `ksu_daq_control`: the per-motor frame (0x011), and a real controller instead of the fixed
-  ceiling (sim step 4).
+- `ksu_daq_control`: the per-motor frame (0x011). Slip control (sim step 4, done) is for the central-drive
+  car (M165/M172, one rear axle): the 4wd cars need per-wheel slip and their own motor frames. Not yet
+  run on the car (`controller` is `fixed` in the module).
 - `ksu_daq_plant --track <name>` as well as a path.
 - The plant's data (`plant/`, `vehicle_params/`, `plans/`, `tests/vectors/`, ~17 MB) is
   kmslap output committed by hand, at `e2296c2` (plans `-dirty`). Generate it from
@@ -52,6 +53,9 @@ Nothing has run on a real Teensy or the car since the rewrite. Check, in this or
   per-track `--lateral` default), never exported; until then the plant needs
   `--lateral pid` on Michigan.
 - `software/os/deploy.sh` maps `pi5` to one laptop's hostname for the board.
+- The plant's DTIs (`ksu_daq_plant`, the hub cars) hold the VCU's last AC current command
+  forever: the HV500's own command timeout isn't modelled, so a VCU that stops sending isn't
+  caught by the plant (#444).
 
 ## Analysis (analysis/)
 

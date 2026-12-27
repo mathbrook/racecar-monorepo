@@ -25,7 +25,12 @@
 #define INVERTER_CHARGE_LIMIT 60
 #define INVERTER_DISCHARGE_LIMIT 600
 
+// The next-gen car's 0.225 m rolling radius (kmslap car/nextgen.py)
+#if defined(VEHICLE_NG_4WD_DTI) || defined(VEHICLE_NG_4WD_AMK)
+#define WHEEL_CIRCUMFRANCE_M 1.413717
+#else
 #define WHEEL_CIRCUMFRANCE_M 1.435608
+#endif
 // Motor revs per wheel rev. Traction control's slip depends on it, and its
 // gear ratio check (motor rpm against the rear wheel speed nodes) turns TC
 // off if the car doesn't match. kmslap's car model takes it from here. Not
@@ -62,6 +67,17 @@
 #define REGEN_SLIP_TARGET 0.08
 #define REGEN_SLIP_BAND 0.06
 #define REGEN_SLIP_TAU_S 0.02
+// Regen only while each motor turns forward, faster than this (rpm, + is
+// forward): a car rolling or sliding backwards would be driven, not braked
+#define REGEN_MIN_FORWARD_RPM 50
+// rwd_emrax's rear-only regen (docs/regen.md, "rwd_emrax"): the rear's share
+// of all the braking at least this far under its ideal at the deceleration
+// (car_model::ideal_rear_share)
+#define REGEN_REAR_SHARE_MARGIN 0.05
+// ...and on the brake pedal, only with the AN1's front line pressure over
+// this, heard within the timeout: a real press, not the BSE drifting
+#define REGEN_MIN_BRAKE_KPA 300.0
+#define BRAKE_PRESSURE_TIMEOUT_MS 100
 
 //
 //// Traction control (docs/traction-control.md)
@@ -80,6 +96,15 @@
 #define PI_COMMAND_TIMEOUT_MS 30
 // Clean frames for this long before the Pi gets control (back)
 #define PI_HEALTHY_MS 500
+
+//
+//// The on-board command links (docs/onboard-link.md, command_links.hpp)
+// The autonomy stack's commands (dv_drive_command, dv_regen_command) may
+// fall back to the DAQ bus when the Orin's link goes quiet, mid-run too: the
+// bus is wired (DO.2.2), and the frames' counter, CRC and timeout are the
+// same on it. false: on-board only, so a dead link is a silent stack (the EBS)
+#define DV_COMMANDS_CAN_BACKUP true
+
 // Leaving the Pi's control mid-throttle, the torque climbs back from its
 // last ceiling at full (the drivetrain's max_request) in this long: 1000
 // N m/s on rwd_emrax's 240 N m, any car in about a quarter of a second

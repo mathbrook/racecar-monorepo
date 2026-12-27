@@ -14,6 +14,7 @@ tools/run_e2e.sh renode      # the real ARM firmware on an emulated Teensy, upda
 ```
 
 - **Tests**: `test/` drives `VCU::tick()` through a fake car (`lib/vcu_sim`): pedals, state machine, torque/power limits, OTA. Tests named `KNOWN ISSUE` print a warning instead of failing; they mark behaviour that looks wrong but needs a decision.
+- **SIL** (`sil/sil_main.cpp`, `nix build .#sil`): the VCU as a Linux program on SocketCAN, on the wall clock. With `--clock-fds IN OUT` it steps on the big sim's clock in lockstep instead, a millisecond per tick line on IN, answering on OUT: only the harness steps differently, the firmware's logic is the same (the racecar repo's `sim/AUTONOMY.md`, "The clock").
 - **Requirements**: the FSAE 2027 rules the firmware must meet are in [docs/requirements.md](docs/requirements.md); tests cite them in their names (`[EV.4.7.2] ...`) and CI fails if one has no test. `uv run tools/requirements/reqtrace.py` shows which tests cover what.
 - **Traction control** (launches too), kmslap's controller between the pedals and the inverter; off by default, dash button 6 or CAN turns it on: [docs/traction-control.md](docs/traction-control.md).
 - **Firmware update over CAN** (UDS on the DAQ bus, only while parked): signed images, A/B slots with a bootloader that rolls back an update nobody confirmed. [docs/ota.md](docs/ota.md), [bootloader/](bootloader/README.md), [keys/](keys/README.md).

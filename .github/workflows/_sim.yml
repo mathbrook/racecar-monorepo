@@ -1,8 +1,9 @@
 name: sim
 
 # sim/: the big sim. Autodrive laps ac18 through the VCU's firmware (the SIL), with the car
-# computer's logger and controller, and the lap has to be clean. Called by ci.yml, not run on
-# its own.
+# computer's logger and controller, and the lap has to be clean. Then every driverless mission
+# start to end on the sim's clock (--fast, sim/AUTONOMY.md "The clock"), scored, and one run twice
+# to show it's the same run. Called by ci.yml, not run on its own.
 on:
   workflow_call:
 
@@ -26,6 +27,11 @@ jobs:
       - name: Build the big sim
         run: nix build --accept-flake-config -L .#big-sim
 
+      # Gazebo's world from each track (sim/gazebo/gen_world.py), without Gazebo: rendering stays on
+      # a laptop (big-sim --sensors rendered-lidar)
+      - name: The Gazebo worlds
+        run: nix build --accept-flake-config -L .#checks.x86_64-linux.gazebo-world
+
       # Clean: the VCU ready to drive and staying so, no cones, and the lap inside the window.
       # 59.5 s on a laptop (2026-11-29); the window is wide enough for a slower runner and
       # narrow enough that losing power or grip shows.
@@ -33,7 +39,56 @@ jobs:
         timeout-minutes: 5
         env:
           KSU_BIG_SIM_DIR: ${{ runner.temp }}/big-sim
-        run: ./result/bin/big-sim --laps 1 --lap-window 58:61
+        run: ./result/bin/big-sim --laps 1 --lap-window 56:59
+
+      # Driverless, nobody driving: the stack starts, the VCU's Driverless System Status goes
+      # Ready, the remote stop's Go, then Driving. Seconds, not the mission (sim/AUTONOMY.md:
+      # whole missions run on a laptop, with --check)
+      - name: Driverless to Ready, then Driving
+        timeout-minutes: 3
+        env:
+          KSU_BIG_SIM_DIR: ${{ runner.temp }}/big-sim
+        run: ./result/bin/big-sim --mission acceleration --smoke
+
+      # Whole missions, on the sim's clock in lockstep: as fast as the processes step, the same
+      # run each time. Each mission from staging to Finished, scored as the officials would
+      # (--check); autocross also on the stack's own map; the remote stop, a killed stack and the
+      # stack's own abort each to Emergency (--fault). About a minute in all on a laptop (2026-12-25)
+      - name: Driverless missions, scored, on the sim's clock
+        timeout-minutes: 20
+        env:
+          KSU_BIG_SIM_DIR: ${{ runner.temp }}/big-sim
+        run: |
+          for mission in acceleration skidpad autocross ebs-test inspection; do
+            ./result/bin/big-sim --fast --mission "$mission" --check
+          done
+          ./result/bin/big-sim --fast --mission autocross --map --check
+          # Trackdrive on ac18, two of its ten laps (166 s of sim time, 35 s on a laptop; the ten on a
+          # laptop): the lap over the line, the stop past it, the supervisor's line check
+          ./result/bin/big-sim --fast --mission trackdrive --laps 2 --check
+          # Endurance (#538), two of its 19 laps: the energy, the Energy Meter's 80 kW and the BMS's
+          # SOC, cells and temperatures scored beside the laps (the whole 22 km on a laptop)
+          ./result/bin/big-sim --fast --mission endurance --laps 2 --check
+          for fault in remote-stop stack-silent; do
+            ./result/bin/big-sim --fast --mission acceleration --fault "$fault"
+          done
+          # The steering running away: the stack sees the car leave its line and ends the run
+          # (dv_abort), the VCU goes to Emergency for it (#539)
+          ./result/bin/big-sim --fast --mission autocross --fault off-course
+          ./result/bin/big-sim --fast --mission autocross --fault off-course@1  # inside the 3 s hold
+          # Perception gone while the stack maps: the car slows and resumes (short), stops and
+          # resumes (long), with no Emergency (sim/AUTONOMY.md, Supervision)
+          for fault in perception-lost perception-lost-long; do
+            ./result/bin/big-sim --fast --mission autocross --map --fault "$fault"
+          done
+
+      # The same run twice on the sim's clock is the same run: every event the plant logs and the
+      # score, to the printed precision
+      - name: The sim's clock gives the same run twice
+        timeout-minutes: 10
+        env:
+          BIG_SIM: ./result/bin/big-sim
+        run: sim/determinism.sh --mission autocross --map --check
 
       # The logger's MCAP (the DAQ bus) and the plant's (the 3D scene, the map, its state):
       # open both in Foxglove with sim/big-sim.layout.json to watch the lap

@@ -1,0 +1,165 @@
+{
+ "symbols": {
+  "Power_Input": {
+   "file": "01_Power_Input.SchDoc",
+   "col": 0,
+   "io": {}
+  },
+  "Rails": {
+   "file": "02_Rails.SchDoc",
+   "col": 0,
+   "io": {}
+  },
+  "BSPD": {
+   "file": "03_BSPD.SchDoc",
+   "col": 0,
+   "io": {
+    "SDC_BSPD_IN": "input",
+    "SDC_BSPD_OUT": "output"
+   }
+  },
+  "MCU": {
+   "file": "04_MCU.SchDoc",
+   "col": 0,
+   "io": {
+    "WDT_CLR_N": "bidirectional"
+   }
+  },
+  "MCU_Analog": {
+   "file": "05_MCU_Analog.SchDoc",
+   "col": 0,
+   "io": {
+    "SDC_BSPD_IN": "input",
+    "SDC_BSPD_OUT": "output"
+   }
+  },
+  "Safety_Outputs": {
+   "file": "06_Safety_Outputs.SchDoc",
+   "col": 0,
+   "io": {
+    "WDT_CLR_N": "bidirectional"
+   }
+  },
+  "CAN": {
+   "file": "07_CAN.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "CM5": {
+   "file": "08_CM5.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "Orin": {
+   "file": "09_Orin.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "Ethernet": {
+   "file": "10_Ethernet.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "GMSL2": {
+   "file": "11_GMSL2.SchDoc",
+   "col": 1,
+   "io": {}
+  },
+  "Connectors": {
+   "file": "12_Connectors.SchDoc",
+   "col": 1,
+   "io": {
+    "SDC_BSPD_IN": "output",
+    "SDC_BSPD_OUT": "input"
+   }
+  }
+ },
+ "stubs": {
+  "Power_Input": [
+   [
+    9200,
+    10300
+   ]
+  ],
+  "Rails": [
+   [
+    9200,
+    10300
+   ]
+  ],
+  "BSPD": [
+   [
+    10500,
+    10300
+   ]
+  ],
+  "MCU": [],
+  "MCU_Analog": [
+   [
+    9600,
+    10300
+   ]
+  ],
+  "Safety_Outputs": [
+   [
+    10800,
+    10300
+   ]
+  ],
+  "CAN": [
+   [
+    9200,
+    10300
+   ]
+  ],
+  "CM5": [
+   [
+    12600,
+    10300
+   ]
+  ],
+  "Orin": [
+   [
+    9700,
+    10300
+   ]
+  ],
+  "Ethernet": [
+   [
+    11100,
+    10300
+   ]
+  ],
+  "GMSL2": [
+   [
+    9200,
+    10300
+   ]
+  ],
+  "Connectors": [
+   [
+    12000,
+    10300,
+    1400
+   ],
+   [
+    800,
+    3300,
+    300
+   ],
+   [
+    4600,
+    3300,
+    300
+   ],
+   [
+    8400,
+    3300,
+    300
+   ]
+  ]
+ },
+ "direct": [
+  "MCU"
+ ]
+}

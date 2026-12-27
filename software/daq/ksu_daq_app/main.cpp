@@ -6,6 +6,7 @@
 #include "ksu_daq/core/signals.hpp"
 #include "ksu_daq/logging/logger.hpp"
 
+#include "ksu_autonomy/lockstep.hpp"
 #include "ksu_can_decode.hpp"
 
 #include <google/protobuf/descriptor.h>
@@ -156,6 +157,46 @@ int main(int argc, char** argv) {
   });
   if (!logger) {
     return 1;
+  }
+
+  // With --clock: a member of the sim's clock. Each tick, every bus drained to the frames sent
+  // before it, each frame stamped with the tick's time
+  if (!args->clock.empty()) {
+    ksu_autonomy::SessionOptions transport;
+    transport.run = args->run;
+    transport.connect = args->connect;
+    transport.listen = args->listen;
+    transport.scout = args->scout;
+    transport.lossless = true;
+    std::unique_ptr<ksu_autonomy::Session> session;
+    std::unique_ptr<ksu_autonomy::lockstep::Member> member;
+    try {
+      session = std::make_unique<ksu_autonomy::Session>(transport);
+      member = std::make_unique<ksu_autonomy::lockstep::Member>(*session, args->clock);
+    } catch (const std::exception& e) {
+      spdlog::critical("--clock {}: {}", args->clock, e.what());
+      return 1;
+    }
+    for (auto& bus : buses) {
+      bus->reader->open();
+    }
+    member->join();
+    spdlog::info("on the sim's clock under {}, as {}", session->prefix(), args->clock);
+    int sig = 0;
+    while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(0))) == 0) {
+      const auto tick = member->next(std::chrono::milliseconds(100));
+      if (!tick) {
+        continue;
+      }
+      for (auto& bus : buses) {
+        const auto it = tick->frames.find(bus->reader->interface());
+        bus->reader->drain(it == tick->frames.end() ? 0 : it->second, std::chrono::seconds(10), tick->t_ns);
+      }
+      member->ack(*tick, tick->t_ns + ksu_autonomy::lockstep::kStepNs, {});
+    }
+    spdlog::info("{}: stopping", strsignal(sig));
+    logger->stop();
+    return 0;
   }
 
   for (auto& bus : buses) {

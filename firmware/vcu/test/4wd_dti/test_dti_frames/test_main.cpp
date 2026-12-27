@@ -69,8 +69,9 @@ void check_node(uint8_t node) {
 
 } // namespace
 
-TEST_CASE("these suites are built for 4wd_dti") {
-  CHECK(std::string(vehicle::THIS.name) == "4wd_dti");
+TEST_CASE("these suites are built for 4wd_dti (or the next-gen ng_4wd_dti: its drivetrain)") {
+  const std::string name = vehicle::THIS.name;
+  CHECK((name == "4wd_dti" || name == "ng_4wd_dti"));
 }
 
 #define NODE(n, pos)                                                           \

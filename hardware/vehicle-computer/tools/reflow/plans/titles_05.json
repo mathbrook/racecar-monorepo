@@ -1,0 +1,7 @@
+{"05_MCU_Analog":"MCU analog and digital inputs (block): pages and their links",
+ "05_1_Analog_In_A":"Analog sensor inputs: APPS, BSE, steering (first four channels)",
+ "05_2_Analog_In_B":"Analog sensor inputs: brake and EBS pressure (last four channels)",
+ "05_3_Spare_Analog_A":"Spare analog inputs (first four channels)",
+ "05_4_Spare_Analog_B":"Spare analog inputs and SDC sense (last four channels)",
+ "05_5_Digital_In_A":"Digital inputs: DSMS, RES (first channels)",
+ "05_6_Digital_In_B":"Digital inputs: EBS state, TS active; buffers U501 to U503"}

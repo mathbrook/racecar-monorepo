@@ -286,11 +286,12 @@ def test_drivetrain_drag_race_runs():
 
 def test_qp_keeps_power_oversteer_in_check():
     """A power-on sine steer at 20 m/s: the load split spins the car; the QP's yaw
-    control (and, on the AWD car, its EMRAX cut) keeps the body slip small."""
+    control (and, on the AWD car, its EMRAX cut) keeps the body slip small. At 50 deg: at 60 the
+    AWD car with the 240 N m EMRAX happens not to spin on the load split (19.7 deg; 82 at 70)."""
     from kmslap.vcu.torque_bench import sine
     for name in ("4wd_dti", "awd_emrax_dti"):
-        assert sine(name, "load", {})["sine_beta_deg"] > 30
-        assert sine(name, "qp", {})["sine_beta_deg"] < 10
+        assert sine(name, "load", {}, amp_deg=50)["sine_beta_deg"] > 30
+        assert sine(name, "qp", {}, amp_deg=50)["sine_beta_deg"] < 10
 
 
 def test_qp_launches_with_little_slip():

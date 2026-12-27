@@ -1,0 +1,75 @@
+<?xml version="1.0"?>
+<sdf version="1.11">
+<!-- The spike (sim/AUTONOMY.md step 0): six pairs of small cones (228 x 325 mm, DD.1.1), a
+     ZED-2i-like camera (one eye, 1280x720, about 110 degrees) that saves its frames to
+     FRAMES_DIR, and an OS1-64-like gpu_lidar on /os1 (1024 x 64, 45 degrees vertical). -->
+  <world name="spike">
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors"><render_engine>ogre2</render_engine></plugin>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <light type="directional" name="sun"><cast_shadows>true</cast_shadows><pose>0 0 10 0 0 0</pose>
+      <diffuse>1 1 1 1</diffuse><direction>-0.5 0.1 -0.9</direction></light>
+    <model name="ground"><static>true</static><link name="l">
+      <visual name="v"><geometry><plane><normal>0 0 1</normal><size>200 200</size></plane></geometry>
+        <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+      <collision name="c"><geometry><plane><normal>0 0 1</normal></plane></geometry></collision></link></model>
+    <model name="blue0"><static>true</static><pose>3 1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>0 0 1 1</ambient><diffuse>0 0 1 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="yellow0"><static>true</static><pose>3 -1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>1 1 0 1</ambient><diffuse>1 1 0 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="blue1"><static>true</static><pose>6 1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>0 0 1 1</ambient><diffuse>0 0 1 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="yellow1"><static>true</static><pose>6 -1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>1 1 0 1</ambient><diffuse>1 1 0 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="blue2"><static>true</static><pose>9 1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>0 0 1 1</ambient><diffuse>0 0 1 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="yellow2"><static>true</static><pose>9 -1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>1 1 0 1</ambient><diffuse>1 1 0 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="blue3"><static>true</static><pose>12 1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>0 0 1 1</ambient><diffuse>0 0 1 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="yellow3"><static>true</static><pose>12 -1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>1 1 0 1</ambient><diffuse>1 1 0 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="blue4"><static>true</static><pose>15 1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>0 0 1 1</ambient><diffuse>0 0 1 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="yellow4"><static>true</static><pose>15 -1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>1 1 0 1</ambient><diffuse>1 1 0 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="blue5"><static>true</static><pose>18 1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>0 0 1 1</ambient><diffuse>0 0 1 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="yellow5"><static>true</static><pose>18 -1.5 0.1625 0 0 0</pose>
+      <link name="l"><visual name="v"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry>
+        <material><ambient>1 1 0 1</ambient><diffuse>1 1 0 1</diffuse></material></visual>
+      <collision name="c"><geometry><cone><radius>0.114</radius><length>0.325</length></cone></geometry></collision></link></model>
+    <model name="car"><static>true</static><pose>0 0 0 0 0 0</pose><link name="l">
+      <sensor name="zed_left" type="camera"><pose>0 0.06 1.0 0 0.1 0</pose><always_on>1</always_on><update_rate>10</update_rate>
+        <topic>zed/left</topic>
+        <camera><horizontal_fov>1.92</horizontal_fov><image><width>1280</width><height>720</height></image>
+          <clip><near>0.1</near><far>100</far></clip><save enabled="true"><path>FRAMES_DIR</path></save></camera></sensor>
+      <sensor name="os1" type="gpu_lidar"><pose>0 0 1.2 0 0 0</pose><always_on>1</always_on><update_rate>10</update_rate>
+        <topic>os1</topic>
+        <lidar><scan><horizontal><samples>1024</samples><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle></horizontal>
+          <vertical><samples>64</samples><min_angle>-0.3927</min_angle><max_angle>0.3927</max_angle></vertical></scan>
+          <range><min>0.3</min><max>100</max></range></lidar></sensor>
+    </link></model>
+  </world>
+</sdf>
