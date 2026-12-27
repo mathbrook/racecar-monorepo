@@ -102,3 +102,4 @@ CAN driver. No answers yet.
   KSZ9477 P6/P7, PoE magnetics, 24 V buck-boost, LSE crystal); library build of the settled step-4 parts (MCP23S17,
   INA229-Q1, AXC4T774, LM2903B, TUSB4041I, FT4232HAQ, 93LC46B, TPS25730, LM74800, USB-C, PhotoMOS, TS3USB221A, LEDs,
   tactile switch). Next: draw #576 expanders, then the rest block by block.
+- Pedal ADC: ADS7038-Q1 x2, powered from SENS_5V_A/B (ratiometric in hardware), user-approved.

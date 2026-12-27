@@ -631,7 +631,7 @@ need a free switch port (none left after P5).
 
 | Use | Part | Notes |
 |---|---|---|
-| Pedal/analog ADCs (section 11) | **ADS131M04-Q1** (TSSOP-20), x3 | 4 simultaneous channels, CRC, 64 kSPS, Grade 1. Internal 1.2 V reference only: ratiometric by sampling the supply on the same chip at the same instant. ADC A: APPS1, BSE, `SENS_5V_A`, front brake; B: APPS2, steering, `SENS_5V_B`, rear brake; C: EBS 1, EBS 2, `SENS_5V_B`, LV sense. Front-end dividers change to fit ±1.2 V full scale (5.6 V -> 1.15 V); input common-mode range to check |
+| Pedal/analog ADCs (section 11) | **ADS7038-Q1** (WQFN-16 RTE, ADS7038QRTERQ1), one per sensor supply (user, 2026-12-27) | AEC-Q100 Grade 1, 8 ch, 12-bit, 1 MSPS, CRC. Reference = its AVDD: AVDD from `SENS_5V_A` (ADC A) / `SENS_5V_B` (ADC B), so 0-5 V sensor outputs read ratiometrically in hardware, no divider (the 36k pull-down stays for open-input detection). 1.2 mV/count. A: APPS1, BSE, front brake + spares; B: APPS2, steering, rear brake, EBS 1/2 + spares. Separate DVDD at 3.3 V to confirm in the datasheet. ADS131M04-Q1 (1.2 V) rejected by the user |
 | Diagnostics ADC | **ADS7953-Q1** (TSSOP-38), 16 ch, 12-bit, 0-2.5/5 V | spare analog inputs (not ratiometric-critical), HS current senses, board ID |
 | Fault log | **MB85RS4MTY** 4 Mbit SPI FRAM, Grade 1 | on SPI5 with the ADCs (MCU domain) |
 | Board temperature | **TMP126-Q1** (SPI), x3 | SPI4 |
