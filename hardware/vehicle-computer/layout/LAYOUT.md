@@ -119,7 +119,7 @@ via arrays between, as wide as the connector-to-U101-to-distribution path allows
 
 From `nets.py` (regexes in `rules.json`): PCIE_CM5 (3 pairs), PCIE_ORIN (13 pairs: TX both
 sides of the 220 nF caps, RX, REFCLK), USB2 (3), ETH_MDI (16: `ETH_*_TRDn`), ETH_SW (16:
-`SW_Pn_[A-D]`), CSI2 (10: 6 data lanes... 8 data + 2 clocks), GMSL_COAX (6 SE nets): **61
+`SW_Pn_[A-D]`), CSI2 (10: 8 data lanes + 2 clocks), GMSL_COAX (6 SE nets): **61
 differential pairs**, 1173 nets, 191 in a high-speed or current class. Pair list and
 members: `nets_report.md`.
 
