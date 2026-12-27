@@ -473,6 +473,21 @@ re-checked here).
   (CM4/CM5 datasheet behaviour, **not verified** against RP-008180-DS Table 4).
 - **Page:** **08_1_CM5_Module**. **MCU pins:** none.
 
+## 9. Status LEDs (user, 2026-12-27)
+
+**Purpose.** See the board's state at a glance (bench and pits) without a laptop or CAN tool.
+None of these LEDs is a safety indicator required by the rules; none drives or loads a safety net (P-4, P-13).
+
+| Group | LEDs | Driven by | Notes |
+|---|---|---|---|
+| Rails (no firmware) | `LV_PROT`, `5V_BSPD`, `3V3_MCU`, `3V3_NET`, `5V_CM5`, `3V3_ORIN` (green) | the rail itself through R | Each LED on its own domain's rail, so an off domain stays unloaded (P-10). `LV_PROT`: 0.5 mA LED current source (24-34 V); others 1 mA |
+| Module LEDs | CM5 `LED_nACT` (green), `LED_nPWR` (red); NVMe `LED1#` on J801 and J902 (amber) | the CM5 and the drives | pins are unconnected today (netlist); each LED on its module's rail |
+| MCU status | heartbeat; mode (Manual / DV / Ready to drive); fault; CM5 booting / up / failed; Orin booting / up / failed; SDC closed; BSPD tripped; watchdog permit (`SAFE_EN_RB`) | U404 MCP23S17 (address 011) on the expander SPI, outputs sinking, anodes on `3V3_MCU`, 2 mA | the boot states come from #577 (console taps, PG, INA229, heartbeat). SDC/BSPD/SAFE_EN LEDs show what the MCU reads; with the MCU in reset U404 resets and every LED goes off |
+
+**Load.** 16 x 2 mA worst case on `3V3_MCU`: 32 mA, about 55 mW more in its TLV767 (+~5 °C). Rail LEDs about 6 mA spread over their own rails.
+**Placement.** All on the enclosure-facing edge, in one row with silkscreen labels; right-angle (side-looking) 0603/0805 or light pipes, decided with the enclosure.
+**Page:** new **02_5_Status_LEDs** (rail and MCU LEDs), module LEDs on 08_1 and 09_x next to their pins. **MCU pins:** none.
+
 ## Open questions (with a recommendation each)
 
 1. **J1218 VBUS rating** (TE 2340901-1: 1.5 A a contact vs 5 A family figure). Recommend: get
