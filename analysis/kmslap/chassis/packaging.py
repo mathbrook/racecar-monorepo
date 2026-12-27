@@ -238,7 +238,7 @@ def design(p: fr.Params | None = None, hardpoints: str | Path | dict | None = No
     if p.pack_place == "seatback":
         # behind the seat: the firewall steps over the pack; the rear box carries the
         # inverters (by the rear motors; the front motors' cables run forward in the pods),
-        # the HV junction, the vehicle computer, the LV battery and the pump
+        # the HV junction, the LV battery and the pump
         lid = pz1 + 15.0
         fw = Firewall(L.x_mh - rA - 2.0, 760.0, p.sis_hw_main - rB, lid=lid, front_x=pf + 10.0, floor=floor - rB)
         x1 = L.x_mh - rA - 10.0
@@ -248,10 +248,14 @@ def design(p: fr.Params | None = None, hardpoints: str | Path | dict | None = No
             C.append(box(f"inverter_{'front' if k == 0 else 'rear'}_axle", (x1 - inv_l, y0, zr), (x1, y1, zr + inv_h),
                          inv_m, "ts", "DTI F-SiC dual inverter (spec V1.4: 153.7 x 78 x 96.4 mm, 1.1 kg)", inboard_ts=True))
         xs = L.x_rs + rB + 5.0                                          # ahead of the rs station's tubes
-        xv = L.x_mh - rA - p.tubes["E"].r - 3.0                         # behind the main hoop's plane diagonal
-        C.append(box("vehicle_computer", (xv - 170, -110, zr + inv_h + 12), (xv, 110, zr + inv_h + 72), 1.6, "glv",
+        # the vehicle computer stands on the back of the firewall's upper panel, by the main
+        # hoop, in its own GLV enclosure above the rear box (user, 2026-12-27; tq #585): 250 wide
+        # x 220 high x 60 deep is what fits there with 10 mm to the tubes (rtop_diag_0 and the
+        # rbox diagonals below, the main hoop's legs beside) for a 240 x 200 board (outline D)
+        C.append(box("vehicle_computer", (fw.x - 65, -125, fw.lid + 5), (fw.x - 5, 125, fw.lid + 225), 1.6, "glv",
                      "hardware/vehicle-computer: MCU + CM5 + Orin NX + switch on one board, enclosure "
-                     "220 x 170 x 60 mm with the Orin heatsink ESTIMATE; in the rear box over the inverters"))
+                     "250 x 220 x 60 mm with the Orin heatsink ESTIMATE; behind the firewall by the main hoop, "
+                     "standing on the firewall's upper panel above the rear box"))
         xb = L.x_rs - rB - 8.0                                          # between rs and the rear bulkhead
         C.append(box("lv_battery", (xb - 70, -75, zr), (xb, 75, zr + 90), 1.5, "glv", "LV battery ESTIMATE"))
         C.append(box("hv_junction", (xb - 70, -55, zr + 100), (xb - 15, 55, zr + 160), 0.8, "ts",
