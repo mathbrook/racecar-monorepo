@@ -541,6 +541,10 @@ int main(int argc, char** argv) {
     DriveCommand cmd;
     if (inspection) {
       cmd = inspector.step(t, drives, rear_rpm);
+      if (inspector.finished() && !was_finished) {
+        spdlog::info("the inspection's drive is done: Finished asked for");
+        was_finished = true;
+      }
       if (drives && ++status_ticks % 200 == 0) {
         spdlog::info("sweeping: {:.1f} N m at {:.0f} rpm, {:.1f} deg", cmd.torque_nm, rear_rpm,
                      cmd.steer_deg);

@@ -163,9 +163,9 @@ TEST(InspectionDriver, SweepsTheSteeringBothWaysAndTurnsTheDrivetrainSlowly_DO_1
   double lo = 0, hi = 0, last = 0;
   int crossings = 0;
   double rpm = 0;
-  for (int i = 0; i < 2600; ++i) {  // Go to the VCU's 26 s
+  for (int i = 0; i < 2600; ++i) {  // its 26 s drive
     const auto cmd = driver.step(100 + i * 0.01, true, rpm);
-    EXPECT_FALSE(cmd.mission_finished);  // the VCU ends the mission, at its time
+    EXPECT_FALSE(cmd.mission_finished);
     EXPECT_EQ(cmd.brake_bar, 0);
     EXPECT_GE(cmd.torque_nm, 0);
     EXPECT_LE(cmd.torque_nm, InspectionDriver::kTorqueMaxNm);
@@ -183,7 +183,29 @@ TEST(InspectionDriver, SweepsTheSteeringBothWaysAndTurnsTheDrivetrainSlowly_DO_1
   EXPECT_NEAR(crossings, 2 * 9.6, 2);
   // ...and the drivetrain settled at its slow speed, from a standstill
   EXPECT_NEAR(rpm, InspectionDriver::kWheelRpm, 2);
-  EXPECT_EQ(driver.step(200, true, 2 * InspectionDriver::kWheelRpm).torque_nm, 0);  // too fast: none
+  EXPECT_EQ(driver.step(125, true, 2 * InspectionDriver::kWheelRpm).torque_nm, 0);  // too fast: none
+}
+
+// #543: the mission is the stack's: kDriveS into its drive it stops and asks for Finished, and
+// keeps asking (with the brakes, no torque, the steering straight) whatever the VCU says
+TEST(InspectionDriver, AsksForFinishedAfterItsDrive_DO_1_3_2) {
+  using ksu_autonomy::InspectionDriver;
+  InspectionDriver driver;
+  EXPECT_FALSE(driver.step(50, false, 0).mission_finished);  // not before it has driven
+  EXPECT_FALSE(driver.step(100, true, 0).mission_finished);
+  EXPECT_FALSE(driver.step(100 + InspectionDriver::kDriveS - 0.01, true, 0).mission_finished);
+  EXPECT_FALSE(driver.finished());
+  for (const bool driving : {true, false}) {
+    const auto cmd = driver.step(100 + InspectionDriver::kDriveS + (driving ? 0 : 1), driving, 30);
+    EXPECT_TRUE(cmd.mission_finished);
+    EXPECT_EQ(cmd.torque_nm, 0);
+    EXPECT_EQ(cmd.steer_deg, 0);
+    EXPECT_GT(cmd.brake_bar, 0);
+  }
+  EXPECT_TRUE(driver.finished());
+  // 25-30 s after Go (DO.1.3.2): the drive starts with Driving, at Go to the buzzer's 2.15 s after
+  EXPECT_GE(InspectionDriver::kDriveS, 25);
+  EXPECT_LE(InspectionDriver::kDriveS + 2.15 + 0.5, 30);
 }
 
 // #499: a fast DV plan carries the limits the stack's own planner drives an unmapped track at;

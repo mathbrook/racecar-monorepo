@@ -373,14 +373,15 @@ TEST_CASE("[DO.1.1.1] Finished: the mission done, at a standstill, the EBS "
   b.drive(Mission::ACCELERATION);
   b.run(4000);
 
-  // The stack says it's done while still rolling: the VCU brakes, and the
-  // relay stays closed until the car stops
+  // The stack asks for Finished while still rolling (#543): not accepted
+  // until the car stands (DO.1.1.1). The stack still drives (it brakes the
+  // car itself), the relay stays closed, the VCU doesn't brake for it
   b.in.stack_finished = true;
   b.run(500);
   CHECK(b.dv.status() == Status::DRIVING);
-  CHECK_FALSE(b.out.stack_drives);
+  CHECK(b.out.stack_drives);
   CHECK(b.out.close_relay);
-  CHECK(b.out.hold_brakes);
+  CHECK_FALSE(b.out.hold_brakes);
 
   b.in.standstill = true;
   b.run(500);
@@ -410,8 +411,8 @@ TEST_CASE("[DO.1.1.1] Finished: the mission done, at a standstill, the EBS "
   }
 }
 
-TEST_CASE("[DO.1.3.2] inspection goes to Finished 25 to 30 s after Go, and "
-          "after Driving") {
+TEST_CASE("[DO.1.3.2] inspection: Finished when the stack asks, 25 to 30 s "
+          "after Go") {
   Bench b;
   b.stage(Mission::INSPECTION);
   b.run(dv::READY_BEFORE_GO_MS);
@@ -425,18 +426,143 @@ TEST_CASE("[DO.1.3.2] inspection goes to Finished 25 to 30 s after Go, and "
   b.tick();
   REQUIRE(b.dv.status() == Status::DRIVING);
   const uint32_t driving_at = b.now - 10;
-  b.in.standstill = false; // the drivetrain spinning, wheels off
-
-  while (b.out.stack_drives && b.now - go_at < 40000)
-    b.tick();
-  CHECK(b.now - driving_at >= 25000);
-  b.run(1000); // the drivetrain stops
-  b.in.standstill = true;
+  // On stands: the drivetrain turns, the car (the VectorNav) stands. The
+  // stack's sweep ends 26 s into Driving (InspectionDriver::kDriveS) and it
+  // asks for Finished
+  b.run(26000);
+  CHECK(b.dv.status() == Status::DRIVING);
+  CHECK(b.out.stack_drives);
+  b.in.stack_finished = true;
   while (b.dv.status() != Status::FINISHED && b.now - go_at < 40000)
     b.tick();
   CHECK(b.dv.status() == Status::FINISHED);
   CHECK(b.now - driving_at >= 25000);
   CHECK(b.now - go_at <= 30000);
+}
+
+TEST_CASE("[DO.1.3.2] inspection: the stack never asks, the VCU's backstop "
+          "ends it inside 30 s of Go") {
+  Bench b;
+  b.stage(Mission::INSPECTION);
+  b.run(dv::READY_BEFORE_GO_MS);
+  b.auto_vehicle = false;
+  b.press_go();
+  const uint32_t go_at = b.now - 100; // press_go's Go edge
+  b.run(2150 - 100); // the buzzer: the worst case for a timer from Driving
+  b.in.vehicle_ready = true;
+  b.tick();
+  REQUIRE(b.dv.status() == Status::DRIVING);
+
+  SUBCASE("on stands, the car still: Finished") {
+    b.in.standstill = true;
+    while (b.dv.status() == Status::DRIVING && b.now - go_at < 40000)
+      b.tick();
+    CHECK(b.dv.status() == Status::FINISHED);
+    CHECK(b.dv.reason() == Reason::NONE);
+    CHECK(b.now - go_at >= 25000);
+    CHECK(b.now - go_at <= 30000);
+  }
+  SUBCASE("the car moving: Emergency, inspection overrun") {
+    b.in.standstill = false;
+    while (b.dv.status() == Status::DRIVING && b.now - go_at < 40000)
+      b.tick();
+    CHECK(b.dv.status() == Status::EMERGENCY);
+    CHECK(b.dv.reason() == Reason::INSPECTION_OVERRUN);
+    CHECK(b.now - go_at >= dv::INSPECTION_END_MS);
+    CHECK(b.now - go_at <= 30000);
+  }
+}
+
+TEST_CASE("[DO.1.3.2] the backstop is the inspection's only") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(60000);
+  CHECK(b.dv.status() == Status::DRIVING);
+  CHECK(b.out.close_relay);
+}
+
+TEST_CASE("[DD.3.2.3] the stack's Finished in the 3 s hold isn't taken") {
+  Bench b;
+  b.drive(Mission::ACCELERATION);
+  b.in.standstill = true; // standing at the line
+  b.in.stack_finished = true;
+  b.run(dv::DRIVING_HOLD_MS - 100);
+  CHECK(b.dv.status() == Status::DRIVING);
+  CHECK(b.out.close_relay);
+
+  SUBCASE("taken back before the hold ends: the run goes on") {
+    b.in.stack_finished = false;
+    b.run(2000);
+    CHECK(b.dv.status() == Status::DRIVING);
+    CHECK(b.out.stack_drives);
+  }
+  SUBCASE("still asked for after the hold: Finished then") {
+    b.run(500);
+    CHECK(b.dv.status() == Status::FINISHED);
+  }
+}
+
+TEST_CASE("the brake floor: once the stack asks for Finished, until it's "
+          "accepted (#543)") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(4000);
+  CHECK_FALSE(b.out.brake_floor);
+  b.in.stack_finished = true;
+  b.tick();
+  CHECK(b.out.stack_drives);
+  CHECK(b.out.brake_floor);
+  b.in.standstill = true;
+  b.run(500);
+  REQUIRE(b.dv.status() == Status::FINISHED);
+  CHECK_FALSE(b.out.brake_floor);
+}
+
+TEST_CASE("[DO.1.1.1] the stack's Finished while rolling: the stack still "
+          "drives, and going quiet is still a fault (#543)") {
+  Bench b;
+  b.drive(Mission::AUTOCROSS);
+  b.run(4000);
+  b.in.stack_finished = true;
+  b.run(1000);
+  REQUIRE(b.dv.status() == Status::DRIVING);
+  CHECK(b.out.stack_drives);
+
+  SUBCASE("the stack goes quiet: Emergency, stack silent") {
+    b.in.stack_alive = false;
+    b.in.stack_finished = false; // its frames no longer valid
+    b.run(50);
+    CHECK_FALSE(b.out.close_relay);
+    CHECK(b.dv.status() == Status::EMERGENCY);
+    CHECK(b.dv.reason() == Reason::STACK_SILENT);
+  }
+  SUBCASE("the stack takes it back: Driving on, no Finished at the stop") {
+    b.in.stack_finished = false;
+    b.in.standstill = true;
+    b.run(1000);
+    CHECK(b.dv.status() == Status::DRIVING);
+    CHECK(b.out.close_relay);
+    b.in.stack_finished = true;
+    b.run(500);
+    CHECK(b.dv.status() == Status::FINISHED);
+  }
+  SUBCASE("a fault in the pass the car would have stood: Emergency") {
+    b.in.standstill = true;
+    b.run(dv::STANDSTILL_HOLD_MS - 10);
+    b.in.steering_ok = false;
+    b.run(500);
+    CHECK(b.dv.status() == Status::EMERGENCY);
+    CHECK(b.dv.reason() == Reason::STEERING_FAULT);
+  }
+}
+
+TEST_CASE("[DO.1.1.1] the stack's Finished counts only in Driving") {
+  Bench b;
+  b.stage(Mission::ACCELERATION);
+  b.in.stack_finished = true;
+  b.run(dv::READY_BEFORE_GO_MS);
+  CHECK(b.dv.status() == Status::READY);
+  CHECK(b.out.close_relay);
 }
 
 TEST_CASE("[DT.3.3] the remote stop: Emergency, the alert sound") {
@@ -717,7 +843,8 @@ TEST_CASE("the stack aborting before the relay closes: it never closes") {
   CHECK(b.dv.held_reason() == dv::AbortReason::NONE);
 }
 
-TEST_CASE("the stack's abort while finishing, before the standstill: Emergency") {
+TEST_CASE("the stack's abort with its Finished asked, before the "
+          "standstill: Emergency") {
   Bench b;
   b.drive(Mission::AUTOCROSS);
   b.run(1000);
@@ -776,7 +903,7 @@ TEST_CASE("[DO.1.1.1] the stack's abort after Finished: Finished holds") {
   // flowchart's Finished. There's no run left to end
   Bench b;
   b.drive(Mission::AUTOCROSS);
-  b.run(1000);
+  b.run(dv::DRIVING_HOLD_MS + 1000); // past the hold (DD.3.2.3)
   b.in.stack_finished = true;
   b.in.standstill = true;
   b.run(500);

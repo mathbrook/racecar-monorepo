@@ -80,8 +80,11 @@ void VCU::tick(uint32_t now) {
                     current_state == TRACTIVE_SYSTEM_ENABLED ||
                     current_state == READY_TO_DRIVE;
     dvi.vehicle_ready = current_state == READY_TO_DRIVE;
-    dvi.standstill = vn_fresh && vn_speed < dv::STANDSTILL_SPEED_MS &&
-                     vn_speed > -dv::STANDSTILL_SPEED_MS;
+    // The VectorNav's speed; while it's quiet, every motor's (#543), so a
+    // VectorNav gone at the end can't keep the car from Finished
+    dvi.standstill = vn_fresh ? vn_speed < dv::STANDSTILL_SPEED_MS &&
+                                    vn_speed > -dv::STANDSTILL_SPEED_MS
+                              : motors_stopped();
     dv_out = driverless.step(dvi, now);
     if (dv_out.status == dv::Status::EMERGENCY &&
         dv_before != dv::Status::EMERGENCY) {

@@ -2011,7 +2011,7 @@ messages:
         bits: 40+1
         range: [0, 1]
         unit: bool
-        doc: The stack's mission is done; the VCU brakes and, at a standstill, finishes it
+        doc: The stack asks for Finished, its mission done and the car stopped by it; the VCU accepts it in Driving at a standstill (DO.1.1.1)
       dv_abort:
         bits: 41+1
         proto: 7              # added after the logger's schema numbered this message's fields 1-6
@@ -2063,7 +2063,8 @@ messages:
         bits: 6+4
         range: [0, 15]
         choices: {0: none, 1: remote stop, 2: stack silent, 3: dsb fault, 4: steering fault, 5: dsms off,
-          6: mission changed, 7: brake released, 8: ebs triggered, 9: ts lost, 10: stack abort}
+          6: mission changed, 7: brake released, 8: ebs triggered, 9: ts lost, 10: stack abort,
+          11: inspection overrun}
         doc: Why the last run went to Emergency, kept until the next run starts
       vcu_dv_relay_closed:
         bits: 10+1
