@@ -61,8 +61,8 @@ struct BrakeSplit {
   // asked of each hub motor, at its shaft, >= 0; a rear axle motor's half in each rear slot (the
   // VCU adds them, and reports it back halved the same way)
   std::array<double, 4> regen_motor_nm{};
-  double brake_bar = 0;                    // the hydraulics' share
-  double regen_wheel_nm = 0;               // the VCU's last regen, at the wheels (>= 0)
+  double brake_bar = 0;       // the hydraulics' share
+  double regen_wheel_nm = 0;  // the VCU's last regen, at the wheels (>= 0)
 };
 
 // brake_bar: the pressure the driver wants, as if all hydraulic. vcu_motor_nm: what the VCU last
