@@ -151,10 +151,10 @@ Not fetched (tq #522, 2026-12-26): Eaton's TVA automotive supercapacitor data sh
 | TS3USB221A-Q1.pdf | TS3USB221A-Q1 (USB 2.0 1:2 mux, UQFN-10 RSE); pin table p.3, land p.24 (RSE0010A), orderable p.19 | TI SCDS300E, July 2010, rev. June 2020 | https://www.ti.com/lit/ds/symlink/ts3usb221a-q1.pdf |
 | SN74LVC125A-Q1.pdf | SN74LVC125A-Q1 (quad buffer, TSSOP-14 PW); pin table p.3, land p.16 (PW0014A), orderable p.11 | TI SCAS762E, Feb 2004, rev. Dec 2024 | https://www.ti.com/lit/ds/symlink/sn74lvc125a-q1.pdf |
 | LM74700-Q1.pdf | LM74700-Q1 (ideal diode controller, SOT-23-6 DBV); pin table p.3, land p.34 (DBV0006A), orderable p.26 | TI SNOSD17G, Oct 2017, rev. Dec 2020 | https://www.ti.com/lit/ds/symlink/lm74700-q1.pdf |
-| ADS7953-Q1.pdf | ADS7953-Q1 (12-bit SAR ADC); downloaded, symbol and footprint not built | TI SBAS652A, May 2014, rev. Aug 2014 | https://www.ti.com/lit/ds/symlink/ads7953-q1.pdf |
-| TMP126-Q1.pdf | TMP126-Q1 (SPI temperature sensor); downloaded, not built | TI SNIS227C, May 2021, rev. June 2022 | https://www.ti.com/lit/ds/symlink/tmp126-q1.pdf |
-| HDC3020-Q1.pdf | HDC3020-Q1 (humidity/temperature sensor); downloaded, not built | TI SNAS817E, June 2021, rev. Jan 2026 | https://www.ti.com/lit/ds/symlink/hdc3020-q1.pdf |
-| TLC6C598-Q1.pdf | TLC6C598-Q1 (LED driver shift register); downloaded, not built | TI SLIS142D, Dec 2012, rev. Sept 2016 | https://www.ti.com/lit/ds/symlink/tlc6c598-q1.pdf |
-| ADS7038-Q1.pdf | ADS7038-Q1 (8-ch ADC, WQFN-16 RTE); downloaded, not built | TI SBAS981A, May 2020, rev. Nov 2020 | https://www.ti.com/lit/ds/symlink/ads7038-q1.pdf |
+| ADS7953-Q1.pdf | ADS7953-Q1 (12-bit 16-ch SAR ADC, TSSOP-38 DBT); pin table pp.3-5, land p.50 (DBT0038A), orderable ADS7953QDBTRQ1 | TI SBAS652A, May 2014, rev. Aug 2014 | https://www.ti.com/lit/ds/symlink/ads7953-q1.pdf |
+| TMP126-Q1.pdf | TMP126-Q1 (SPI temperature sensor, SOT-23-6 DBV); pin table p.3, land p.48 (reuses TI_DBV0006A_SOT23-6), orderable TMP126EDBVRQ1 | TI SNIS227C, May 2021, rev. June 2022 | https://www.ti.com/lit/ds/symlink/tmp126-q1.pdf |
+| HDC3020-Q1.pdf | HDC3020-Q1 (humidity/temperature sensor, WSON-8 DEF); pin table p.4, land p.41 (DEF0008A), orderable HDC3020QDEFRQ1 | TI SNAS817E, June 2021, rev. Jan 2026 | https://www.ti.com/lit/ds/symlink/hdc3020-q1.pdf |
+| TLC6C598-Q1.pdf | TLC6C598-Q1 (LED driver shift register, TSSOP-16 PW); pin table p.3, land p.23 (PW0016A, reuses SOP65P640X120-16N), orderable TLC6C598QPWRQ1 | TI SLIS142D, Dec 2012, rev. Sept 2016 | https://www.ti.com/lit/ds/symlink/tlc6c598-q1.pdf |
+| ADS7038-Q1.pdf | ADS7038-Q1 (8-ch ADC, WQFN-16 RTE); pin table p.4, land p.86 (RTE0016K), orderable ADS7038QRTERQ1 | TI SBAS981A, May 2020, rev. Nov 2020 | https://www.ti.com/lit/ds/symlink/ads7038-q1.pdf |
 
 Not fetched (tq #572): chip and inductor STEP models (Bourns, Coilcraft: HTTP 403 to scripts; ST, TI, Microchip, ADI: login), so those footprints keep extruded bodies at the datasheet height.
