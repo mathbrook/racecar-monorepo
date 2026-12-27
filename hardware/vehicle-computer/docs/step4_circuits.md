@@ -644,6 +644,30 @@ need a free switch port (none left after P5).
 | PoE magnetics | open | HALO TG1G-AE11NZ6NL candidate: DC on the centre taps not confirmed |
 | LSE crystal | Abracon ABS07AIG-32.768KHZ (6 or 7 pF) | match to AN2867 when drawn |
 
+## 14. Final MCU pin map (checked 2026-12-27)
+
+Supersedes the pin tables in sections 0, 10 and 11. `tools/pinmap/changes.csv` lists every move
+with the alternate function it needs; `tools/pinmap/check.py` checks each against ST's open pin
+database (STM32_open_pin_data, `STM32H723ZGTx.xml`, the data CubeMX uses) and writes
+`final.csv`: **no missing AF, no pin used twice**.
+
+Changes from sections 0/10/11:
+- **Ethernet TX on PB11/PB12/PB13** (ETH_TX_EN, ETH_TXD0, ETH_TXD1; all valid on the H723), not
+  PG11-PG13: the switch **keeps SPI6 on PG12-PG15 unchanged**, so it never shares SPI4 with the
+  expanders (section 10's MISO-sharing problem is gone). `RES_GO`/`RES_STOP_SENSE` move PB12/PB13 ->
+  PF12/PF13 (freed by the external ADCs), keeping EXTI12/EXTI13.
+- SPI4 (PE2/PE5/PE6): expanders (CS PG5), INA229s (PG6, PG7), diagnostics ADC ADS7953 (PA6),
+  FRAM (PA4), TMP126 (PA5), TLC6C598 LED chain (latch PA3; its SER_OUT is not wired to MISO).
+- SPI5 (PF7/PF8/PF9): the two ADS7038-Q1 pedal ADCs only (CS PF6, PF11), MCU domain only.
+- I2C4 on PF14/PF15 for the HDC3020-Q1 humidity sensor; `IMU_SPI_CS` moves PF15 -> PF4.
+- `LV_SENSE` stays on the internal ADC (PF3, ADC3_INP5).
+- LSE crystal on PC14/PC15; `ORIN_ATTN` on PB0 (EXTI0).
+- Spare: PA0, PF5 (spare header), PA2 used for a user button (polled).
+
+EXTI lines shared by two interrupt inputs (pre-existing, for firmware): line 7 `BSPD_BRAKE_HIGH`
+(PB7) / `TS_ACTIVE_SENSE` (PC7); line 8 `BSPD_FAULT` (PA8) / `BSPD_SENSOR_OK` (PB8); line 4
+`DAQ_CANFD_INT` (PD4) / `SAFE_EN_RB` (PG4). Poll one of each pair or move it.
+
 ## Open questions (with a recommendation each)
 
 1. **J1218 VBUS rating** (TE 2340901-1: 1.5 A a contact vs 5 A family figure). Recommend: get
