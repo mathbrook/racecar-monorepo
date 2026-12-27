@@ -79,3 +79,10 @@ CAN driver. No answers yet.
 - 00_Top tooling: topnets.py (grouping), topprep.py (block ports + stub columns), topgen.py (plans), topapply.py (applies; `topapply.py TOP` rebuilds 00_Top only). 04_MCU is "direct" (page harnesses straight to vertical harness ports).
 - Open: cosmetic cleanup pass (harness connectors next to circuits on 03-07/10/11 pages, rail labels at pins to power ports, 12_Connectors ORIN_EXT entry text vs harness port, label crowding near the SDC ports on 12_Connectors). 00_Top could become a left-to-right flow if the user wants.
 - Next: step-4 circuits once the user answers the decisions.
+
+## Step-4 decisions (user, 2026-12-27)
+- Accepted as recommended: #573 NC PhotoMOS termination; #584 LM74800-Q1 at `LV_PROT` + bench jumper J1219 (DNP on car);
+  #581 UART5 PC12/PD2 + `ORIN_ATTN` on PC14 (LSE crystal dropped); #574 TUSB4041I-Q1 + FT4232HAQ; #583 as specified
+  (0-100 bar sensor, check FSAE brake-light rule before drawing).
+- `5V_MCU` gets more headroom: U202 LMR36015-Q1 (1.5 A) -> LM61460-Q1 (6 A), the same 5 V/400 kHz design as `5V_CM5`
+  (4.7 uH SRP1265A, 6 x 22 uF). Fifth LM61460 on the BOM; 3V3_DBG can then come off `5V_MCU` with no separate buck.
