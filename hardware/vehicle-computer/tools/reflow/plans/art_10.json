@@ -1,0 +1,6 @@
+{"group":"Ethernet (new)","before":"GMSL2 (new)","sha":"9ed7df8","tag":"Ethernet","pages":[
+ ["10_Ethernet","Block sheet",["Four page symbols. SW_STRAPS and SW_MDI_P1-4 harnesses and the single SW_RESET_N link the pages; the MCU, module and connector nets leave as ports."]],
+ ["10_1_Ethernet_Switch","Switch (U1001)",["KSZ9477S in four parts: the four copper ports, supplies, straps and the unused port 6. SN74LVC2G17 buffers U1005-U1007 shift the SPI to the MCU."]],
+ ["10_2_Ethernet_Clock_ESD_LIDAR","Clock, straps, ESD, LIDAR power, reset",["25 MHz crystal, bias resistors and LED strap pull-ups; TPD4E05U06 ESD on the LIDAR and debug ports; LM5060 switch for LIDAR_PWR; the reset stretcher Q1002."]],
+ ["10_3_Ethernet_Supplies","Supplies",["1V2_NET buck U1002 (its PG drives SW_RESET_N) and the 2V5_NET LDO U1003, with the switch's decoupling."]],
+ ["10_4_Ethernet_Magnetics","Magnetics",["T1001-T1004, one per port, with their centre-tap decoupling and Bob Smith terminations to CHASSIS."]]]}

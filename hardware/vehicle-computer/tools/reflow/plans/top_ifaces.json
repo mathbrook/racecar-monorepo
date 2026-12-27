@@ -128,12 +128,7 @@
   ],
   "BSPD_SENSORS": [
    "BSPD_BRAKE_PRESS",
-   "BSPD_HALL",
-   "BSPD_SENS_5V"
-  ],
-  "SDC_BSPD": [
-   "SDC_BSPD_IN",
-   "SDC_BSPD_OUT"
+   "BSPD_HALL"
   ],
   "CAN_DAQ": [
    "CAN_DAQ_H",
@@ -189,14 +184,11 @@
    "ETH_LIDAR_TRD2_N",
    "ETH_LIDAR_TRD2_P",
    "ETH_LIDAR_TRD3_N",
-   "ETH_LIDAR_TRD3_P",
-   "LIDAR_PWR"
+   "ETH_LIDAR_TRD3_P"
   ],
   "GMSL_COAX": [
    "GMSL2_CAM0",
-   "GMSL2_CAM1",
-   "POC_CAM0",
-   "POC_CAM1"
+   "GMSL2_CAM1"
   ],
   "SENSOR_IN": [
    "AIN_SPARE_1",
@@ -278,11 +270,9 @@
   ]
  },
  "singles": [
-  "ACT_IN",
-  "FRONT_PWR",
-  "LV_IN",
-  "VN_PWR",
-  "WDT_CLR_N"
+  "WDT_CLR_N",
+  "SDC_BSPD_IN",
+  "SDC_BSPD_OUT"
  ],
  "blocks": {
   "MCU": [
@@ -304,8 +294,9 @@
   "MCU_Analog": [
    "MCU_ADC",
    "SAFETY_IN",
-   "SDC_BSPD",
-   "SENSOR_IN"
+   "SENSOR_IN",
+   "w:SDC_BSPD_IN",
+   "w:SDC_BSPD_OUT"
   ],
   "Rails": [
    "MCU_ADC",
@@ -314,7 +305,8 @@
   "BSPD": [
    "BSPD_SENSORS",
    "BSPD_STATUS",
-   "SDC_BSPD"
+   "w:SDC_BSPD_IN",
+   "w:SDC_BSPD_OUT"
   ],
   "Safety_Outputs": [
    "HS_CTRL",
@@ -324,11 +316,7 @@
    "w:WDT_CLR_N"
   ],
   "Power_Input": [
-   "POWER_CTRL",
-   "w:ACT_IN",
-   "w:FRONT_PWR",
-   "w:LV_IN",
-   "w:VN_PWR"
+   "POWER_CTRL"
   ],
   "CM5": [
    "CAN_DAQ",
@@ -364,12 +352,9 @@
    "MCU_UART",
    "ORIN_EXT",
    "SAFETY_EXT",
-   "SDC_BSPD",
    "SENSOR_IN",
-   "w:ACT_IN",
-   "w:FRONT_PWR",
-   "w:LV_IN",
-   "w:VN_PWR"
+   "w:SDC_BSPD_IN",
+   "w:SDC_BSPD_OUT"
   ],
   "CAN": [
    "CAN_BUSES",
@@ -401,22 +386,6 @@
   ],
   "PG_FRONT": [
    "MCU",
-   "Power_Input"
-  ],
-  "ACT_IN": [
-   "Connectors",
-   "Power_Input"
-  ],
-  "FRONT_PWR": [
-   "Connectors",
-   "Power_Input"
-  ],
-  "LV_IN": [
-   "Connectors",
-   "Power_Input"
-  ],
-  "VN_PWR": [
-   "Connectors",
    "Power_Input"
   ],
   "ADC_SENS_A": [
@@ -470,10 +439,6 @@
    "Connectors"
   ],
   "BSPD_HALL": [
-   "BSPD",
-   "Connectors"
-  ],
-  "BSPD_SENS_5V": [
    "BSPD",
    "Connectors"
   ],
@@ -1279,23 +1244,11 @@
    "Connectors",
    "Ethernet"
   ],
-  "LIDAR_PWR": [
-   "Connectors",
-   "Ethernet"
-  ],
   "GMSL2_CAM0": [
    "Connectors",
    "GMSL2"
   ],
   "GMSL2_CAM1": [
-   "Connectors",
-   "GMSL2"
-  ],
-  "POC_CAM0": [
-   "Connectors",
-   "GMSL2"
-  ],
-  "POC_CAM1": [
    "Connectors",
    "GMSL2"
   ]

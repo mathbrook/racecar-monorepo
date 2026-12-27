@@ -3,12 +3,7 @@
   "Power_Input": {
    "file": "01_Power_Input.SchDoc",
    "col": 0,
-   "io": {
-    "ACT_IN": "input",
-    "FRONT_PWR": "unspecified",
-    "LV_IN": "input",
-    "VN_PWR": "unspecified"
-   }
+   "io": {}
   },
   "Rails": {
    "file": "02_Rails.SchDoc",
@@ -18,7 +13,10 @@
   "BSPD": {
    "file": "03_BSPD.SchDoc",
    "col": 0,
-   "io": {}
+   "io": {
+    "SDC_BSPD_IN": "input",
+    "SDC_BSPD_OUT": "output"
+   }
   },
   "MCU": {
    "file": "04_MCU.SchDoc",
@@ -30,7 +28,10 @@
   "MCU_Analog": {
    "file": "05_MCU_Analog.SchDoc",
    "col": 0,
-   "io": {}
+   "io": {
+    "SDC_BSPD_IN": "input",
+    "SDC_BSPD_OUT": "output"
+   }
   },
   "Safety_Outputs": {
    "file": "06_Safety_Outputs.SchDoc",
@@ -68,12 +69,97 @@
    "file": "12_Connectors.SchDoc",
    "col": 1,
    "io": {
-    "ACT_IN": "output",
-    "FRONT_PWR": "unspecified",
-    "LV_IN": "output",
-    "VN_PWR": "unspecified"
+    "SDC_BSPD_IN": "output",
+    "SDC_BSPD_OUT": "input"
    }
   }
  },
- "stubs": {}
+ "stubs": {
+  "Power_Input": [
+   [
+    9200,
+    10300
+   ]
+  ],
+  "Rails": [
+   [
+    9200,
+    10300
+   ]
+  ],
+  "BSPD": [
+   [
+    10500,
+    10300
+   ]
+  ],
+  "MCU": [],
+  "MCU_Analog": [
+   [
+    9600,
+    10300
+   ]
+  ],
+  "Safety_Outputs": [
+   [
+    10800,
+    10300
+   ]
+  ],
+  "CAN": [
+   [
+    9200,
+    10300
+   ]
+  ],
+  "CM5": [
+   [
+    12600,
+    10300
+   ]
+  ],
+  "Orin": [
+   [
+    9700,
+    10300
+   ]
+  ],
+  "Ethernet": [
+   [
+    11100,
+    10300
+   ]
+  ],
+  "GMSL2": [
+   [
+    9200,
+    10300
+   ]
+  ],
+  "Connectors": [
+   [
+    12000,
+    10300,
+    1400
+   ],
+   [
+    800,
+    3300,
+    300
+   ],
+   [
+    4600,
+    3300,
+    300
+   ],
+   [
+    8400,
+    3300,
+    300
+   ]
+  ]
+ },
+ "direct": [
+  "MCU"
+ ]
 }

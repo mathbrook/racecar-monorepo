@@ -1681,7 +1681,7 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 
 | Sheet | Size | Content |
 |---|---|---|
-| `00_Top` | D (re-flow pending) | sheet symbols of the blocks, every cross-block net wired |
+| `00_Top` | B | the twelve block symbols joined by 27 interface harnesses (one per bundle: `MCU_ADC`, `CM5_LINK`, `NET_MGMT`, `ETH_LIDAR` ...); only `WDT_CLR_N` and `SDC_BSPD_IN/OUT` are single wires; no rails (power ports). Each block sheet ends its bundles in harness connectors and harness ports; 04_MCU's page harnesses run straight to its harness ports |
 | `01_Power_Input` | B | block sheet: three pages; `LV_IN` to 01_1 and 01_3 (the BSPD island's own feed); the block's 9 ports to `00_Top` |
 | `01_1_Power_LV_Input` | B | LV input TVS, reverse block, surge stopper and breaker (Q101, Q102), U101 LM74930-Q1 and its settings |
 | `01_2_Power_Offboard` | B | eFuses for off-board loads: U102 `FRONT_PWR`, U103 `VN_PWR`, U104 `GSS_PWR` |
