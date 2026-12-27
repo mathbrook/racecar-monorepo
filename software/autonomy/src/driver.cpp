@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <numbers>
 
 namespace ksu_autonomy {
@@ -57,7 +59,46 @@ DriveCommand Driver::step(double t, bool driving, const ksu_daq::sim::DriverObs&
   out.torque_nm = cmd.pedal * follower_.plan().peak_torque;
   out.steer_deg = cmd.steering_wheel / steer_ratio_ * kDeg;
   out.brake_bar = cmd.brake * kFullBrakeBar;
+  out.yaw_request = true;
+  out.yaw_request_steer_rad = follower_.steer_feedforward();
+  out.yaw_request_rate = follower_.yaw_rate_feedforward();
   return out;
+}
+
+bool planner_limits_from_plan(const std::string& plan_json_path, PlannerConfig& config, std::string& error) {
+  std::ifstream file(plan_json_path);
+  if (!file) {
+    error = plan_json_path + ": can't read it";
+    return false;
+  }
+  const nlohmann::json doc = nlohmann::json::parse(file, nullptr, false);
+  if (doc.is_discarded()) {
+    error = plan_json_path + ": not JSON";
+    return false;
+  }
+  const auto plan = doc.find("plan");
+  if (plan == doc.end() || !plan->is_object() || !plan->contains("mapped")) {
+    return true;  // the planner's own limits
+  }
+  const nlohmann::json& mapped = plan->at("mapped");
+  PlannerConfig out = config;
+  const std::pair<const char*, double*> limits[] = {{"speed_max", &out.speed_max},
+                                                    {"lateral_accel", &out.lateral_accel},
+                                                    {"accel", &out.accel},
+                                                    {"brake", &out.brake}};
+  for (const auto& [name, value] : limits) {
+    const auto it = mapped.find(name);
+    if (it == mapped.end()) {
+      continue;
+    }
+    if (!it->is_number() || !(it->get<double>() > 0) || !std::isfinite(it->get<double>())) {
+      error = plan_json_path + ": plan.mapped." + name + " must be a positive number";
+      return false;
+    }
+    *value = it->get<double>();
+  }
+  config = out;
+  return true;
 }
 
 std::optional<MappedDriver> MappedDriver::create(ksu_daq::sim::Plan gains,
@@ -125,6 +166,9 @@ DriveCommand MappedDriver::step(double t, bool driving, const ksu_daq::sim::Driv
   out.torque_nm = cmd.pedal * gains_.peak_torque;
   out.steer_deg = cmd.steering_wheel / steer_ratio_ * kDeg;
   out.brake_bar = cmd.brake * kFullBrakeBar;
+  out.yaw_request = true;
+  out.yaw_request_steer_rad = follower_.steer_feedforward();
+  out.yaw_request_rate = follower_.yaw_rate_feedforward();
   return out;
 }
 

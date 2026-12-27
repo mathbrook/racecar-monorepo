@@ -48,6 +48,7 @@ struct HubTorqueController::Impl {
   TorqueVectoring tv;
   Signal wheel_rpm[4], v_north, v_east, heading_deg, yaw_rate, accel_x, accel_y, driver_torque, dv_steer_deg,
       steer_raw, request_steer, request_yaw_rate;
+  std::atomic<bool> request_cleared{false};
   // The accelerations lagged as the load transfer is (the car's pitch_tau and roll_tau): the control loop's
   double ax = 0, ay = 0;
   bool running = false;
@@ -158,7 +159,10 @@ bool HubTorqueController::on_frame(uint32_t id, const uint8_t* data, uint8_t len
 void HubTorqueController::set_yaw_request(double steer_rad, double yaw_rate, uint32_t now_us) {
   impl_->request_steer.put(steer_rad, now_us);
   impl_->request_yaw_rate.put(yaw_rate, now_us);
+  impl_->request_cleared.store(false, std::memory_order_release);
 }
+
+void HubTorqueController::clear_yaw_request() { impl_->request_cleared.store(true, std::memory_order_release); }
 
 HubTorqueController::Result HubTorqueController::step(uint32_t now_us) {
   Impl& s = *impl_;
@@ -217,7 +221,7 @@ HubTorqueController::Result HubTorqueController::step(uint32_t now_us) {
     in.steer = (s.steer_raw.get() - s.options.steering->center_counts) * s.options.steering->rad_per_count;
   }
   r.has_steer = std::isfinite(in.steer);
-  if (s.request_yaw_rate.fresh(now_us, kYawRequestTimeoutMs)) {
+  if (!s.request_cleared.load(std::memory_order_acquire) && s.request_yaw_rate.fresh(now_us, kYawRequestTimeoutMs)) {
     in.plan = TorqueVectoring::Plan{s.request_steer.get(), s.request_yaw_rate.get()};
     r.has_request = true;
   }

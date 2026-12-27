@@ -69,6 +69,18 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
   s_ = ts[i_];
   cross_lines(t, s_);
 
+  // The start (DD.3.2.3, DD.3.2.4): when Driving began, where, and when the car first moved from it
+  if (timed_start()) {
+    if (status == DvStatus::kDriving && !driving_t_) {
+      driving_t_ = t;
+      xd_ = x;
+      yd_ = y;
+    }
+    if (driving_t_ && !moving_t_ && std::hypot(x - *xd_, y - *yd_) >= kMovedM) {
+      moving_t_ = t;
+    }
+  }
+
   if (status == DvStatus::kDriving || status == DvStatus::kFinished || status == DvStatus::kEmergency) {
     // Cones the car's footprint touches
     for (const size_t c : track_.cones_touching(x, y, psi, half_length_, half_width_)) {
@@ -139,8 +151,23 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
   const bool settled = final && t - settled_since_ >= kSettleS && (!ebs || stopped_t_ || !stop_pressed_s_);
   if (settled || (go_t_ && t - *go_t_ > kInspectionMaxS + 10 && track_.kind == "inspection") ||
       (stopped_t_ && t - *stopped_t_ > kFinishedWithinS + kSettleS) ||
-      (!r_.ready_after_s && t > kReadyWithinS)) {
+      (!r_.ready_after_s && t > kReadyWithinS) ||
+      (timed_start() && !moving_t_ && go_time() && t - *go_time() > kStartWithinS)) {
     done_ = true;
+  }
+}
+
+bool DvScore::timed_start() const {
+  return track_.kind != "inspection" && track_.kind != "ebs-test";
+}
+
+std::optional<double> DvScore::go_time() const {
+  return go_press_t_ ? go_press_t_ : driving_t_;
+}
+
+void DvScore::go_pressed(double t) {
+  if (!driving_t_) {
+    go_press_t_ = t;
   }
 }
 
@@ -181,6 +208,27 @@ DvScoreResult DvScore::result() const {
   auto fail = [&r](std::string why) { r.failures.push_back(std::move(why)); };
   if (!r.ready_after_s) {
     fail(std::format("not Ready within {:.0f} s of staging (DD.3.1.5)", kReadyWithinS));
+  }
+  if (timed_start()) {
+    if (moving_t_ && driving_t_) {
+      r.driving_to_moving_s = *moving_t_ - *driving_t_;
+      if (*r.driving_to_moving_s < kHoldS - kStatusLagS) {
+        fail(std::format("moved {:.1f} s into Driving, {:.0f} s of standing still required (DD.3.2.3)",
+                         *r.driving_to_moving_s, kHoldS));
+      }
+    }
+    if (const auto go = go_time()) {
+      if (moving_t_) {
+        r.go_to_moving_s = *moving_t_ - *go;
+        if (*r.go_to_moving_s > kStartWithinS) {
+          fail(std::format("started {:.1f} s after Go, {:.0f} allowed: DNF (DD.3.2.4)", *r.go_to_moving_s,
+                           kStartWithinS));
+        }
+      } else if (t_ - *go > kStartWithinS && r.final_status != DvStatus::kEmergency &&
+                 r.final_status != DvStatus::kFinished) {  // ended another way: not also a DNF
+        fail(std::format("hadn't started {:.0f} s after Go: DNF (DD.3.2.4)", kStartWithinS));
+      }
+    }
   }
   if (crossings_t_.size() < expected) {
     fail(std::format("crossed {} of the {} timing lines", crossings_t_.size(), expected));

@@ -69,6 +69,10 @@ class PlanFollower {
   const Plan& plan() const { return plan_; }
   size_t index() const { return i_; }
   double lateral_error() const { return e_lat_; }
+  // The last step's feedforward: the road wheel angle (rad, + left) and the yaw rate (rad/s) the
+  // plan has here at the car's speed. What the stack asks torque vectoring to aim for (#445)
+  double steer_feedforward() const { return steer_ff_; }
+  double yaw_rate_feedforward() const { return yaw_rate_ff_; }
   int laps_done() const { return laps_done_; }
   const std::vector<double>& lap_times() const { return lap_times_; }
 
@@ -83,7 +87,7 @@ class PlanFollower {
   Plan plan_;
   Car car_;
   size_t i_ = 0;
-  double integral_ = 0, lat_integral_ = 0, e_lat_ = 0;
+  double integral_ = 0, lat_integral_ = 0, e_lat_ = 0, steer_ff_ = 0, yaw_rate_ff_ = 0;
   std::optional<double> t_last_;
   int laps_done_ = 0;
   std::vector<double> lap_times_;

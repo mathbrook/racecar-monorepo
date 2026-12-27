@@ -5,7 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <numbers>
 
 #include "ksu_daq/models/vehicle_params.hpp"
@@ -141,4 +143,72 @@ TEST(InspectionDriver, SweepsTheSteeringBothWaysAndTurnsTheDrivetrainSlowly_DO_1
   // ...and the drivetrain settled at its slow speed, from a standstill
   EXPECT_NEAR(rpm, InspectionDriver::kWheelRpm, 2);
   EXPECT_EQ(driver.step(200, true, 2 * InspectionDriver::kWheelRpm).torque_nm, 0);  // too fast: none
+}
+
+// #499: a fast DV plan carries the limits the stack's own planner drives an unmapped track at;
+// the conservative plans don't, and the planner keeps its own
+TEST(PlannerLimits, FromTheFastPlansAndNotTheConservativeOnes) {
+  using ksu_autonomy::PlannerConfig;
+  std::string error;
+  PlannerConfig own;
+  PlannerConfig fast;
+  ASSERT_TRUE(ksu_autonomy::planner_limits_from_plan(kData + "/plans/dv_autocross_1_ng_4wd_dti_fast.json",
+                                                     fast, error))
+      << error;
+  EXPECT_GT(fast.speed_max, own.speed_max);
+  EXPECT_GT(fast.lateral_accel, own.lateral_accel);
+  EXPECT_GT(fast.accel, own.accel);
+  EXPECT_GT(fast.brake, own.brake);
+  EXPECT_EQ(fast.horizon_m, own.horizon_m);  // nothing else
+
+  PlannerConfig conservative;
+  ASSERT_TRUE(ksu_autonomy::planner_limits_from_plan(kData + "/plans/dv_autocross_1_ng_4wd_dti.json",
+                                                     conservative, error))
+      << error;
+  EXPECT_EQ(conservative.speed_max, own.speed_max);
+  EXPECT_EQ(conservative.lateral_accel, own.lateral_accel);
+  EXPECT_EQ(conservative.accel, own.accel);
+  EXPECT_EQ(conservative.brake, own.brake);
+}
+
+TEST(PlannerLimits, ABadLimitOrNoFileIsAnError) {
+  using ksu_autonomy::PlannerConfig;
+  std::string error;
+  PlannerConfig config;
+  EXPECT_FALSE(ksu_autonomy::planner_limits_from_plan("/nonexistent/plan.json", config, error));
+  const std::string path = testing::TempDir() + "/bad_plan.json";
+  {
+    std::ofstream(path) << R"({"plan": {"mapped": {"speed_max": 15, "lateral_accel": -1}}})";
+  }
+  EXPECT_FALSE(ksu_autonomy::planner_limits_from_plan(path, config, error));
+  EXPECT_NE(error.find("lateral_accel"), std::string::npos) << error;
+  EXPECT_EQ(config.speed_max, PlannerConfig{}.speed_max);  // left as it was
+}
+
+// #445: while it follows the plan, the driver asks torque vectoring for the plan's yaw rate
+// where the car is (its feedforward at the car's speed); not before it drives, nor once it's done
+TEST(Driver, AsksForThePlansYawRateWhileItDrives) {
+  Driver driver = make_driver(1);
+  const auto& plan = driver.follower().plan();
+  // Somewhere the plan turns, at its speed there (within the follower's first search window)
+  size_t i = 0;
+  for (size_t j = 0; j < std::min<size_t>(plan.k.size(), 150); ++j) {
+    if (std::abs(plan.k[j]) > std::abs(plan.k[i])) {
+      i = j;
+    }
+  }
+  const ksu_daq::sim::DriverObs there{
+      plan.x[i], plan.y[i], plan.heading[i] - plan.beta_ff[i], plan.v[i], 0, plan.yaw_ff[i], 0};
+  EXPECT_FALSE(driver.step(0, false, there).yaw_request);
+  const auto cmd = driver.step(0.01, true, there);
+  ASSERT_TRUE(cmd.yaw_request);
+  const size_t at = driver.follower().index();
+  ASSERT_LE(at > i ? at - i : i - at, 1u);
+  // The plan's yaw rate there, scaled to the car's speed (the same here)
+  EXPECT_NEAR(cmd.yaw_request_rate, plan.yaw_ff[at] * plan.v[i] / std::max(plan.v[at], 1.0), 1e-9);
+  EXPECT_GT(std::abs(cmd.yaw_request_steer_rad), 0.01);
+  EXPECT_EQ(cmd.yaw_request_rate > 0, cmd.yaw_request_steer_rad > 0);  // the same way
+
+  Driver done = make_driver(0);
+  EXPECT_FALSE(done.step(0, true, there).yaw_request);
 }

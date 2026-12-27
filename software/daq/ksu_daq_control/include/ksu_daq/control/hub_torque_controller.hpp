@@ -67,6 +67,9 @@ class HubTorqueController {
   // A yaw rate request (#445): the plan's road wheel angle and yaw rate here. Used while fresh
   // (100 ms). Any thread
   void set_yaw_request(double steer_rad, double yaw_rate, uint32_t now_us);
+  // No request from now on (the stack says it asks for nothing), until the next set_yaw_request:
+  // the target is the steer's again at once, not after the 100 ms. Any thread
+  void clear_yaw_request();
 
   enum Reason : uint8_t {
     kNoWheelSpeed = 1 << 0,     // not all four fresh

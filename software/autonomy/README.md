@@ -103,6 +103,8 @@ flowchart LR
     planner -- "line every 0.1 s" --> follower["PlanFollower<br/>(software/daq)"]
     est -- pose --> follower
     follower -- dv_drive_command --> vcu[VCU]
+    follower -- "control/yaw_request<br/>(YawRequest, 100 Hz: the plan's<br/>steer and yaw rate here)" --> tv["ksu_daq_control<br/>--controller qp --yaw-request<br/>(torque vectoring, on the Pi)"]
+    tv -- "pi_motor_torque_command<br/>(bounded by the pi_supervisor)" --> vcu
 ```
 
 - `ConeMapper` (`cone_mapper.hpp`): a detection is put in the map's frame from the estimate at

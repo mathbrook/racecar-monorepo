@@ -38,6 +38,24 @@ from kmslap.car.params import provenance
 CFLAGS = ["-O2", "-ffp-contract=off", "-fPIC", "-shared"]
 BEST_LATERAL = {"ac18": "lqr", "michigan2026": "pid"}
 DV_STEER_PREVIEW = 0.1      # s: the DV plans' steer looks this far ahead (the stack's steering lag)
+# The DV plans' limits, by profile (#499). conservative, the default: a fraction `grip` of the tyres'
+# lateral peak, the follower's 6 m/s^2 at most (or the power cap), braking at 0.6 of the follower's
+# 16 m/s^2. fast: what a hub car can do, from kmslap's grip envelope (gg_envelope, the steady-state
+# double-track car), with the margin an autonomous car wants: 0.8 of the lateral peak, 0.8 of the
+# envelope's straight-line acceleration at each speed (traction, then power), braking at 0.7 of the
+# follower's, and the two shared on a friction ellipse (speed_profile's combined: without it the
+# plain 0.8 lateral with 10 m/s^2 into and out of corners slid the car 13 deg on the VCU's load
+# split alone and put down 12 cones on dv_autocross_1). On ng_4wd_dti that is about 12.7 m/s^2 lateral, 10.2 m/s^2 accelerating to 16 m/s
+# (12.8 in the envelope, power-limited above) and 11.2 braking, against 11.1, 6 and 9.6. Its
+# plans are <event>_<drivetrain>_fast (big-sim --plans fast). `mapped`: the stack's own planner's
+# limits on an unmapped track (ksu_autonomy PlannerConfig: top speed, lateral, accelerating,
+# braking), kept further inside the envelope, as its line is laid from a map still being built;
+# none keeps the planner's own (12 m/s, 5.5, 4.5, 6)
+DV_PROFILES = {
+    "conservative": {"grip": 0.7, "accel_margin": None, "brake": 0.6, "combined": False, "suffix": "", "mapped": None},
+    "fast": {"grip": 0.8, "accel_margin": 0.8, "brake": 0.7, "combined": True, "suffix": "_fast",
+             "mapped": {"speed_max": 15.0, "lateral_accel": 8.0, "accel": 7.0, "brake": 8.0}},
+}
 HOLD = 10                   # steps each scripted input is held (2 ms at the sim's dt)
 SECONDS = 3.0
 
@@ -450,9 +468,10 @@ def _hub_pedal(car) -> dict:
     return {"peak_torque": wheel / (car.final_drive * car.driveline_eff)}
 
 
-def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
+def write_dv(seeds, drivetrain: str, grip: float | None, out: Path, profile: str = "conservative") -> list[Path]:
     """The DV tracks (acceleration, skidpad, an autocross course per seed) and a plan for
-    each: tracks/dv_<event>.json and plans/dv_<event>_<drivetrain>.{csv,json}.
+    each: tracks/dv_<event>.json and plans/dv_<event>_<drivetrain>[_fast].{csv,json}, within
+    DV_PROFILES[profile]'s limits (grip, if given, in place of the profile's).
 
     The plans aren't minimum-time (the solvers want a loop): the line as the track gives
     it, its speeds from the car's grip (kmslap's speed_profile: from a standstill, braking
@@ -467,7 +486,23 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
     from kmslap.events import track as T
     car = variant(drivetrain)
     origin = T.michigan_ac18().origin      # the DV tracks sit at the ac18 course's place on the earth
+    limits = DV_PROFILES[profile]
+    grip = limits["grip"] if grip is None else grip
     a_lat = grip * peak_lateral_accel(car, v=15.0)
+    if limits["accel_margin"] is None:
+        accel_max = PathFollower.accel_max
+        a_long = power_limited_accel(car, accel_max)
+    else:
+        # The envelope's straight-line acceleration (angle 0) at each speed, with the margin
+        from kmslap.models.envelope import gg_envelope
+        env = gg_envelope(car)
+        ax_env = limits["accel_margin"] * env.rho[:, 0]
+        accel_max = float(ax_env.max())
+
+        def a_long(v, speeds=env.speeds, ax=ax_env):
+            return float(np.interp(v, speeds, ax))
+    brake = limits["brake"] * PathFollower.brake_max
+    suffix = limits["suffix"]
     tracks = [D.acceleration(car), D.ebs_test(car), D.inspection(car), D.skidpad(car)] + [D.autocross(car, s) for s in seeds]
     paths = []
     for t in tracks:
@@ -481,15 +516,15 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
 
         line = t.line
         stop_at = t.s_finish + t.stop_within / 2
-        v = speed_profile(line, a_lat, power_limited_accel(car, PathFollower.accel_max), 0.6 * PathFollower.brake_max, v_start=0.0)
+        v = speed_profile(line, a_lat, a_long, brake, v_start=0.0, combined=limits["combined"])
         if t.kind == "ebs-test":
             v = np.minimum(v, D.EBS_PLAN_SPEED)        # accelerate to 40 km/h and hold it
         v[line.s >= stop_at] = 0.0
         for i in range(len(v) - 2, -1, -1):        # brake to that stop
-            v[i] = min(v[i], np.sqrt(v[i + 1] ** 2 + 2 * 0.6 * PathFollower.brake_max * (line.s[i + 1] - line.s[i])))
+            v[i] = min(v[i], np.sqrt(v[i + 1] ** 2 + 2 * brake * (line.s[i + 1] - line.s[i])))
         steer_ff, beta_ff, yaw_ff = steady_state_feedforward(car, line.k, v)
         f = PathFollower(line, speed=v, car=car, lateral="lqr", steer_ff=steer_ff, beta_ff=beta_ff, yaw_ff=yaw_ff,
-                         **_hub_pedal(car),
+                         **_hub_pedal(car), accel_max=max(accel_max, PathFollower.accel_max),
                          steer_preview=DV_STEER_PREVIEW, k_lateral=0.08, k_heading=1.0)
         moving = v > 0.05
         run_time = float(np.sum(np.diff(line.s)[moving[:-1]] / np.maximum(v[:-1][moving[:-1]], 0.05)))
@@ -497,9 +532,14 @@ def write_dv(seeds, drivetrain: str, grip: float, out: Path) -> list[Path]:
                 "solver": "kmslap speed_profile (quasi-steady), steady-state feedforward",
                 "closed": False, "line_length_m": float(line.length), "kind": t.kind,
                 "s_finish": t.s_finish, "s_stop": t.s_stop}
-        paths += plan_files(out / "plans" / f"{t.name}_{drivetrain}", t.name, drivetrain, car, f, line, v,
+        if suffix:      # the default plans' files stay as they were
+            info["profile"] = profile
+            info["limits"] = {"lateral_accel": a_lat, "accel_max": accel_max, "brake": brake}
+        if limits["mapped"]:
+            info["mapped"] = limits["mapped"]
+        paths += plan_files(out / "plans" / f"{t.name}_{drivetrain}{suffix}", t.name, drivetrain, car, f, line, v,
                             steer_ff, beta_ff, yaw_ff, info)
-        print(f"  {t.name}: tracks/{t.name}.json, plans/{t.name}_{drivetrain}.csv, .json "
+        print(f"  {t.name}: tracks/{t.name}.json, plans/{t.name}_{drivetrain}{suffix}.csv, .json "
               f"({len(t.cones)} cones, {line.length:.0f} m driven, about {run_time:.1f} s)")
     return paths
 

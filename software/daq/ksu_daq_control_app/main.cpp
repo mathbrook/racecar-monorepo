@@ -16,10 +16,13 @@
 #include "ksu_daq/control/hub_torque_controller.hpp"
 #include "ksu_daq/control/pi_command.hpp"
 #include "ksu_daq/control/slip_controller.hpp"
+#include "ksu_daq/control/yaw_request.hpp"
 #include "ksu_daq/core/signals.hpp"
 #include "ksu_daq/models/vehicle_params.hpp"
 
+#include "ksu/autonomy/v1/control.pb.h"
 #include "ksu_autonomy/lockstep.hpp"
+#include "ksu_autonomy/transport.hpp"
 
 #include <spdlog/spdlog.h>
 
@@ -73,6 +76,8 @@ struct Options {
   // the stack's transport
   std::string clock;
   ksu_autonomy::SessionOptions transport;
+  // qp, yaw: take the stack's yaw rate request (control/yaw_request, #445) on the same transport
+  bool yaw_request = false;
 };
 
 void usage(const char* program, std::ostream& out) {
@@ -98,7 +103,10 @@ void usage(const char* program, std::ostream& out) {
       << "      --clock NAME           step on the sim's clock in lockstep as member NAME, not the wall clock\n"
       << "                             (sim/AUTONOMY.md \"The clock\"); the clock's transport: --run NAME,\n"
       << "                             --connect LOC, --listen LOC, --no-scout\n"
-      << "  -h, --help                 show this help\n";
+      << "      --yaw-request          qp, yaw: aim for the stack's yaw rate request (control/yaw_request on the\n"
+      << "                             same transport) while it's fresh and in order; its own target from the\n"
+      << "                             steer when it isn't (ksu_daq/control/yaw_request.hpp)\n"
+      << "  -h, --help                show this help\n";
 }
 
 template <typename T>
@@ -109,7 +117,8 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Ceiling = 1000, ControllerOpt, ParamsOpt, NoEngage, Rate, RtPriority, ClockOpt, RunOpt, ConnectOpt,
-            ListenOpt, NoScoutOpt, CalibrationOpt, SteerCenterOpt, SteerScaleOpt, SummaryOpt };
+            ListenOpt, NoScoutOpt, CalibrationOpt, SteerCenterOpt, SteerScaleOpt, SummaryOpt,
+            YawRequestOpt };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -124,6 +133,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"rate", required_argument, nullptr, Rate},
     {"rt-priority", required_argument, nullptr, RtPriority},
     {"summary", required_argument, nullptr, SummaryOpt},
+    {"yaw-request", no_argument, nullptr, YawRequestOpt},
     {"stats-interval", required_argument, nullptr, 's'},
     {"clock", required_argument, nullptr, ClockOpt},
     {"run", required_argument, nullptr, RunOpt},
@@ -196,6 +206,9 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case SummaryOpt:
         o.summary_file = optarg;
         break;
+      case YawRequestOpt:
+        o.yaw_request = true;
+        break;
       case RtPriority:
         if (!parse(optarg, o.rt_priority) || o.rt_priority < 1 || o.rt_priority > 99) {
           return fail("--rt-priority takes 1 to 99");
@@ -240,11 +253,17 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   if (o.steer_rad_per_count != 0) {
     o.steering = HubTorqueController::Steering{o.steer_center, o.steer_rad_per_count};
   }
+  if (o.yaw_request && o.controller != Controller::kQp && o.controller != Controller::kYaw) {
+    return fail("--yaw-request is for torque vectoring: --controller qp or yaw");
+  }
   return o;
 }
 
 // With --clock, the sim's time (its tick's) stands in for the monotonic clock: set by the control loop
 std::atomic<int64_t> g_sim_ns{-1};
+
+// The stack's yaw rate request (#445, protocols/autonomy control.proto)
+constexpr const char* kYawRequestTopic = "control/yaw_request";
 
 int64_t monotonic_ns() {
   if (const int64_t sim = g_sim_ns.load(std::memory_order_relaxed); sim >= 0) {
@@ -257,6 +276,17 @@ int64_t monotonic_ns() {
 
 // For the controller's freshness checks: wraps every 71 minutes, which the unsigned differences take in stride
 uint32_t now_us() { return static_cast<uint32_t>(monotonic_ns() / 1'000); }
+
+// The clock the stack stamps its messages with: the sim's with --clock (its tick's time, as the
+// stack's now_ns()), else ns since the Unix epoch
+uint64_t stamp_clock_ns() {
+  if (const int64_t sim = g_sim_ns.load(std::memory_order_relaxed); sim >= 0) {
+    return uint64_t(sim);
+  }
+  timespec ts{};
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return uint64_t(ts.tv_sec) * 1'000'000'000 + uint64_t(ts.tv_nsec);
+}
 
 timespec to_timespec(int64_t ns) {
   return {static_cast<time_t>(ns / 1'000'000'000), static_cast<long>(ns % 1'000'000'000)};
@@ -373,11 +403,24 @@ int main(int argc, char** argv) {
   // on it, at its time) and sends at its rate in the sim's time
   std::unique_ptr<ksu_autonomy::Session> session;
   std::unique_ptr<ksu_autonomy::lockstep::Member> member;
-  if (!o.clock.empty()) {
+  // --yaw-request: the stack's requests, drained by the control loop each period
+  std::unique_ptr<ksu_autonomy::Subscriber> yaw_requests;
+  if (!o.clock.empty() || o.yaw_request) {
     auto transport = o.transport;
-    transport.lossless = true;
+    transport.lossless = !o.clock.empty();
     try {
       session = std::make_unique<ksu_autonomy::Session>(transport);
+      if (o.yaw_request) {
+        yaw_requests = std::make_unique<ksu_autonomy::Subscriber>(*session, std::vector<std::string>{kYawRequestTopic});
+        spdlog::info("torque vectoring takes the stack's yaw rate request on {}", session->key(kYawRequestTopic));
+      }
+    } catch (const std::exception& e) {
+      spdlog::critical("the stack's transport: {}", e.what());
+      return 1;
+    }
+  }
+  if (!o.clock.empty()) {
+    try {
       member = std::make_unique<ksu_autonomy::lockstep::Member>(*session, o.clock);
     } catch (const std::exception& e) {
       spdlog::critical("--clock {}: {}", o.clock, e.what());
@@ -399,7 +442,12 @@ int main(int argc, char** argv) {
     uint64_t engaged = 0, targeted = 0, not_optimal = 0;
     double peak_yaw_error = 0, sum_sq_yaw_error = 0;
     int most_iterations = 0;
+    // --yaw-request: steps aiming for the stack's request, and requests not parsed
+    uint64_t with_request = 0, yaw_request_unreadable = 0;
   } summary;
+  YawRequestGate yaw_gate;  // the control loop's
+  // ...its count of requests stamped ahead (clock skew), for the watcher's warning
+  std::atomic<uint64_t> yaw_skewed{0};
   // ...and for the log while it is taking torque away
   std::atomic<uint64_t> reducing{0};
   std::atomic<uint8_t> reasons{0};  // why it isn't controlling, for the log (SlipController::Reason)
@@ -498,6 +546,35 @@ int main(int argc, char** argv) {
         summary.peak_slip = std::max(summary.peak_slip, double(r.slip));
         summary.min_ceiling_nm = std::min(summary.min_ceiling_nm, r.ceiling_nm);
       }
+      if (hub && yaw_requests) {
+        // The stack's yaw rate requests since the last period, each checked (fresh, in order, in
+        // range) before the controller takes it; it holds the last for 100 ms
+        while (const auto envelope = yaw_requests->receive(std::chrono::milliseconds(0))) {
+          ksu::autonomy::v1::YawRequest m;
+          if (!m.ParseFromString(envelope->bytes)) {
+            ++summary.yaw_request_unreadable;
+            continue;
+          }
+          const YawRequestGate::Request request{m.header().seq(), m.header().stamp_ns(), m.active(), m.steer_rad(),
+                                                m.yaw_rate_rad_s()};
+          const uint64_t stamp_now = stamp_clock_ns();
+          switch (yaw_gate.check(request, stamp_now)) {
+            case YawRequestGate::Verdict::kAccepted: {
+              // Held from its own stamp, not from when it was drained: the controller drops it 100 ms
+              // after the stack made it (a stamp a little ahead counts from now)
+              const uint64_t age_us = stamp_now > request.stamp_ns ? (stamp_now - request.stamp_ns) / 1'000 : 0;
+              hub->set_yaw_request(request.steer_rad, request.yaw_rate, now_us() - uint32_t(age_us));
+              break;
+            }
+            case YawRequestGate::Verdict::kCleared:
+              hub->clear_yaw_request();
+              break;
+            default:
+              break;  // the last taken stands until it's stale: then the controller's own target
+          }
+        }
+        yaw_skewed.store(yaw_gate.clock_skew(), std::memory_order_relaxed);
+      }
       if (hub) {
         // Blind (its inputs aren't all fresh), it doesn't ask for control: the VCU's own split
         const HubTorqueController::Result r = hub->step(now_us());
@@ -509,6 +586,7 @@ int main(int argc, char** argv) {
           ++summary.engaged;
           summary.most_iterations = std::max(summary.most_iterations, r.qp_iterations);
           summary.not_optimal += !r.qp_optimal;
+          summary.with_request += r.has_request;
           if (r.has_steer || r.has_request) {
             ++summary.targeted;
             const double yaw_error = r.yaw_ref - r.yaw_rate;
@@ -555,6 +633,8 @@ int main(int argc, char** argv) {
   auto next_stats = std::chrono::steady_clock::now() + o.stats_interval;
   auto next_reducing_log = std::chrono::steady_clock::now();
   uint64_t reducing_logged = 0;
+  uint64_t skew_warned = 0;
+  auto next_skew_warning = std::chrono::steady_clock::now();
   uint8_t reasons_logged = 0;
   int sig = 0;
   while ((sig = ksu_daq::core::wait_for_shutdown_signal(std::chrono::milliseconds(100))) == 0) {
@@ -638,6 +718,19 @@ int main(int argc, char** argv) {
       }
     }
 
+    // The stack's yaw requests stamped ahead of this clock: the two computers' clocks are apart
+    // (PTP not synced), and torque vectoring is on its own target. At most every 5 s
+    if (yaw_requests && now >= next_skew_warning) {
+      const uint64_t skewed = yaw_skewed.load(std::memory_order_relaxed);
+      if (skewed != skew_warned) {
+        spdlog::warn("the stack's yaw rate requests: {} stamped more than 20 ms ahead of this clock (clock skew: is "
+                     "PTP synced?); torque vectoring aims for its own target without them",
+                     skewed - skew_warned);
+        skew_warned = skewed;
+        next_skew_warning = now + std::chrono::seconds(5);
+      }
+    }
+
     // While traction control takes torque away: once a second, what it did in it
     if (slip && now >= next_reducing_log) {
       next_reducing_log = now + std::chrono::seconds(1);
@@ -673,6 +766,13 @@ int main(int argc, char** argv) {
                  summary.most_iterations,
                  summary.not_optimal);
   }
+  if (yaw_requests) {
+    spdlog::info("the stack's yaw rate request: {} taken, {} stale, {} clock skew, {} out of order, {} out of range, {} "
+                 "unreadable; aimed for in {} frames",
+                 yaw_gate.accepted(), yaw_gate.stale(), yaw_gate.clock_skew(), yaw_gate.out_of_order(),
+                 yaw_gate.out_of_range(),
+                 summary.yaw_request_unreadable, summary.with_request);
+  }
   // The same, in a file: whatever runs this may cut the log off as it stops it (big-sim's pipe
   // through sed gets the same SIGTERM), and this is after the loop has exited on the signal,
   // not in the handler
@@ -691,6 +791,14 @@ int main(int argc, char** argv) {
          << "qp_not_converged=" << summary.not_optimal << "\n"
          << "slip_peak=" << summary.peak_slip << "\n"
          << "slip_reducing_steps=" << reducing.load() << "\n";
+    if (yaw_requests) {
+      file << "yaw_requests_taken=" << yaw_gate.accepted() << "\n"
+           << "yaw_requests_stale=" << yaw_gate.stale() << "\n"
+           << "yaw_requests_clock_skew=" << yaw_gate.clock_skew() << "\n"
+           << "yaw_requests_out_of_order=" << yaw_gate.out_of_order() << "\n"
+           << "yaw_requests_out_of_range=" << yaw_gate.out_of_range() << "\n"
+           << "steps_with_yaw_request=" << summary.with_request << "\n";
+    }
     if (!file) {
       spdlog::error("--summary {}: couldn't write it", o.summary_file);
     }

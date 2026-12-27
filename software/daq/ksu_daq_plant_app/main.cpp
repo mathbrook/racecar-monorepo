@@ -1300,7 +1300,8 @@ int main(int argc, char** argv) {
       }
       if (!ready) {
         throttle = 0;
-        brake = kRtdBrake;
+        // Nobody's in the car in a driverless run (DT.1.1.4): no brake pedal for the VCU to see
+        brake = dv_hw ? 0 : kRtdBrake;
         in[size_t(s->brake_torque)] = ever_ready ? max_brake : 0;
       }
       in[size_t(s->torque_cmd)] = vcu_torque;
@@ -1342,6 +1343,9 @@ int main(int argc, char** argv) {
       if (o.go_after > 0 && ready_since >= 0 && run_s - ready_since >= o.go_after) {
         spdlog::info("t {:.2f} s: remote stop: Go", run_s);
         dv_hw->press_go();
+        if (score) {
+          score->go_pressed(run_s);
+        }
         ready_since = run_s;
       }
       if (o.stop_at >= 0 && !stop_sent && run_s >= o.stop_at) {
@@ -1364,6 +1368,9 @@ int main(int argc, char** argv) {
         if (go && !go_held) {
           spdlog::info("t {:.2f} s: remote stop: Go (gamepad)", run_s);
           dv_hw->press_go();
+          if (score) {
+            score->go_pressed(run_s);
+          }
         }
         if (stop && !stop_held) {
           spdlog::info("t {:.2f} s: remote stop: Stop (gamepad)", run_s);

@@ -47,6 +47,10 @@ struct DriveCommand {
   double steer_deg = 0;  // the front wheels, + left
   double brake_bar = 0;
   bool mission_finished = false;
+  // The yaw rate request for torque vectoring (#445, control/yaw_request): while the follower
+  // drives a plan, the plan's road wheel angle (rad, + left) and yaw rate (rad/s) where the car is
+  bool yaw_request = false;
+  double yaw_request_steer_rad = 0, yaw_request_rate = 0;
 };
 
 // Full brake pedal, as pressure: the big sim's kFullBrakeBar (ksu_daq_plant)
@@ -72,6 +76,12 @@ class Driver {
   int laps_;
   bool finished_ = false;
 };
+
+// The planner's limits a DV plan may carry for a stack that maps (kmslap export-dv --profile fast,
+// its plan.mapped: speed_max, lateral_accel, accel, brake; #499) put into config. A plan without
+// them leaves config as it is (the planner's own). False, and why in error, if the file can't be
+// read or a limit given isn't a positive number
+bool planner_limits_from_plan(const std::string& plan_json_path, PlannerConfig& config, std::string& error);
 
 // The stack's own driver on a track it has not been given (sim/AUTONOMY.md, step 3): it maps the
 // cones the sensors report (cone_mapper.hpp), plans the line down the middle of them as it goes
