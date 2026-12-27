@@ -40,7 +40,7 @@ torque until the throttle is back under 5% (EV.4.7).
     nix run .#big-sim -- --mission autocross                  # a generated course
     nix run .#big-sim -- --mission autocross --track dv_autocross_2   # another, or ac18
     nix run .#big-sim -- --mission ebs-test                   # 40 km/h, then the remote stop
-    nix run .#big-sim -- --mission inspection                 # steering swept, drivetrain slow, about 28 s
+    nix run .#big-sim -- --mission inspection                 # steering swept, drivetrain slow, about 26 s
     nix run .#big-sim -- --mission autocross --gamepad        # Go and Stop from the pad
     nix run .#big-sim -- --private --mission skidpad --check  # scored: pass or fail
     nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
@@ -132,7 +132,7 @@ Each mission runs on its event's track, built to the rules by kmslap (`kmslap ex
 |---|---|---|
 | acceleration | `dv_acceleration`: 75 m, 4.9 m wide, a 75 m exit lane | 22 m/s through the finish, stopped 37 m past it |
 | ebs-test | `dv_ebs_test`: a straight laid as acceleration, 50 m, cones to 8.5 m past | 40 km/h at 17 m, Stop at 20 m, stopped 4.5 m after it, Emergency |
-| inspection | `dv_inspection`: a place to stand, no cones | Driving 26 s, Finished about 28 s after Go (DO.1.3.2: 25-30 s), steering swept 25 deg either way, wheels at 0.7 m/s, the car where it was |
+| inspection | `dv_inspection`: a place to stand, no cones | the stack's sweep for 26 s of Driving, then its Finished, 26.0 s after Go (DO.1.3.2: 25-30 s), steering swept 25 deg either way, wheels at 0.7 m/s, the car where it was |
 | skidpad | `dv_skidpad`: the figure of eight, 17 cones inside each inner circle | two laps right and two left at about 10 m/s, out the way it came in, stopped 12 m past the line |
 | autocross | `dv_autocross_1` (and `_2`, `_3`): generated, 200-500 m, no turn under a 9 m diameter | a lap in about 35 s within 0.35 m of the line, stopped on the track |
 | trackdrive | `ac18`: the Assetto Corsa Michigan coned course, 1177 m a lap on the smoothed line | 10 laps of 80-86 s, 0 cones, stopped 14.5 m past the line |

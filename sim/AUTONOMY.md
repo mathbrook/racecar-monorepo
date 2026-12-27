@@ -130,14 +130,39 @@ their signals so the VCU's state machine can be tested against them.
   wheel speeds, the VCU's status. Ground truth (the car's true pose, where the cones really
   are) goes to the scorer and Foxglove, never to the stack. Each step below removes a piece
   of ground truth the stack starts out with.
-- **The stack drives; the VCU executes and supervises.** Every driving decision is the
-  stack's, including ending a run it can't go on with (`dv_abort`, #539). The VCU checks
-  what it asks for, as with the Pi supervisor (`firmware/vcu/docs/pi-supervisor.md`):
-  bounded requests, a rolling counter and a CRC, a timeout. It runs the Driverless System
-  Status and its safety reactions (the remote stop, the DSMS, the EBS and DSB checks, the
-  rules' timings), and only it commands the actuators. If the stack goes quiet while
-  driving, or asks to end the run, the VCU opens the shutdown circuit and the EBS stops
-  the car.
+- **The stack decides, the VCU executes** (decided 2026-12-26, #543). Every driving
+  decision is the stack's: the mission (the line, the laps, the stop, the inspection's
+  sweep and its length), the torque, steering and brakes, stopping the car at the end and
+  asking for Finished (`dv_mission_finished`), and ending a run it can't go on with
+  (`dv_abort`, #539). The VCU is a thin safety executor. It checks what the stack asks for,
+  as with the Pi supervisor (`firmware/vcu/docs/pi-supervisor.md`): bounded requests, a
+  rolling counter and a CRC, a timeout. It accepts Finished only on DO.1.1.1's conditions (in
+  Driving, at a standstill). It keeps the safety reactions that act whatever the stack says
+  (the remote stop, the DSMS, the mission switch, the EBS and DSB checks, the TS lost), the
+  rules' timings (5 s before Go, DD.3.2.2; the 3 s hold, DD.3.2.3) and the hard bounds, and
+  only it commands the actuators and the shutdown circuit. If the stack goes quiet while
+  driving, or asks to end the run, the VCU opens the shutdown circuit and the EBS stops the
+  car. Who decides what, with the rules: `firmware/vcu/docs/driverless.md`, "Who decides
+  what".
+
+```mermaid
+flowchart LR
+    subgraph stack["the stack decides (car computer)"]
+        mission["the mission: line, laps, stop,<br/>the inspection's 26 s"] --> drive["torque, steering, brakes"]
+        mission --> fin["Finished asked for<br/>(stopped by its own brakes)"]
+        sup["supervisor"] --> abort["dv_abort + reason"]
+    end
+    subgraph vcu["the VCU executes (MCU)"]
+        bounds["hard bounds: torque, ±30 deg,<br/>20 bar held before Driving"]
+        accept["Finished accepted:<br/>Driving, at a standstill (DO.1.1.1)"]
+        react["safety reactions, whatever the stack says:<br/>remote stop, DSMS, mission switch, EBS/DSB,<br/>TS lost, the stack silent; 5 s Go, 3 s hold"]
+        relay["DV relay / shutdown circuit"]
+    end
+    drive -- "dv_drive_command" --> bounds --> act["steering, DSB, inverters"]
+    fin -- "dv_mission_finished" --> accept -- "open" --> relay
+    abort -- "dv_abort" --> react -- "open" --> relay
+    relay --> ebs["EBS: Finished or Emergency"]
+```
 - **Same binaries, sim or car.** The stack doesn't know it's in a sim. What changes is where
   its sensor streams come from.
 
@@ -429,9 +454,10 @@ the buses the car has today, until the CAN FD car changes them:
   allows it.
 - **The dash -> the VCU:** the mission selection, and the DSMS's position.
 
-The VCU runs the Driverless System Status, the missions' start and finish, the startup
-check and the watchdogs. In Driving, the stack's torque request stands in for the pedal,
-inside the VCU's own limits. It's tested natively like everything else in
+The VCU runs the Driverless System Status, the start's rules (Go after 5 s, the 3 s hold),
+accepting the stack's Finished at a standstill, the startup check and the watchdogs; the
+missions themselves, and when they're done, are the stack's (#543). In Driving, the stack's
+torque request stands in for the pedal, inside the VCU's own limits. It's tested natively like everything else in
 `firmware/vcu`.
 
 ### Stub actuators
@@ -1112,3 +1138,35 @@ the walk's ends.
   on the mapped autocross agrees.
 - Merged with #511's 3 s hold (DD.3.2.3): the abort during the hold opens the relay like any
   fault (test_driverless; big-sim `--fault off-course@SEC` in the hold).
+
+### 2026-12-26: the stack decides, the VCU executes (#543)
+
+The user's decision: the stack makes every driving decision, the VCU is a thin safety executor.
+What the VCU still decided, and where it went:
+
+- **The inspection's length** (the VCU ended it 26 s into Driving): now the stack's
+  `InspectionDriver::kDriveS`; after it the stack stops (no torque, steering straight, 50 bar) and
+  asks for Finished. The VCU ends nothing on a timer.
+- **Braking to the stop** (the VCU took the brakes, 20 bar, and stopped the stack driving once it
+  said it was done): the stack brakes the car itself, as its drivers already did, and asks for
+  Finished. Asked for while rolling, nothing changes: the stack still drives, and going silent is
+  still a fault (it wasn't while "finishing").
+- **Finished**: the stack's request (`dv_mission_finished`, unchanged on CAN, its doc reworded); the
+  VCU accepts it only in Driving, the relay closed and no fault that pass, at a standstill that lasts
+  (0.2 s under 0.1 m/s): DO.1.1.1's "mission finished and vehicle at standstill".
+- **Stayed on the VCU**, whatever the stack says: the watchdog on the stack (DT.3.2: a silent stack
+  stops by the EBS), the DV relay and every safety output (DT.4, DO.2.3), Ready's conditions
+  (DO.1.1.1, DT.3.1.3), Go only from the remote stop after 5 s (DD.3.2.2), the 3 s hold (DD.3.2.3),
+  steering only when ready to drive (DT.2.2.2), the remote stop (DT.3.3), the DSMS (DT.1.1), the
+  mission switch (DO.1.2.1), the TS lost, the torque and steering bounds, the lights and the sound
+  (DO.1.1.3, DT.1.4.2).
+- Tests: `test_driverless` (inspection runs on until the stack asks; Finished while rolling: the
+  stack drives on, silence is Emergency, a request taken back, a fault the pass it would stand;
+  only from Driving; through the firmware: the stack's brakes and steering pass while it asks),
+  `driver_test` (the inspection asks after 26 s). The big sim's runs are the regression: every
+  mission's Finished now comes from the stack's request at its own stop.
+- Run (`--fast`, both cars where named): acceleration 4.44 s, skidpad 5.77 s, autocross 30.68 s,
+  mapped 43.64 / 40.00 / 35.79 s, trackdrive 803.43 s (ng_4wd_dti) and 821.28 s (rwd_emrax), each
+  Finished 0.22-0.23 s after the stack's stop; ebs-test; inspection Finished 26.03 s after Go on the
+  stack's request; remote-stop, stack-silent, off-course (and @1, in the hold), perception-lost and
+  -long; `sim/determinism.sh` on the mapped autocross agrees.

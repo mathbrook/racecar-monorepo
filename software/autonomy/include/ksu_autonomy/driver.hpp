@@ -142,8 +142,11 @@ class MappedDriver {
 };
 
 // The inspection mission (DO.1.3): the car's on stands, the drivetrain turns slowly and the
-// steering sweeps from side to side, in a sine whose frequency rises. It never says the
-// mission's finished: the VCU ends it 25-30 s after Go
+// steering sweeps from side to side, in a sine whose frequency rises. The mission is the stack's
+// (#543): kDriveS into its drive it stops (no torque, the steering straight, the brakes) and asks
+// for Finished, which the VCU accepts at a standstill (the car on stands stands). Its drive starts
+// with Driving (the inspection has no 3 s hold), at most the VCU's 2.15 s buzzer after Go, so
+// Finished comes 26-28.2 s after Go (26.0 s in the big sim): DO.1.3.2's 25-30 s
 class InspectionDriver {
  public:
   static constexpr double kWheelRpm = 30;     // a slow drivetrain: the rear wheels' speed it holds
@@ -153,13 +156,16 @@ class InspectionDriver {
   static constexpr double kSweepFromHz = 0.1;  // the sweep's frequency at Go...
   static constexpr double kSweepToHz = 0.6;    // ...and 24 s later
   static constexpr double kSweepS = 24;
+  static constexpr double kDriveS = 26;  // from its first driving step to asking for Finished
 
   // Every 10 ms. driving: the VCU lets the stack drive; the sweep runs from the first driving
   // step. rear_rpm: the rear wheels' speed (an1_rl_wheelspeed, an1_rr_wheelspeed)
   DriveCommand step(double t, bool driving, double rear_rpm);
+  bool finished() const { return finished_; }
 
  private:
   double started_ = -1;
+  bool finished_ = false;
 };
 
 }  // namespace ksu_autonomy

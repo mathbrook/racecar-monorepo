@@ -32,7 +32,6 @@ void DriverlessSystem::start_over() {
   relay_opened = false;
   ready_to_drive = false;
   finished = false;
-  finishing = false;
   locked = Mission::NONE;
 }
 
@@ -82,13 +81,14 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
     else if (driving && !in.steering_ok)
       open_relay(Reason::STEERING_FAULT);
     // The stack ends the run (#539), whatever the state with the relay
-    // closed: Off before Ready, Ready, Driving, finishing. The same as any
-    // fault: the relay opens, the EBS brakes, Emergency until it's released
+    // closed: Off before Ready, Ready, Driving (its Finished asked for or
+    // not). The same as any fault: the relay opens, the EBS brakes,
+    // Emergency until it's released
     else if (in.stack_abort) {
       open_relay(Reason::STACK_ABORT);
       if (why == Reason::STACK_ABORT)
         abort_why = in.stack_abort_reason;
-    } else if (driving && !finishing && !in.stack_alive)
+    } else if (driving && !in.stack_alive)
       open_relay(Reason::STACK_SILENT);
     else if (driving && !in.vehicle_ready)
       open_relay(Reason::TS_LOST);
@@ -126,16 +126,13 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
     ready_to_drive = true;
   }
 
-  // The mission's drive ends: the stack says so, or the inspection's time is
-  // up (DO.1.3.2). The VCU brakes, and at a standstill opens the relay: the
-  // EBS activated with the mission finished is Finished
-  if (current == Status::DRIVING && relay && !finishing) {
-    if (in.stack_finished ||
-        (locked == Mission::INSPECTION &&
-         now_ms - driving_since_ms >= INSPECTION_DRIVE_MS))
-      finishing = true;
-  }
-  if (finishing && relay && stopped) {
+  // Finished is the stack's to ask for (#543): its mission done, the car
+  // brought to a stop by its own brakes. The VCU accepts it only on the
+  // flowchart's conditions (DO.1.1.1): Driving, the relay closed (no fault
+  // this pass), at a standstill that lasts. Then it opens the relay, and the
+  // EBS activated with the mission finished is Finished. Asked for while
+  // rolling, nothing changes: the stack still drives, every check stands
+  if (current == Status::DRIVING && relay && in.stack_finished && stopped) {
     finished = true;
     open_relay(Reason::NONE);
   }
@@ -171,8 +168,8 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
   // isn't let drive, so the VCU holds the brakes (hold_brakes, below)
   const bool held = locked != Mission::INSPECTION &&
                     now_ms - driving_since_ms < DRIVING_HOLD_MS;
-  out.stack_drives = current == Status::DRIVING && relay && !finishing &&
-                     in.vehicle_ready && !held;
+  out.stack_drives =
+      current == Status::DRIVING && relay && in.vehicle_ready && !held;
   out.hold_brakes =
       in.dsms_on && driverless(in.mission) && !relay_opened && !out.stack_drives;
 

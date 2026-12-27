@@ -1,30 +1,38 @@
 #pragma once
 // The Driverless System Status (FSAE Driverless Supplement 2027, DO.1.1) and
 // the VCU's half of a driverless run: when it closes the Driverless System
-// relay in the shutdown circuit, when the stack may drive, when a mission is
-// finished, and what the status lights and the alert sound show.
+// relay in the shutdown circuit, when the stack may drive, whether the
+// stack's Finished is accepted, and what the status lights and the alert
+// sound show.
 // docs/driverless.md has the diagrams, sim/AUTONOMY.md the plan; tests cite
 // the rule they check.
 //
-// The VCU stays in charge: the stack asks, this decides. Its only way to stop
-// the car is the relay: opening it opens the shutdown circuit, and the EBS
+// The stack decides, the VCU executes (#543). Every driving decision is the
+// stack's: the mission, when it's done (it stops the car and asks for
+// Finished), and when a run can't go on (dv_abort: off course, perception
+// gone for good, its own fault; STACK_ABORT, #539). This keeps only what the
+// rules make the Driverless System's and what must act whatever the stack
+// says: the watchdog on the stack (silent: Emergency), the safety reactions
+// (the remote stop, the DSMS, the mission switch, the EBS and DSB checks, the
+// TS lost), the rules' timings (5 s before Go, the 3 s hold) and the
+// flowchart's conditions on Finished (a standstill). Its only way to stop the
+// car is the relay: opening it opens the shutdown circuit, and the EBS
 // (hardware) brakes. So every fault ends the same way, relay open, EBS
-// activated, Emergency. The stack decides every driving matter, so it can end
-// a run too (dv_abort: off course, perception gone for good, its own fault):
-// the VCU takes that as one more fault, the same way (STACK_ABORT, #539).
+// activated, Emergency.
 //
 // The flowchart (DO.1.1.1), as step() answers it:
 //   EBS activated (opened after passing the startup check, DO.1.1.2)?
-//     yes: mission finished, at a standstill, and the shutdown circuit not
-//          opened by the remote stop -> Finished, otherwise Emergency
+//     yes: mission finished (the stack asked, at a standstill), and the
+//          shutdown circuit not opened by the remote stop -> Finished,
+//          otherwise Emergency
 //     no:  ready to drive (Go accepted, and the VCU is there) -> Driving
 //          mission selected, DSMS on, DSB checks good, TS active and the
 //          brakes engaged -> Ready
 //          otherwise -> Off
 // Two things the flowchart leaves to us: Emergency holds until the EBS is
 // released (a remote stop let go doesn't make it Finished again), and a
-// mission is finished only when this says so, never because the car happens
-// to be stopped when a fault opens the circuit.
+// mission is finished only when this accepted the stack's Finished, never
+// because the car happens to be stopped when a fault opens the circuit.
 #include <stdint.h>
 
 namespace dv {
@@ -101,15 +109,12 @@ constexpr uint32_t DRIVING_HOLD_MS = 3000;
 // they share the sound's)
 constexpr uint32_t ALERT_MS = 9000;
 constexpr uint32_t FLASH_HALF_PERIOD_MS = 250; // 2 Hz
-// DO.1.3.2: the inspection mission goes to Finished 25-30 s after Go. The
-// stack's drive ends this long after Driving (Go plus the buzzer, about 28 s
-// after Go); Finished follows once the drivetrain stops, inside 30 s of Go
-constexpr uint32_t INSPECTION_DRIVE_MS = 26000;
 // At a standstill below this speed, m/s (the VCU's, from VectorNav)
 constexpr double STANDSTILL_SPEED_MS = 0.1;
 // ... for this long without a break: the VectorNav's speed is noisy, and a
-// frame over the line mustn't make or break a standstill. Finished, once
-// there, holds without it (only the remote stop takes it to Emergency)
+// frame over the line mustn't make or break a standstill. The stack's
+// Finished is accepted only then (DO.1.1.1). Finished, once there, holds
+// without it (only the remote stop takes it to Emergency)
 constexpr uint32_t STANDSTILL_HOLD_MS = 200;
 // vcu_dv_actuators: the pressure the DSB holds when the VCU holds the
 // brakes, bar, and the most the steering is sent either way, deg at the
@@ -131,7 +136,9 @@ struct Inputs {
                                // on, the buzzer's done)
   bool remote_stop = false;    // the remote stop has opened the circuit
   bool stack_alive = false;    // the stack's commands are fresh and valid
-  bool stack_finished = false; // the stack says its mission is done
+  // The stack asks for Finished: its mission done, the car stopped by it.
+  // Accepted in Driving at a standstill that lasts; until then it drives on
+  bool stack_finished = false;
   // The stack ends the run (dv_abort, or a reason without it): from any
   // good frame that's fresh, settled or not. With the relay closed it opens
   // it (Emergency); with the relay open it keeps it open. A corrupt frame
@@ -191,8 +198,7 @@ private:
   bool relay = false;
   bool relay_opened = false; // opened this run: stays open until start_over
   bool ready_to_drive = false;
-  bool finished = false; // this decided the mission's done
-  bool finishing = false; // done driving, waiting for the standstill
+  bool finished = false; // the stack's Finished accepted
   bool emergency = false; // latched until the EBS is released
   bool last_go = false;
   uint32_t ready_since_ms = 0;

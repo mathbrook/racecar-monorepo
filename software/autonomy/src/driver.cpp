@@ -181,6 +181,14 @@ DriveCommand MappedDriver::step(double t, bool driving, const ksu_daq::sim::Driv
 
 DriveCommand InspectionDriver::step(double t, bool driving, double rear_rpm) {
   DriveCommand out;
+  if (finished_ || (started_ >= 0 && t - started_ >= kDriveS)) {
+    // Done (#543): no torque, the steering straight, the brakes on, and Finished asked for until
+    // the VCU has it
+    finished_ = true;
+    out.brake_bar = kFullBrakeBar / 2;
+    out.mission_finished = true;
+    return out;
+  }
   if (!driving) {
     return out;
   }

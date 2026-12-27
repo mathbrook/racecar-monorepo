@@ -151,8 +151,8 @@ TEST_CASE("a driverless run through the firmware: Ready, Go, Driving") {
     stack.finished = true;
     stack.run(car, 500);
     s = dv_status();
-    CHECK(s.relay); // still rolling
-    CHECK_FALSE(s.stack_drives);
+    CHECK(s.relay);        // still rolling: not accepted (DO.1.1.1)
+    CHECK(s.stack_drives); // the stack brakes the car itself (#543)
     stack.speed_ms = 0;
     stack.run(car, dv::STANDSTILL_HOLD_MS + 100); // a standstill that lasts
     s = dv_status();
@@ -316,9 +316,15 @@ TEST_CASE("Driving: the stack's torque in place of the pedal") {
     CHECK(request_nm() == 0);
     CHECK(commanded_nm(car) == 0);
   }
-  SUBCASE("finished: no torque, whatever the stack asks") {
+  SUBCASE("Finished asked for while rolling: still the stack's (#543); "
+          "accepted at a standstill: no torque, whatever the stack asks") {
     stack.finished = true;
     stack.run(car, 200);
+    CHECK(car.vcu.dv_out.stack_drives);
+    CHECK(request_nm() == doctest::Approx(40).epsilon(0.01));
+    stack.speed_ms = 0;
+    stack.run(car, dv::STANDSTILL_HOLD_MS + 100);
+    CHECK_FALSE(car.vcu.dv_out.stack_drives);
     CHECK(request_nm() == 0);
     CHECK(commanded_nm(car) == 0);
   }
@@ -712,12 +718,14 @@ TEST_CASE("[DT.2.2.2] vcu_dv_actuators: steering only in Driving, the "
     a = actuators();
     CHECK(a.steering_deg == doctest::Approx(-dv::STEER_LIMIT_DEG));
 
-    // Finishing: the steering idles, the VCU holds the brakes
+    // Finished asked for while rolling (#543): still the stack's steering
+    // and brakes; the VCU accepts Finished only at a standstill
     stack.finished = true;
+    stack.brake_bar = 50;
     stack.run(car, 100);
     a = actuators();
-    CHECK_FALSE(a.steering_enable);
-    CHECK(a.brake_bar == doctest::Approx(dv::HOLD_BRAKE_BAR));
+    CHECK(a.steering_enable);
+    CHECK(a.brake_bar == doctest::Approx(50).epsilon(0.01));
   }
 }
 

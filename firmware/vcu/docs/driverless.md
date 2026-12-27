@@ -2,18 +2,36 @@
 
 The VCU's half of a driverless run, to the FSAE Driverless Supplement 2027: the
 Driverless System Status, the Driverless System relay in the shutdown circuit, when the
-autonomy stack may drive, and how a mission finishes. The plan it belongs to is
+autonomy stack may drive, and when the stack's Finished is accepted. The plan it belongs to is
 [sim/AUTONOMY.md](../../../sim/AUTONOMY.md). The code is `include/driverless.hpp` (the
 state machine, no hardware) and its use in `VCU::tick()`. Tests:
 `test/test_driverless`, each citing the rule it checks.
 
-The stack on the car computer makes every driving decision; the VCU executes and
-supervises. It keeps the state machine's safety reactions (the remote stop, the DSMS, the EBS
-and DSB checks, the stack going silent, the rules' timings) and the hard bounds on what the
-stack asks for. The only way the VCU stops the car is to open the DV relay. That opens the
-shutdown circuit, and the EBS (hardware) brakes. So every fault ends the same way: relay
-open, EBS activated, Emergency. That includes the stack ending the run itself (`dv_abort`,
-#539): off its course, its perception gone for good, its own fault.
+**The stack decides, the VCU executes** (decided 2026-12-26, #543). The stack on the car
+computer makes every driving decision; the VCU is a thin safety executor. The state
+machine's transitions are the stack's requests (Go aside, which is the DSO's) and the VCU's
+safety reactions, which act whatever the stack says. The only way the VCU stops the car is to
+open the DV relay. That opens the shutdown circuit, and the EBS (hardware) brakes. So every
+fault ends the same way: relay open, EBS activated, Emergency. That includes the stack ending
+the run itself (`dv_abort`, #539): off its course, its perception gone for good, its own fault.
+
+## Who decides what
+
+| Decision | Whose | Why there |
+|---|---|---|
+| The mission: the line, the laps, where to stop, how long the inspection runs | the stack | driving; the VCU has no track. The inspection's 26 s drive moved to the stack's `InspectionDriver` (#543) |
+| Torque, steering, braking while Driving, braking to the stop | the stack | driving. Until #543 the VCU took over the brakes (20 bar) when the stack said it was done; now the stack stops the car itself |
+| When the run is done | the stack asks (`dv_mission_finished`) | it knows the mission; the VCU accepts only on DO.1.1.1's conditions (below) |
+| Ending a run it can't go on with | the stack asks (`dv_abort`, #539) | it knows the track; the VCU takes it as a fault |
+| Accepting Finished: in Driving, the relay closed, a standstill that lasts (0.2 s under 0.1 m/s) | the VCU | DO.1.1.1: Finished is the mission finished *and* the car at a standstill; the status is the Driverless System's to show (DO.1.1.3) |
+| The watchdog on the stack: `dv_drive_command` stale or bad while Driving (with its Finished asked for, too) | the VCU | a silent stack can't stop the car; the EBS must (DT.3.2) |
+| The DV relay, the EBS, the shutdown circuit, the actuators' enables | the VCU only | DT.4, DO.2.3; DT.2.2.2 steering only when ready to drive |
+| Ready: DSMS on, a DV mission, EBS armed, DSB good, TS active, brakes held | the VCU | DO.1.1.1, DT.3.1.3, DT.4 |
+| Go only after 5 s in Ready, and only from the remote stop | the VCU | DD.3.2.2 |
+| The 3 s hold after Driving begins | the VCU | DD.3.2.3 |
+| The remote stop, the DSMS off, the mission switch moved, the DSB's fault, the steering's fault, the TS lost, the EBS on its own | the VCU, whatever the stack says | the remote stop DT.3.3; the DSMS DT.1.1; the mission switch DO.1.2.1; the DSB DT.3.1.3; the EBS DT.3.2 and DO.1.1.1. The steering fault and the TS lost are ours: the stack can't steer or drive through either |
+| Hard bounds: torque 0 .. the drivetrain's `max_request()`, steering ±30°, the brakes held 20 bar before Driving | the VCU | the Pi supervisor's limits (`pi-supervisor.md`); DT.4 |
+| The lights and the alert sound | the VCU | DO.1.1.3, DT.1.4.2 |
 
 ## The status
 
@@ -22,7 +40,7 @@ DO.1.1.1's flowchart, as `DriverlessSystem::step()` answers it every pass:
 ```mermaid
 flowchart TD
     start([each pass]) --> ebs{EBS activated?<br/>opened after the startup check}
-    ebs -- yes --> fin{"mission finished (the VCU ended it),<br/>at a standstill (0.2 s under 0.1 m/s),<br/>or already Finished,<br/>not opened by the remote stop,<br/>no Emergency since"}
+    ebs -- yes --> fin{"mission finished (the stack asked,<br/>the VCU accepted it at a standstill:<br/>0.2 s under 0.1 m/s), or already Finished,<br/>not opened by the remote stop,<br/>no Emergency since"}
     fin -- yes --> F[Finished]
     fin -- no --> E[Emergency]
     ebs -- no --> rtd{"ready to drive?<br/>Go after 5 s in Ready,<br/>and the VCU is in READY_TO_DRIVE"}
@@ -42,8 +60,9 @@ stateDiagram-v2
     Off --> Emergency: the relay closed, the stack's abort
     Ready --> Emergency: any fault opens the relay,<br/>or the stack's abort (dv_abort)
     Driving --> Driving: for the first 3 s the car stands, the stack isn't let drive (DD.3.2.3);<br/>faults and the stack's abort still end it
-    Driving --> Finished: the mission done at a standstill,<br/>the VCU opens the relay, EBS activates
-    Driving --> Emergency: any fault, the remote stop,<br/>or the stack's abort (also while finishing)
+    Driving --> Driving: the stack asks Finished while rolling:<br/>not accepted, the stack drives (brakes) on
+    Driving --> Finished: the stack asks Finished, at a standstill (DO.1.1.1):<br/>the VCU opens the relay, EBS activates
+    Driving --> Emergency: any fault, the remote stop, the stack silent,<br/>or the stack's abort (its Finished asked for or not)
     Finished --> Emergency: the remote stop<br/>(the stack's abort changes nothing)
     Emergency --> Off: EBS released (deactivation points)
     Finished --> Off: EBS released
@@ -52,18 +71,23 @@ stateDiagram-v2
 
 Two things the flowchart leaves open, and how they're decided here:
 
-- **Finished is only a mission the VCU ended.** If a fault opens the circuit while the car
-  happens to be stopped, that's still Emergency.
+- **Finished is only a Finished the VCU accepted.** The stack asks; the VCU accepts in
+  Driving, with the relay closed and no fault that pass, at a standstill. If a fault opens the
+  circuit while the car happens to be stopped, that's still Emergency.
+- **Asked for while rolling, nothing changes.** The stack still drives: its brakes stop the car,
+  the VCU doesn't brake for it, and the stack going silent is still a fault. The stack may take
+  its request back; it's read afresh every pass.
 - **Emergency holds until the EBS is released.** Letting go of the remote stop doesn't
   turn it back into Finished.
 - **A standstill is one that lasts, and Finished holds.** The VectorNav's speed is noisy: the
   car counts as stopped after 0.2 s under 0.1 m/s without a break, before the relay opens
-  for Finished. Once Finished, only the remote stop (or the EBS released) leaves it; the
+  for Finished (DO.1.1.1's "at a standstill"). Once Finished, only the remote stop (or the EBS released) leaves it; the
   speed wandering over the line at a standstill doesn't turn it into Emergency.
 - **The stack's abort ends a run, not a finished one.** Its abort with the relay closed (Off
   before Ready, Ready, Driving, finishing) is Emergency like any fault. After Finished the
   relay is already open and the flowchart's Finished conditions still hold (finished, at a
-  standstill, not the remote stop), so it stays Finished.
+  standstill, not the remote stop), so it stays Finished. With its Finished asked for but not
+  yet accepted (rolling), the abort is Emergency.
 
 The DV relay closes once per DSMS cycle, and never while the stack is asking for an abort.
 After an Emergency, the run starts over only once the DSMS is off and the EBS released.
@@ -113,8 +137,9 @@ sequenceDiagram
   holds the DV relay open`. The stack only aborts for perception or a missing pose while the
   VCU lets it drive, so this is a stack that aborted in an earlier run and wasn't restarted.
 - **Not in inspection.** The inspection mission (DO.1.3: on stands, the stack's sweep) runs no
-  supervisor, so the stack never aborts it. Its stops are the VCU's: the remote stop, the
-  faults above, and Finished after the 26 s drive.
+  supervisor, so the stack never aborts it. It ends with the stack's Finished after its 26 s
+  sweep (`InspectionDriver::kDriveS`, 26-28.2 s after Go, 26.0 s in the big sim: DO.1.3.2's 25-30 s), or the VCU's
+  safety reactions: the remote stop and the faults above.
 
 ## A run
 
@@ -140,9 +165,9 @@ sequenceDiagram
     Note over VCU: 3 s: the car stands, stack_drives off,<br/>the VCU holds the brakes (DD.3.2.3)
     VCU->>Stack: vcu_dv_status: stack_drives
     Stack->>VCU: torque, steering, brake requests
-    Stack->>VCU: mission finished
-    VCU->>EBS: hold brakes
-    Note over VCU: at a standstill
+    Note over Stack: the mission done: it brakes the car to a stop
+    Stack->>VCU: dv_mission_finished (every frame from now on)
+    Note over VCU: at a standstill (0.2 s under 0.1 m/s, DO.1.1.1):<br/>accepted
     VCU->>VCU: open the DV relay
     EBS-->>VCU: activated
     Note over VCU: Finished (blue steady)
@@ -238,7 +263,7 @@ in Driverless Mode.
 ```mermaid
 flowchart TD
     rtd{VCU ready to drive?} -- no --> zero[0]
-    rtd -- yes --> drives{"stack_drives?<br/>(Driving for 3 s, the relay closed,<br/>not finishing)"}
+    rtd -- yes --> drives{"stack_drives?<br/>(Driving for 3 s, the relay closed)"}
     drives -- yes --> stack["dv_drive_command's torque,<br/>held to 0 .. max_request()"]
     drives -- no --> dsms{DSMS on?}
     dsms -- yes --> zero
@@ -251,8 +276,8 @@ flowchart TD
     brake -- no --> tc[traction control] --> pi["the Pi's ceiling"] --> dt["the drivetrain's limits<br/>(power, torque, motors)"]
 ```
 
-The Driverless System steps before the torque is worked out. A stack that's gone quiet,
-or a mission that's finishing, gives no torque from that same pass.
+The Driverless System steps before the torque is worked out. A stack that's gone quiet, or
+a Finished accepted, gives no torque from that same pass.
 
 ## On CAN
 
@@ -261,7 +286,7 @@ The stack's messages are on the DAQ bus. The actuators' command is on the invert
 
 ```mermaid
 flowchart LR
-    stack[Autonomy stack] -- "dv_drive_command 0x12, 100 Hz<br/>torque, steer angle, brake pressure,<br/>mission finished, abort + its reason;<br/>counter + CRC" --> vcu[VCU]
+    stack[Autonomy stack] -- "dv_drive_command 0x12, 100 Hz<br/>torque, steer angle, brake pressure,<br/>Finished asked for, abort + its reason;<br/>counter + CRC" --> vcu[VCU]
     vcu -- "vcu_dv_status 0xCF, 100 Hz<br/>status, mission, reason, the stack's abort reason,<br/>relay, stack_drives, EBS, DSMS, remote stop" --> stack
     vcu -- "vcu_dv_actuators 0xD0, 100 Hz, inverter bus<br/>steering enable + target, brake target;<br/>counter + CRC" --> act[Steering actuator, DSB]
     hw[DSMS, mission switch, EBS, DSB,<br/>remote stop, steering] -. "not on CAN yet:<br/>VCU::dv_hardware" .-> vcu
@@ -270,8 +295,8 @@ flowchart LR
 `vcu_dv_actuators` sends:
 - **Steering:** enabled, and the stack's angle (held to ±30°), only while the stack
   drives.
-- **Brakes:** the stack's pressure while it drives; 20 bar while the VCU holds the brakes;
-  otherwise nothing.
+- **Brakes:** the stack's pressure while it drives (its Finished asked for too, until
+  accepted); 20 bar while the VCU holds the brakes (Ready, the 3 s hold); otherwise nothing.
 
 Both numbers are stand-ins until the actuators are designed.
 
@@ -294,17 +319,13 @@ flowchart LR
 The stack's first driver, `ksu_autonomy_driver`, is autodrive's path follower on the
 plan's line. It reads where the car is from the VectorNav, which the plant sends exactly:
 perfect knowledge, as step 2 has it. It drives while `vcu_dv_status` says it may. After its
-lap, it sets `dv_mission_finished`, and the VCU brakes the car to a standstill and finishes
-the mission.
+lap it brakes the car to a stop and sets `dv_mission_finished`, and the VCU, at a standstill,
+opens the relay: Finished.
 
 If `SIM_DV_INPUTS` goes unheard for 500 ms, everything reads off: the DSMS off and the EBS
 unavailable. With the relay closed, that's an Emergency.
 
 ## Not done yet
-
-- **The 3 s hold (DD.3.2.3, #511)** isn't on this branch. Once it is, the stack's abort
-  during the hold must still open the relay (it's checked whenever the relay is closed), and
-  the hold mustn't count the stack's 0 torque / 50 bar after an abort as "not moving yet".
 
 - **Mode switches with the TS active.** The supplement has no rule on them (checked); the
   start sequence's handling is our reading of DD.3.2.2 and DT.2.2.2.

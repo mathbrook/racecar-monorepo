@@ -2011,7 +2011,7 @@ messages:
         bits: 40+1
         range: [0, 1]
         unit: bool
-        doc: The stack's mission is done; the VCU brakes and, at a standstill, finishes it
+        doc: The stack asks for Finished, its mission done and the car stopped by it; the VCU accepts it in Driving at a standstill (DO.1.1.1)
       dv_abort:
         bits: 41+1
         proto: 7              # added after the logger's schema numbered this message's fields 1-6
