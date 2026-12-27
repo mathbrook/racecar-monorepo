@@ -253,7 +253,8 @@ the parts the firmware owns). "DV" is the FSAE Driverless Supplement 2026 as
 | R-29 | The VectorNav over UART (115200 from the factory) or SPI; its time feeds the logger's clock. | `software/os/modules/vectornav.nix`; `car-computer.nix` `clockFromVectornav` |
 | R-30 | A GMSL2 camera input for a ZED X class stereo camera, into the Orin's CSI. | Decided; `sim/AUTONOMY.md` "Sensors" |
 | R-31 | An Ouster OS1 (64 or 128 channel) on Ethernet: power and a gigabit port. | `sim/AUTONOMY.md` "Sensors" |
-| R-32 | A telemetry radio on USB serial (today an XBee, FTDI 0403:6015). | `car-computer.nix` udev rule |
+| R-32 | The telemetry link is a Ubiquiti Bullet AC on the vehicle network (gigabit Ethernet, 24 V passive PoE from this board): the Foxglove/telemetry stack broadcasts over it. Required. | The user, 2026-12-27; step-4 spec section 12 |
+| R-32a | A USB host port on SENSORS (`USB_TELEMETRY`), from the XBee udev rule in `car-computer.nix` (FTDI 0403:6015, `/dev/xboi`; no software uses it). Under review. | `car-computer.nix` |
 | R-33 | Storage: NVMe for the Orin (its root today), storage for the logger's MCAP recordings, offloaded over Ethernet. | `software/os/readme.md` (`orin-nx` on NVMe); `data_offload_app.nix` |
 | R-34 | An IMU on the board. | Decided |
 
