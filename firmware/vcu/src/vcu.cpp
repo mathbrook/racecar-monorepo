@@ -690,6 +690,7 @@ void VCU::send_dv_status_message() {
   m.vcu_dv_remote_stop = dv_hardware.remote_stop;
   m.vcu_dv_go = dv_hardware.go;
   m.vcu_dv_stack_alive = in.dv_command.valid(now_ms);
+  m.vcu_dv_abort_reason = uint8_t(driverless.abort_reason());
   m.vcu_dv_rejected_frames = in.dv_command.bad_frames();
   daq_can->send_controller_message(frame(out.dv_status));
 }

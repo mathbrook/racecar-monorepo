@@ -286,3 +286,77 @@ TEST(Supervisor, ASpinIsTheLineLostAndABriefExcursionIsNot) {
   nan.on_line(0, std::nan(""), 0);
   EXPECT_TRUE(nan.on_line(0.1, std::nan(""), 0));
 }
+
+// The run ended by the stack (#539): the stopped-for-good paths ask the VCU for Emergency, in every
+// command from then on, with the brakes held whether the VCU still lets the stack drive or not
+TEST(Supervisor, TheLineLostAbortsTheRunOffCourse) {
+  Supervisor sup;
+  EXPECT_FALSE(sup.aborted());
+  DriveCommand cmd;
+  cmd.torque_nm = 300;
+  EXPECT_FALSE(sup.limit(cmd, 20).abort);
+  sup.on_line(0, 4, 0);
+  ASSERT_TRUE(sup.on_line(0.1, 4, 0));
+  EXPECT_TRUE(sup.aborted());
+  EXPECT_EQ(sup.abort_reason(), AbortReason::kOffCourse);
+  EXPECT_EQ(sup.status().abort, AbortReason::kOffCourse);
+  EXPECT_NE(sup.status().reason.find("the line is lost"), std::string::npos) << sup.status().reason;
+  EXPECT_NE(sup.status().reason.find("Emergency"), std::string::npos) << sup.status().reason;
+  const auto out = sup.limit(cmd, 20);
+  EXPECT_TRUE(out.abort);
+  EXPECT_EQ(out.abort_reason, 1);  // dv_abort_reason's off course
+  EXPECT_EQ(out.torque_nm, 0);
+  EXPECT_EQ(out.brake_bar, sup.config().stop_brake_bar);
+  // Latched: nothing clears it or changes its reason
+  EXPECT_FALSE(sup.fault(1, "no pose"));
+  for (double u = 0.2; u < 30; u += 0.01) {
+    sup.on_message(u);
+    sup.update(u, 2, 0);
+  }
+  EXPECT_EQ(sup.abort_reason(), AbortReason::kOffCourse);
+  EXPECT_TRUE(sup.limit(DriveCommand{}, 0).abort);
+}
+
+TEST(Supervisor, PerceptionGoneForGoodAbortsTheRun) {
+  Scene s;
+  s.advance(2, true);
+  s.advance(s.sup.config().perception_abort_after_s - 0.5, false);
+  EXPECT_EQ(s.sup.mode(), SupervisorMode::kStopped);
+  EXPECT_FALSE(s.sup.aborted());  // stopped, and it may come back yet (lost 0.5 s after the last)
+  s.advance(1.5, false);
+  EXPECT_TRUE(s.sup.aborted());
+  EXPECT_EQ(s.sup.abort_reason(), AbortReason::kPerceptionLost);
+  EXPECT_EQ(s.sup.limit(DriveCommand{}, 0).abort_reason, 2);
+  // Back now: too late, the run is over
+  s.advance(5, true);
+  EXPECT_EQ(s.sup.mode(), SupervisorMode::kStopped);
+  EXPECT_TRUE(s.sup.aborted());
+}
+
+TEST(Supervisor, PerceptionBackInTimeIsNoAbort) {
+  // The perception-lost-long fault: 10 s without it, stopped, then back and driving
+  Scene s;
+  s.advance(2, true);
+  s.advance(10, false);
+  EXPECT_EQ(s.sup.mode(), SupervisorMode::kStopped);
+  s.advance(2, true);
+  EXPECT_EQ(s.sup.mode(), SupervisorMode::kNominal);
+  EXPECT_FALSE(s.sup.aborted());
+  EXPECT_FALSE(s.sup.limit(DriveCommand{}, 0).abort);
+}
+
+TEST(Supervisor, AStackFaultAbortsTheRun) {
+  Supervisor sup;
+  ASSERT_TRUE(sup.fault(3, "no pose for 1.0 s"));
+  EXPECT_EQ(sup.abort_reason(), AbortReason::kStackFault);
+  EXPECT_EQ(sup.mode(), SupervisorMode::kStopped);
+  EXPECT_NE(sup.status().reason.find("no pose"), std::string::npos) << sup.status().reason;
+  EXPECT_FALSE(sup.fault(4, "again"));
+  // The line lost after it changes nothing: the first reason is kept
+  sup.on_line(5, 10, 0);
+  EXPECT_FALSE(sup.on_line(5.2, 10, 0));
+  EXPECT_EQ(sup.abort_reason(), AbortReason::kStackFault);
+  const auto out = sup.limit(DriveCommand{}, 5);
+  EXPECT_TRUE(out.abort);
+  EXPECT_EQ(out.abort_reason, 3);
+}

@@ -47,6 +47,10 @@ struct DriveCommand {
   double steer_deg = 0;  // the front wheels, + left
   double brake_bar = 0;
   bool mission_finished = false;
+  // The run ended by the stack (#539, the supervisor's): the VCU goes to Emergency. Its reason is
+  // dv_abort_reason's number (supervisor.hpp AbortReason)
+  bool abort = false;
+  int abort_reason = 0;
   // The yaw rate request for torque vectoring (#445, control/yaw_request): while the follower
   // drives a plan, the plan's road wheel angle (rad, + left) and yaw rate (rad/s) where the car is
   bool yaw_request = false;

@@ -69,7 +69,9 @@ With --map, the supervisor (supervisor.hpp) holds the driver to a creep when per
 its nodes' liveliness tokens (ksu/RUN/@alive/perception/...) or no cones for --lost-after, then a
 stop once the budget is spent; it reports on supervisor/status. On any line, mapped or given, it
 stops the car for good once the line is lost: 3 m off it or 60 deg from its heading for 0.1 s (a
-spin, off the course).
+spin, off the course). A run it can't go on with it ends (#539): the line lost, perception lost
+for 20 s, or no pose for 1 s while the VCU lets it drive; dv_drive_command then carries dv_abort
+and its reason in every frame, and the VCU goes to Emergency.
   --creep-mps V       the speed held to without perception (default 2)
   --lost-after SEC    no cones for this long is perception lost (default 0.5)
   --creep-budget-s SEC, --creep-budget-m M
@@ -82,6 +84,9 @@ using Clock = std::chrono::steady_clock;
 constexpr auto kStale = std::chrono::milliseconds(100);
 // How long the estimate may go without a position frame and still be driven on, s
 constexpr double kCoast = 0.5;
+// The VCU letting the stack drive and no pose to drive on for this long is the stack's own fault:
+// the run ends (#539)
+constexpr double kNoPoseAbortS = 1.0;
 
 constexpr const char* kConeTopics[] = {"perception/zed2i/cones", "perception/os1/cones"};
 
@@ -185,6 +190,7 @@ ksu::autonomy::v1::SupervisorStatus to_message(const ksu_autonomy::SupervisorSta
   m.set_degraded_s(s.degraded_s);
   m.set_degraded_m(s.degraded_m);
   m.set_speed_limit_mps(s.speed_limit_mps);
+  m.set_abort(ksu::autonomy::v1::SupervisorStatus::Abort(int(s.abort)));
   return m;
 }
 
@@ -404,7 +410,9 @@ int main(int argc, char** argv) {
   }
   // The supervisor's say on what the driver asks, every step it drives a line: the line lost, the
   // mode's limit. dv_drive_command goes out as always, so the VCU's stack-alive check (DD.3.2.2)
-  // hears the same stack in every mode
+  // hears the same stack in every mode. Once the run is aborted (#539) its limit holds whether
+  // the VCU lets the stack drive or not: the abort in every frame, and the brakes held, belt and
+  // braces, until the VCU's Emergency (and after: the VCU no longer takes them)
   const auto supervise = [&](double t, bool drives, const ksu_daq::sim::PlanFollower& follower, double vx,
                              DriveCommand cmd) {
     if (drives && !cmd.mission_finished && !follower.plan().s.empty() &&
@@ -412,8 +420,10 @@ int main(int argc, char** argv) {
       spdlog::warn("t {:.2f} s: supervisor: {}: {}", t, mode_name(supervisor->mode()),
                    supervisor->status().reason);
     }
-    return drives ? supervisor->limit(cmd, vx) : cmd;
+    return drives || supervisor->aborted() ? supervisor->limit(cmd, vx) : cmd;
   };
+  double no_pose_since = -1;  // the VCU letting the stack drive with no pose to drive on, since
+  bool abort_sent = false, emergency_seen = false;
   uint32_t supervisor_seq = 0;
   SupervisorMode last_supervisor_mode = SupervisorMode::kNominal;
   Clock::time_point next_supervisor_at{};
@@ -460,7 +470,7 @@ int main(int argc, char** argv) {
     VectorNav vn;
     double rear_rpm = 0;
     StateEstimate estimate;
-    bool drives = false, ready = false;
+    bool drives = false, ready = false, vcu_lets_drive = false;
     int status = -1;
     {
       std::lock_guard lock(heard.mutex);
@@ -476,7 +486,8 @@ int main(int argc, char** argv) {
       // is its own: it may coast through a short gap in the VectorNav's position
       const bool pose_fresh =
           inspection || (raw_pose ? vn_fresh : ready && estimator.position_age(te) < kCoast);
-      drives = pose_fresh && status_fresh && heard.stack_drives;
+      vcu_lets_drive = status_fresh && heard.stack_drives;
+      drives = pose_fresh && vcu_lets_drive;
       status = status_fresh ? heard.status : -1;
     }
     if (status != last_status) {
@@ -485,6 +496,22 @@ int main(int argc, char** argv) {
     }
 
     const double t = std::chrono::duration<double>(now - start).count();
+    // The stack's own fault (#539): the VCU lets it drive and it has no pose to drive on. A short
+    // gap is the estimate's to coast through (kCoast); past kNoPoseAbortS the run ends
+    if (supervisor) {
+      if (vcu_lets_drive && !drives) {
+        if (no_pose_since < 0) {
+          no_pose_since = t;
+        } else if (t - no_pose_since >= kNoPoseAbortS &&
+                   supervisor->fault(t, fmt::format("no pose for {:.1f} s while the VCU lets it drive",
+                                                    t - no_pose_since))) {
+          spdlog::warn("t {:.2f} s: supervisor: {}: {}", t, mode_name(supervisor->mode()),
+                       supervisor->status().reason);
+        }
+      } else {
+        no_pose_since = -1;
+      }
+    }
     DriveCommand cmd;
     if (inspection) {
       cmd = inspector.step(t, drives, rear_rpm);
@@ -618,6 +645,17 @@ int main(int argc, char** argv) {
     m.dv_steering_angle = cmd.steer_deg;
     m.dv_brake_pressure = cmd.brake_bar;
     m.dv_mission_finished = cmd.mission_finished;
+    m.dv_abort = cmd.abort;
+    m.dv_abort_reason = uint8_t(cmd.abort_reason);
+    if (cmd.abort && !abort_sent) {
+      spdlog::warn("t {:.2f} s: the run ends: dv_abort ({}) to the VCU, the brakes held until its Emergency",
+                   t, abort_name(supervisor->abort_reason()));
+      abort_sent = true;
+    }
+    if (abort_sent && !emergency_seen && status == 3) {
+      spdlog::info("t {:.2f} s: the VCU confirms Emergency", t);
+      emergency_seen = true;
+    }
     uint8_t data_out[8];
     const uint8_t len = tx.encode(data_out);
     sender.send(ksu::can::dv_drive_command::kId, false, data_out, len);

@@ -33,4 +33,18 @@ message SupervisorStatus {
   double degraded_m = 7;
   // The speed the driver is held to now, m/s (0 when stopped); negative if not held
   double speed_limit_mps = 8;
+
+  // The run ended by the stack (#539): sent to the VCU as dv_drive_command's dv_abort and
+  // dv_abort_reason (the same numbers), which opens the DV relay: Emergency
+  enum Abort {
+    // Not aborted
+    ABORT_UNSPECIFIED = 0;
+    // The line lost: off it or turned from it (a spin, off the course)
+    ABORT_OFF_COURSE = 1;
+    // Stopped without perception for too long
+    ABORT_PERCEPTION_LOST = 2;
+    // The stack's own fault (no pose while the VCU lets it drive)
+    ABORT_STACK_FAULT = 3;
+  }
+  Abort abort = 9;
 }

@@ -32,7 +32,8 @@
 // kTrackdriveLapMaxS a lap.
 //
 // A run passes when it's Finished (the EBS test: Emergency) with none of these wrong and no
-// cones down.
+// cones down. A run that ends in Emergency says why (observe_reason): the stack's own abort
+// (#539: off course, perception lost, its fault) is a DNF with the stack's reason.
 
 #include <optional>
 #include <set>
@@ -66,6 +67,8 @@ struct DvScoreResult {
   double wheel_speed_peak_ms = 0;
   double moved_m = 0;
   DvStatus final_status = DvStatus::kOff;
+  // The VCU's last vcu_dv_reason and vcu_dv_abort_reason (observe_reason): why an Emergency was
+  std::optional<int> reason, abort_reason;
   std::vector<std::string> failures;
   bool passed() const { return failures.empty(); }
 };
@@ -101,6 +104,11 @@ class DvScore {
   // inspection: before each step, the front wheels' angle (deg) and the drivetrain's wheel speed
   // (m/s at the tire), which the track and the VCU's status can't show
   void observe(double steer_deg, double wheel_speed_ms);
+  // Before each step, when heard: the VCU's vcu_dv_reason and vcu_dv_abort_reason. An Emergency
+  // the stack asked for (#539, stack abort) is a DNF with the stack's reason
+  void observe_reason(int reason, int abort_reason);
+  static const char* reason_name(int reason);
+  static const char* abort_reason_name(int abort_reason);
 
   static constexpr double kReadyWithinS = 60;     // DD.3.1.5
   static constexpr double kFinishedWithinS = 30;  // DD.2.1.3 b
@@ -116,6 +124,7 @@ class DvScore {
   static constexpr double kSettleS = 1;          // Finished or Emergency this long: the end
   static constexpr double kStopZoneM = 30;       // a stop zone where the track gives none (DD.4.5)
   static constexpr double kTrackdriveLapMaxS = 180;  // trackdrive's whole run: this a lap at most
+  static constexpr int kStackAbort = 10;             // vcu_dv_reason's stack abort (#539)
 
  private:
   int laps_ = 0;          // trackdrive's
@@ -138,6 +147,7 @@ class DvScore {
   double speed_ = 0;
   DvStatus status_ = DvStatus::kOff;
   double steer_deg_ = 0, wheel_speed_ms_ = 0;  // observe()
+  std::optional<int> reason_, abort_reason_;    // observe_reason()
   int steer_side_ = 0;                         // the side the steering last swung past kSweepSide
   std::optional<double> go_t_, finished_t_, x0_, y0_;
   double settled_since_ = -1;

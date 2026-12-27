@@ -74,7 +74,9 @@ writeShellApplication {
                      the VCU ends in Emergency with its reason, the EBS braking within
                      200 ms (DT.3.2): exit 0 if so. NAME: remote-stop, stack-silent,
                      dsb-fault, steering-fault, dsms-off, mission-changed, brake-released,
-                     ebs-triggered. Each run takes about 10 s. With --map: perception-lost (the
+                     ebs-triggered, off-course (default 5 s in: the steering runs to full lock
+                     silently, the stack ends the run, stack abort: off course, within 3 s; on a
+                     mission with a line, e.g. autocross). Each run takes about 10 s. With --map: perception-lost (the
                      sensors silent 2.5 s: the car must slow, then resume) or perception-lost-long
                      (their nodes dead 10 s: it must stop, then resume), with no Emergency
       --sensor-noise the VectorNav and the wheel speeds with noise and bias, as the car's

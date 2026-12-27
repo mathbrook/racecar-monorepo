@@ -78,6 +78,9 @@ VcuOutputs decode_vcu_outputs(const uint8_t data[8]);
 // What the sim can break: flags on the stubs, so a test can check each ends in Emergency
 struct Faults {
   bool steering_stuck = false;  // it stops moving, and says so
+  // It runs to full lock whatever it's told, and says nothing: the car leaves the line, which
+  // only the stack can see (its supervisor ends the run, #539)
+  bool steering_runaway = false;
   bool dsb_fault = false;       // it loses pressure, and its monitoring says so
   bool ebs_power_loss = false;  // the EBS loses power: it brakes (DT.3.2.2)
   bool brake_released = false;  // the DSB lets go of its pressure, and says nothing

@@ -392,6 +392,9 @@ struct LapDrive {
   double stop_past = 12;
   double stand_at = -1;
   double finished_after_stop = 0.5;
+  // Standing: the stack aborts (#539) and the VCU goes to Emergency this long after, saying why
+  double abort_after_stop = -1;
+  int reason = 10, abort_reason = 1;
 
   DvScoreResult drive(const Track& t) const {
     DvScore score(t);
@@ -413,6 +416,10 @@ struct LapDrive {
         }
         if (stand_at < 0 && stopped_at >= 0 && time - stopped_at >= finished_after_stop) {
           status = DvStatus::kFinished;
+        }
+        if (stand_at >= 0 && abort_after_stop >= 0 && stopped_at >= 0 && time - stopped_at >= abort_after_stop) {
+          status = DvStatus::kEmergency;
+          score.observe_reason(reason, abort_reason);
         }
       }
       const double s = std::fmod(d, length);
@@ -471,6 +478,28 @@ TEST(DvScore, StandingInDrivingShortOfTheFinishEndsTheRunAndFails_DD_2_1_3_b) {
   EXPECT_NE(failures(r).find("never Finished"), std::string::npos) << failures(r);
   EXPECT_NE(failures(r).find("0 of the 2 laps"), std::string::npos) << failures(r);
   EXPECT_EQ(failures(r).find("hadn't ended"), std::string::npos) << failures(r);
+}
+
+// The stack ends the run (#539): the VCU's Emergency for its abort is a DNF with the stack's reason,
+// and it ends the run at once rather than once Finished would have been due
+TEST(DvScore, TheStacksAbortIsADnfWithItsReason) {
+  const Track t = load("ac18");
+  LapDrive run;
+  run.stand_at = 700;
+  run.abort_after_stop = 0.1;
+  const auto r = run.drive(t);
+  EXPECT_FALSE(r.passed());
+  EXPECT_EQ(r.final_status, DvStatus::kEmergency);
+  EXPECT_FALSE(r.standing_since_s);
+  ASSERT_TRUE(r.reason);
+  EXPECT_EQ(*r.reason, 10);
+  EXPECT_NE(failures(r).find("the stack's abort (off course), not Finished: DNF"), std::string::npos)
+      << failures(r);
+  EXPECT_NE(failures(r).find("0 of the 2 laps (DNF)"), std::string::npos) << failures(r);
+  // Another reason says so
+  run.reason = 1;
+  run.abort_reason = 0;
+  EXPECT_NE(failures(run.drive(t)).find("ended emergency (remote stop)"), std::string::npos);
 }
 
 TEST(DvScore, StandingInDrivingOnAnOpenTrackEndsTheRunToo) {

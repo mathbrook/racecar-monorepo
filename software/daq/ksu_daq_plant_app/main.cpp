@@ -194,7 +194,9 @@ void usage(const char* program, std::ostream& out) {
       << "                            Ready) and check the VCU ends in Emergency with the reason for it, the\n"
       << "                            EBS braking within 200 ms (DT.3.2): exit 0 if so. NAME: remote-stop,\n"
       << "                            stack-silent (needs --stack-pid), dsb-fault, steering-fault, dsms-off,\n"
-      << "                            mission-changed, brake-released, ebs-triggered. Or perception-lost (the\n"
+      << "                            mission-changed, brake-released, ebs-triggered, off-course (the steering\n"
+      << "                            runs to full lock silently: the stack must end the run, stack abort,\n"
+      << "                            within 3 s). Or perception-lost (the\n"
       << "                            sensors silent 2.5 s) or perception-lost-long (their nodes dead 10 s),\n"
       << "                            for a stack that maps (big-sim --map): the car must slow, for the long\n"
       << "                            one stop, and resume, with no Emergency\n"
@@ -863,7 +865,7 @@ int main(int argc, char** argv) {
       r.start();
     }
   };
-  std::atomic<int> dv_status{0}, dv_reason{0};
+  std::atomic<int> dv_status{0}, dv_reason{0}, dv_abort_reason{0};
   std::unique_ptr<SocketCanReader> dv_status_reader;
   std::optional<ksu_daq::sim::dv::FaultCheck> fault_check;
   if (o.fault) {
@@ -899,6 +901,7 @@ int main(int argc, char** argv) {
       if (ksu::can::vcu_dv_status m; !f.extended && f.id == m.kId && m.decode(f.data.data(), f.len)) {
         dv_status.store(m.vcu_dv_state);
         dv_reason.store(m.vcu_dv_reason);
+        dv_abort_reason.store(m.vcu_dv_abort_reason);
       }
     });
     start_reader(*dv_status_reader);
@@ -1413,7 +1416,7 @@ int main(int argc, char** argv) {
       if (fault_check) {
         const ksu_daq::sim::dv::FaultCheck::Tick k{run_s, DvStatus(dv_status.load()), uint8_t(dv_reason.load()),
                                                    dv_hw->shutdown_closed(), dv_hw->ebs() == dv::Ebs::kActivated,
-                                                   dv_hw->brakes_engaged()};
+                                                   dv_hw->brakes_engaged(), uint8_t(dv_abort_reason.load())};
         if (fault_check->inject_now(k)) {
           spdlog::info("t {:.2f} s: fault {} ({})", run_s, dv::info(o.fault->kind).name, dv::info(o.fault->kind).rule);
           if (!dv::inject(o.fault->kind, *dv_hw, o.stack_pid)) {
@@ -1499,7 +1502,15 @@ int main(int argc, char** argv) {
         const DvStatus status = DvStatus(dv_status.load());
         if (status != dv_last_status) {
           static constexpr const char* kStatus[] = {"Off", "Ready", "Driving", "Emergency", "Finished"};
-          spdlog::info("t {:.2f} s: {}{}", double(tick) * 1e-3, size_t(status) < 5 ? kStatus[size_t(status)] : "?",
+          const int reason = dv_reason.load();
+          spdlog::info("t {:.2f} s: {}{}{}", double(tick) * 1e-3, size_t(status) < 5 ? kStatus[size_t(status)] : "?",
+                       status == DvStatus::kEmergency
+                           ? fmt::format(" ({}{})", ksu_daq::sim::DvScore::reason_name(reason),
+                                         reason == ksu_daq::sim::DvScore::kStackAbort
+                                             ? fmt::format(": {}", ksu_daq::sim::DvScore::abort_reason_name(
+                                                                       dv_abort_reason.load()))
+                                             : "")
+                           : "",
                        score ? fmt::format(", {:.1f} m along the line", score->along()) : "");
           dv_last_status = status;
         }
@@ -1508,6 +1519,7 @@ int main(int argc, char** argv) {
             const double wheels = (std::abs(x[size_t(s->omega[2])]) + std::abs(x[size_t(s->omega[3])])) / 2 * tire_radius;
             score->observe(dv_hw && dv_hw->steering_engaged() ? dv_hw->steering_deg() : 0.0, wheels);
           }
+          score->observe_reason(dv_reason.load(), dv_abort_reason.load());
           const int laps_before = score->laps_done();
           score->step(double(tick) * 1e-3, x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], x[size_t(s->vx)],
                       status);

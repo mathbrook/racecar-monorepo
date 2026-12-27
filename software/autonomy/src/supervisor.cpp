@@ -19,6 +19,39 @@ const char* mode_name(SupervisorMode mode) {
   return "?";
 }
 
+const char* abort_name(AbortReason reason) {
+  switch (reason) {
+    case AbortReason::kNone:
+      return "none";
+    case AbortReason::kOffCourse:
+      return "off course";
+    case AbortReason::kPerceptionLost:
+      return "perception lost";
+    case AbortReason::kStackFault:
+      return "stack fault";
+  }
+  return "?";
+}
+
+bool Supervisor::abort(double t, AbortReason reason, std::string why) {
+  if (aborted()) {
+    return false;
+  }
+  if (status_.mode == SupervisorMode::kNominal) {
+    lost_t_ = t;  // degraded from now
+    status_.degraded_s = 0;
+  }
+  status_.abort = reason;
+  status_.mode = SupervisorMode::kStopped;
+  status_.speed_limit_mps = 0;
+  status_.reason = std::move(why) + ": the run ends, the VCU asked for Emergency";
+  return true;
+}
+
+bool Supervisor::fault(double t, const std::string& why) {
+  return abort(t, AbortReason::kStackFault, "stack fault: " + why);
+}
+
 void Supervisor::on_message(double t) {
   last_message_t_ = t;
   ++messages_since_lost_;
@@ -44,7 +77,7 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
   status_.perception_nodes = perception_nodes;
   status_.perception_age_s = seen_message_ ? t - last_message_t_ : -1;
 
-  if (line_lost_) {
+  if (line_lost_ || aborted()) {
     // Stopped for good: perception coming and going changes nothing
     status_.degraded_s = t - lost_t_;
     status_.speed_limit_mps = 0;
@@ -107,6 +140,12 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
           "crept)",
           status_.degraded_s, config_.creep_budget_s, config_.creep_budget_m, status_.degraded_m);
     }
+    // Stopped, and perception not back for too long: the run can't go on (#539)
+    if (status_.mode == SupervisorMode::kStopped && status_.degraded_s >= config_.perception_abort_after_s) {
+      return abort(t, AbortReason::kPerceptionLost,
+                   fmt::format("perception lost for {:.1f} s (past {:.0f} s)", status_.degraded_s,
+                               config_.perception_abort_after_s));
+    }
   }
   status_.speed_limit_mps = status_.mode == SupervisorMode::kCreep     ? config_.creep_mps
                             : status_.mode == SupervisorMode::kStopped ? 0.0
@@ -115,7 +154,7 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
 }
 
 bool Supervisor::on_line(double t, double lateral_error_m, double heading_error_rad) {
-  if (line_lost_) {
+  if (line_lost_ || aborted()) {
     return false;
   }
   const bool off = std::abs(lateral_error_m) > config_.line_lost_m ||
@@ -132,15 +171,13 @@ bool Supervisor::on_line(double t, double lateral_error_m, double heading_error_
     return false;
   }
   line_lost_ = true;
-  lost_t_ = t;
-  status_.mode = SupervisorMode::kStopped;
-  status_.degraded_s = 0;
-  status_.speed_limit_mps = 0;
-  status_.reason = fmt::format(
-      "the line is lost: {:.2f} m off it, heading {:.0f} deg from it (past {:.1f} m or {:.0f} deg): stopping "
-      "for good",
-      lateral_error_m, heading_error_rad * 180 / 3.141592653589793, config_.line_lost_m,
-      config_.line_lost_heading_rad * 180 / 3.141592653589793);
+  status_.mode = SupervisorMode::kNominal;  // degraded from now, whatever it was
+  abort(t, AbortReason::kOffCourse,
+        fmt::format(
+            "the line is lost: {:.2f} m off it, heading {:.0f} deg from it (past {:.1f} m or {:.0f} deg): "
+            "stopping for good",
+            lateral_error_m, heading_error_rad * 180 / 3.141592653589793, config_.line_lost_m,
+            config_.line_lost_heading_rad * 180 / 3.141592653589793));
   return true;  // stopped now, or stopped for another reason before (a new one: for good)
 }
 
@@ -163,6 +200,10 @@ DriveCommand Supervisor::limit(DriveCommand cmd, double speed_mps) const {
       cmd.torque_nm = 0;
       cmd.brake_bar = std::max(cmd.brake_bar, config_.stop_brake_bar);
       break;
+  }
+  if (aborted()) {
+    cmd.abort = true;
+    cmd.abort_reason = int(status_.abort);
   }
   return cmd;
 }

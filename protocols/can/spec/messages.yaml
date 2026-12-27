@@ -2012,6 +2012,21 @@ messages:
         range: [0, 1]
         unit: bool
         doc: The stack's mission is done; the VCU brakes and, at a standstill, finishes it
+      dv_abort:
+        bits: 41+1
+        range: [0, 1]
+        unit: bool
+        doc: 'The stack ends the run: the VCU opens the DV relay, Emergency (vcu_dv_reason stack abort). Sent
+          in every frame from then on. The VCU takes it from any good frame (CRC, layout), settled or not,
+          while the relay is closed (Off before Ready, Ready, Driving), and a reason without this bit is an
+          abort too'
+      dv_abort_reason:
+        bits: 42+4
+        range: [0, 15]
+        choices: {0: none, 1: off course, 2: perception lost, 3: stack fault}
+        doc: 'Why the stack ended the run, for the log: off course (the line lost: off it or turned from it,
+          a spin), perception lost (stopped without it too long), stack fault (its own: no pose while it
+          drives)'
       dv_counter:
         bits: 48+4
         range: [0, 15]
@@ -2044,7 +2059,7 @@ messages:
         bits: 6+4
         range: [0, 15]
         choices: {0: none, 1: remote stop, 2: stack silent, 3: dsb fault, 4: steering fault, 5: dsms off,
-          6: mission changed, 7: brake released, 8: ebs triggered, 9: ts lost}
+          6: mission changed, 7: brake released, 8: ebs triggered, 9: ts lost, 10: stack abort}
         doc: Why the last run went to Emergency, kept until the next run starts
       vcu_dv_relay_closed:
         bits: 10+1
@@ -2086,6 +2101,11 @@ messages:
         range: [0, 1]
         unit: bool
         doc: dv_drive_command is fresh and valid
+      vcu_dv_abort_reason:
+        bits: 19+4
+        range: [0, 15]
+        choices: {0: none, 1: off course, 2: perception lost, 3: stack fault}
+        doc: The stack's dv_abort_reason when the VCU took its abort (vcu_dv_reason stack abort), kept with it
       vcu_dv_rejected_frames:
         bits: 24+8
         range: [0, 255]

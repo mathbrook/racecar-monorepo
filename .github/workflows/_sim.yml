@@ -47,8 +47,8 @@ jobs:
 
       # Whole missions, on the sim's clock in lockstep: as fast as the processes step, the same
       # run each time. Each mission from staging to Finished, scored as the officials would
-      # (--check); autocross also on the stack's own map; the remote stop and a killed stack each
-      # to Emergency (--fault). About a minute in all on a laptop (2026-12-25)
+      # (--check); autocross also on the stack's own map; the remote stop, a killed stack and the
+      # stack's own abort each to Emergency (--fault). About a minute in all on a laptop (2026-12-25)
       - name: Driverless missions, scored, on the sim's clock
         timeout-minutes: 20
         env:
@@ -64,6 +64,9 @@ jobs:
           for fault in remote-stop stack-silent; do
             ./result/bin/big-sim --fast --mission acceleration --fault "$fault"
           done
+          # The steering running away: the stack sees the car leave its line and ends the run
+          # (dv_abort), the VCU goes to Emergency for it (#539)
+          ./result/bin/big-sim --fast --mission autocross --fault off-course
           # Perception gone while the stack maps: the car slows and resumes (short), stops and
           # resumes (long), with no Emergency (sim/AUTONOMY.md, Supervision)
           for fault in perception-lost perception-lost-long; do

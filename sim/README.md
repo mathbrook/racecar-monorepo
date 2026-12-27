@@ -84,9 +84,12 @@ With `--fault NAME[@SEC]` the plant injects one fault SEC into Driving (`brake-r
 Ready) and checks the VCU ends in Emergency with that fault's `vcu_dv_reason`, quickly, and
 the EBS brakes within 200 ms of the shutdown circuit opening (DT.3.2): exit 0 if so
 (`ksu_daq/sim/dv_fault.hpp`). NAME is `remote-stop`, `stack-silent` (the stack is killed),
-`dsb-fault`, `steering-fault`, `dsms-off`, `mission-changed`, `brake-released` or
-`ebs-triggered`. Each run takes about 10 s of sim time; CI runs `remote-stop` and `stack-silent`
-with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.yml`).
+`dsb-fault`, `steering-fault`, `dsms-off`, `mission-changed`, `brake-released`,
+`ebs-triggered` or `off-course` (#539: the stub steering runs to full lock and says nothing, the
+stack's supervisor sees the car leave its line and ends the run with `dv_abort`, and the VCU must be
+in Emergency within 3 s with `vcu_dv_reason` stack abort and `vcu_dv_abort_reason` off course; on a
+mission with a line, e.g. `--mission autocross`, default 5 s in). Each run takes about 10 s of sim
+time; CI runs `remote-stop`, `stack-silent` and `off-course` with `--fast`, and every mission with `--fast --check` (`.github/workflows/_sim.yml`).
 
 Two more faults are not Emergencies, for the stack that maps (`--mission autocross --map`): the
 perception goes away and the driver's supervisor (sim/AUTONOMY.md "Supervision") must slow the car,

@@ -81,7 +81,14 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
       open_relay(Reason::BRAKE_RELEASED);
     else if (driving && !in.steering_ok)
       open_relay(Reason::STEERING_FAULT);
-    else if (driving && !finishing && !in.stack_alive)
+    // The stack ends the run (#539), whatever the state with the relay
+    // closed: Off before Ready, Ready, Driving, finishing. The same as any
+    // fault: the relay opens, the EBS brakes, Emergency until it's released
+    else if (in.stack_abort) {
+      open_relay(Reason::STACK_ABORT);
+      if (why == Reason::STACK_ABORT)
+        abort_why = in.stack_abort_reason;
+    } else if (driving && !finishing && !in.stack_alive)
       open_relay(Reason::STACK_SILENT);
     else if (driving && !in.vehicle_ready)
       open_relay(Reason::TS_LOST);
@@ -98,12 +105,15 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
     start_over();
 
   // The DV relay closes in Driverless Mode once the brakes hold pressure
-  // (DT.4), and only once a run
+  // (DT.4), and only once a run. Never while the stack says the run's over:
+  // a stack that aborted stays aborted until it's restarted
   if (!relay && !relay_opened && in.dsms_on && driverless(in.mission) &&
-      in.ebs == Ebs::ARMED && in.dsb_ok && in.brakes_engaged) {
+      in.ebs == Ebs::ARMED && in.dsb_ok && in.brakes_engaged &&
+      !in.stack_abort) {
     relay = true;
     locked = in.mission;
     why = Reason::NONE;
+    abort_why = AbortReason::NONE;
   }
 
   // Go, after at least 5 s in Ready (DD.3.2.2), with a stack to drive

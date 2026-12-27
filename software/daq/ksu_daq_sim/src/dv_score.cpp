@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include <format>
 
@@ -201,6 +202,24 @@ void DvScore::observe(double steer_deg, double wheel_speed_ms) {
   wheel_speed_ms_ = wheel_speed_ms;
 }
 
+void DvScore::observe_reason(int reason, int abort_reason) {
+  reason_ = reason;
+  abort_reason_ = abort_reason;
+}
+
+// vcu_dv_status's choices (protocols/can/spec/messages.yaml)
+const char* DvScore::reason_name(int reason) {
+  static constexpr const char* kNames[] = {"none",          "remote stop",     "stack silent", "dsb fault",
+                                           "steering fault", "dsms off",        "mission changed",
+                                           "brake released", "ebs triggered",   "ts lost",      "stack abort"};
+  return reason >= 0 && reason < int(std::size(kNames)) ? kNames[reason] : "?";
+}
+
+const char* DvScore::abort_reason_name(int abort_reason) {
+  static constexpr const char* kNames[] = {"no reason given", "off course", "perception lost", "stack fault"};
+  return abort_reason >= 0 && abort_reason < int(std::size(kNames)) ? kNames[abort_reason] : "?";
+}
+
 bool DvScore::ebs_stop_due() const {
   return track_.kind == "ebs-test" && !stop_pressed_s_ && status_ == DvStatus::kDriving && s_ >= track_.s_ebs &&
          speed_ >= track_.ebs_speed;
@@ -214,6 +233,8 @@ void DvScore::stop_pressed() {
 
 DvScoreResult DvScore::result() const {
   DvScoreResult r = r_;
+  r.reason = reason_;
+  r.abort_reason = abort_reason_;
   r.stop_pressed_at_m = stop_pressed_s_;
   if (go_t_ && finished_t_) {
     r.go_to_finished_s = *finished_t_ - *go_t_;
@@ -310,7 +331,12 @@ DvScoreResult DvScore::result() const {
       fail(std::format("stopped {:.1f} m past the finish, {:.0f} allowed: an unsafe stop (DD.2.1.3 a)",
                        *r.stopped_at_m, stop_within));
     }
-    if (r.final_status != DvStatus::kFinished) {
+    if (r.final_status == DvStatus::kEmergency && r.reason == kStackAbort) {
+      fail(std::format("ended emergency, the stack's abort ({}), not Finished: DNF",
+                       abort_reason_name(r.abort_reason.value_or(0))));
+    } else if (r.final_status == DvStatus::kEmergency && r.reason) {
+      fail(std::format("ended emergency ({}), not Finished", reason_name(*r.reason)));
+    } else if (r.final_status != DvStatus::kFinished) {
       fail(std::format("ended {}, not Finished", status_name(r.final_status)));
     } else if (r.finished_after_stop_s && *r.finished_after_stop_s > kFinishedWithinS) {
       fail(std::format("Finished {:.1f} s after stopping, over {:.0f}: an unsafe stop (DD.2.1.3 b)",

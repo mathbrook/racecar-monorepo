@@ -13,11 +13,22 @@
 // And a third thing, on every line it drives, mapped or given (#537): the car off the line or
 // turned from it (a spin, off the course) is STOPPED for good, whatever perception does.
 //
+// And when the run can't go on (#539), it ends it: the stack decides every driving matter, the VCU
+// only supervises, so the stack is what knows the car is off the course. An abort is latched for
+// the program's life and goes to the VCU in every dv_drive_command (dv_abort, dv_abort_reason),
+// which opens the DV relay: the EBS brakes, Emergency. The aborts:
+//   off course       the line lost (above);
+//   perception lost  stopped without perception for `perception_abort_after_s` since it was lost
+//                    (DD.2.1.3 b: a car stopped in Driving must be Finished within 30 s);
+//   stack fault      the driver's own (fault()): no pose while the VCU lets it drive.
+// Until the VCU's Emergency the brakes stay held (limit(), whether the VCU lets the stack drive or
+// not): belt and braces.
+//
 // It is the driver's own layer: it only lowers what the driver asks for, never raises it. It does
 // not touch the VCU's stack-alive check (DD.3.2.2): dv_drive_command still goes out at 100 Hz,
 // with its rolling counter and CRC, in every mode, so the VCU hears a stack that is alive and
-// drives it as asked. The safety path stays on CAN, and this layer is not part of it: it only
-// has the car slow and stop in good order before the VCU's own checks would.
+// drives it as asked. The safety path stays on CAN: the abort is a request in that frame, which
+// the VCU acts on as one more fault; this layer only has the car slow and stop in good order.
 //
 // Pure logic, no Zenoh: the driver feeds it the time, the messages and the tokens.
 
@@ -58,18 +69,26 @@ struct SupervisorConfig {
   double line_lost_m = 3.0;
   double line_lost_heading_rad = 1.0472;  // 60 deg
   double line_lost_after_s = 0.1;
+  // Perception lost this long (from the loss: the creep and the stop count) and not back: the run
+  // ends (#539). Under DD.2.1.3 b's 30 s from stopping to Finished, and well past a short gap
+  double perception_abort_after_s = 20;
 };
 
 enum class SupervisorMode { kNominal = 1, kCreep = 2, kStopped = 3 };
 const char* mode_name(SupervisorMode mode);
 
+// Why the stack ended the run: dv_drive_command's dv_abort_reason and SupervisorStatus.abort
+enum class AbortReason { kNone = 0, kOffCourse = 1, kPerceptionLost = 2, kStackFault = 3 };
+const char* abort_name(AbortReason reason);
+
 struct SupervisorStatus {
   SupervisorMode mode = SupervisorMode::kNominal;
-  std::string reason;                     // empty when nominal
-  double perception_age_s = -1;           // since the last message; negative before the first
-  int perception_nodes = 0;               // tokens alive
-  double degraded_s = 0, degraded_m = 0;  // since perception was lost
-  double speed_limit_mps = -1;            // the speed it is held to; negative: none
+  std::string reason;                      // empty when nominal
+  double perception_age_s = -1;            // since the last message; negative before the first
+  int perception_nodes = 0;                // tokens alive
+  double degraded_s = 0, degraded_m = 0;   // since perception was lost
+  double speed_limit_mps = -1;             // the speed it is held to; negative: none
+  AbortReason abort = AbortReason::kNone;  // the run ended (#539): stopped for good
 };
 
 class Supervisor {
@@ -92,9 +111,17 @@ class Supervisor {
   bool on_line(double t, double lateral_error_m, double heading_error_rad);
   bool line_lost() const { return line_lost_; }
 
+  // The driver's own fault, which it can't drive on (no pose while the VCU lets it drive): the run
+  // ends, stack fault. True if it changed anything (the first abort's reason is kept)
+  bool fault(double t, const std::string& why);
+
+  // The run ended (#539): stopped for good, and dv_drive_command asks the VCU for Emergency
+  bool aborted() const { return status_.abort != AbortReason::kNone; }
+  AbortReason abort_reason() const { return status_.abort; }
+
   // What the driver asks for, held to the mode: nominal leaves it; creep cuts torque and brakes
   // above the creep speed; stopped cuts torque and holds the brakes. Steering and the mission's
-  // end are the driver's, unchanged
+  // end are the driver's, unchanged. Aborted: also the abort and its reason
   DriveCommand limit(DriveCommand cmd, double speed_mps) const;
 
   const SupervisorStatus& status() const { return status_; }
@@ -104,6 +131,8 @@ class Supervisor {
  private:
   // Is perception there: messages fresh, and no token gone that was there
   bool perception_ok(double t, int nodes) const;
+  // End the run for `reason`: stopped for good, the reason said. False if it already was
+  bool abort(double t, AbortReason reason, std::string why);
 
   SupervisorConfig config_;
   SupervisorStatus status_;

@@ -53,10 +53,13 @@ void DvHardware::step(double dt, const VcuCommands& vcu) {
   go_left_s_ = std::max(0.0, go_left_s_ - dt);
 
   // The steering: slews to the VCU's target while enabled (and the command's fresh), held to
-  // its lock. Not enabled, it idles and the wheel is the driver's. Stuck, it holds where it is
+  // its lock. Not enabled, it idles and the wheel is the driver's. Stuck, it holds where it is.
+  // Running away, it slews to full lock left whatever the VCU asks
   steering_engaged_ = vcu.actuators_fresh && vcu.steering_enable;
   if (steering_engaged_ && !faults.steering_stuck) {
-    const double target = std::clamp(vcu.steering_target_deg, -p_.steer_max_deg, p_.steer_max_deg);
+    const double target = faults.steering_runaway
+                              ? p_.steer_max_deg
+                              : std::clamp(vcu.steering_target_deg, -p_.steer_max_deg, p_.steer_max_deg);
     const double most = p_.steer_rate_deg_s * dt;
     steering_deg_ += std::clamp(target - steering_deg_, -most, most);
   }

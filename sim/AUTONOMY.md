@@ -22,8 +22,8 @@ the sim's clock (`--fast`, The clock below): each scored, in seconds. CI runs:
 - smoke tests that take seconds: the stack starts, a message round-trips through Zenoh
   into an MCAP and back out through replay, and the sim reaches Ready, then Driving;
 - the missions, `big-sim --fast --mission NAME --check` (acceleration, skidpad, autocross, the
-  EBS test, inspection, autocross on the stack's own map, two laps of trackdrive) and two faults to Emergency
-  (`remote-stop`, `stack-silent`), and one of them run twice to show it's the same run
+  EBS test, inspection, autocross on the stack's own map, two laps of trackdrive) and three faults to Emergency
+  (`remote-stop`, `stack-silent`, and `off-course` on autocross: the stack's own abort), and one of them run twice to show it's the same run
   (`sim/determinism.sh`). In `_sim.yml`; real time stays on the laptop.
 
 ## Use tools that exist
@@ -128,11 +128,14 @@ their signals so the VCU's state machine can be tested against them.
   wheel speeds, the VCU's status. Ground truth (the car's true pose, where the cones really
   are) goes to the scorer and Foxglove, never to the stack. Each step below removes a piece
   of ground truth the stack starts out with.
-- **The VCU stays in charge.** The stack asks; the VCU decides, as the Pi supervisor does
-  today (`firmware/vcu/docs/pi-supervisor.md`): bounded requests, a rolling counter and a
-  CRC, a timeout. The VCU runs the Driverless System Status, and only it commands the
-  actuators. If the stack goes quiet while driving, the VCU opens the shutdown circuit
-  and the EBS stops the car.
+- **The stack drives; the VCU executes and supervises.** Every driving decision is the
+  stack's, including ending a run it can't go on with (`dv_abort`, #539). The VCU checks
+  what it asks for, as with the Pi supervisor (`firmware/vcu/docs/pi-supervisor.md`):
+  bounded requests, a rolling counter and a CRC, a timeout. It runs the Driverless System
+  Status and its safety reactions (the remote stop, the DSMS, the EBS and DSB checks, the
+  rules' timings), and only it commands the actuators. If the stack goes quiet while
+  driving, or asks to end the run, the VCU opens the shutdown circuit and the EBS stops
+  the car.
 - **Same binaries, sim or car.** The stack doesn't know it's in a sim. What changes is where
   its sensor streams come from.
 
@@ -287,11 +290,12 @@ flowchart LR
     subgraph driver["driver (@alive/driver)"]
         watch["NodeWatch<br/>perception tokens"] --> sup
         msgs["cone messages<br/>(age)"] --> sup["Supervisor<br/>nominal / creep / stopped"]
-        line["PlanFollower: off the line,<br/>heading from it (any line,<br/>mapped or given)"] -- "3 m or 60 deg for 0.1 s:<br/>stopped for good" --> sup
-        sup -- "limit(): torque cut,<br/>brakes above the creep speed" --> cmd["dv_drive_command<br/>100 Hz, always"]
+        line["PlanFollower: off the line,<br/>heading from it (any line,<br/>mapped or given)"] -- "3 m or 60 deg for 0.1 s:<br/>aborted, off course" --> sup
+        pose["no pose for 1 s while<br/>the VCU lets it drive"] -- "fault(): aborted,<br/>stack fault" --> sup
+        sup -- "limit(): torque cut,<br/>brakes above the creep speed;<br/>aborted: dv_abort + reason, 50 bar" --> cmd["dv_drive_command<br/>100 Hz, always"]
     end
-    sup -- "supervisor/status<br/>SupervisorStatus" --> rec["recorder, plant, Foxglove"]
-    cmd -- "CAN: DAQ bus" --> vcu["VCU: stack-alive check<br/>(DD.3.2.2), on CAN only"]
+    sup -- "supervisor/status<br/>SupervisorStatus (mode, abort)" --> rec["recorder, plant, Foxglove"]
+    cmd -- "CAN: DAQ bus" --> vcu["VCU: stack-alive check<br/>(DD.3.2.2), on CAN only;<br/>dv_abort: relay open, Emergency"]
     admin["Zenoh admin space<br/>(publishers, subscribers, tokens)"] --> graph["ksu_autonomy_graph"]
 ```
 
@@ -308,6 +312,22 @@ Before the first message there is nothing to supervise (no map, no line, the car
 | nominal | perception there | drives as the line asks |
 | creep | perception lost | the speed held to `--creep-mps` (2 m/s): torque cut above it and faded under it, brakes above it (8 bar per m/s over, at most 40); steering as the line asks |
 | stopped | in creep for `--creep-budget-s` (4 s) or `--creep-budget-m` (30 m, braking from speed counts), whichever first | brakes held at 50 bar (a finished mission's), no torque |
+| stopped, aborted | the line lost; perception lost for 20 s; the stack's own fault (below) | as stopped, for good, and `dv_abort` with its reason in every frame: the VCU goes to Emergency |
+
+```mermaid
+stateDiagram-v2
+    [*] --> nominal
+    nominal --> creep: perception lost
+    creep --> nominal: a token, 3 messages in a row
+    creep --> stopped: the budget spent (4 s, 30 m)
+    nominal --> stopped: 3 losses in 10 s
+    stopped --> nominal: a token, 3 messages in a row
+    stopped --> aborted: perception lost 20 s (perception lost)
+    nominal --> aborted: the line lost (off course),<br/>no pose 1 s (stack fault)
+    creep --> aborted: the line lost, no pose
+    stopped --> aborted: the line lost, no pose
+    aborted --> [*]: dv_abort to the VCU: Emergency.<br/>Nothing brings it back
+```
 
 **The line lost (#537)**, on every line the driver drives, given (trackdrive, autocross) or mapped:
 the follower's lateral error past 3 m (the car's centre past the edge of any course: DD.4.4.1's
@@ -316,8 +336,19 @@ body slip), for 0.1 s, is stopped, for good: no torque, 50 bar, and nothing brin
 nominal (`Supervisor::on_line`). Without it both cars spun on trackdrive and circled off the course
 at full lock, the hub car at 27.6 m/s until its pack was empty: the follower's LQR, 8-170 m off the
 line, saturates the steering, and its speed PI holds the plan's speed. The VCU can't see this (it has
-no track), and the stack has no way yet to ask it for Emergency: the car stands in Driving, braked,
-and the scorer ends the run when Finished would have been due (DD.2.1.3 b).
+no track), so the stack ends the run (below).
+
+**Ending the run (#539).** A run the stack can't go on with ends: the line lost (off course),
+perception lost for `perception_abort_after_s` (20 s from the loss, stopped and not back: under
+DD.2.1.3 b's 30 s from stopping to Finished, and well past the 10 s `perception-lost-long` gap), or
+the driver's own fault (`Supervisor::fault`: no pose for 1 s while the VCU lets it drive). The
+supervisor latches the abort for the program's life, and every `dv_drive_command` from then on
+carries `dv_abort` and `dv_abort_reason` (1 off course, 2 perception lost, 3 stack fault), inside its
+counter and CRC. The VCU takes it as a fault: relay open, the EBS, Emergency, `vcu_dv_reason` stack
+abort with the stack's reason (`firmware/vcu/docs/driverless.md`, "The stack's abort"). The brakes
+stay asked for (50 bar, no torque) whether the VCU still lets the stack drive or not: belt and
+braces until the EBS holds the car. The driver logs `the run ends: dv_abort (off course) ...` and
+`the VCU confirms Emergency`; `SupervisorStatus.abort` carries the reason.
 
 Back to nominal when a token is there and three messages have come in a row, from creep or from
 stopped alike: from stopped the car goes straight to nominal and launches from standstill, the
@@ -333,8 +364,9 @@ every second), where the recorder and Foxglove have it.
 raises it. `dv_drive_command` goes out at 100 Hz with its counter and CRC in every mode, as the
 driver always sent it, so the VCU hears the same live stack; it is the VCU's check on that frame
 (DD.3.2.2, `firmware/vcu/docs/driverless.md`) that trips on a dead stack, not this, and the VCU
-has no Zenoh. The supervisor only has the car slow and stop in good order for a perception that
-is gone, before anything else would.
+has no Zenoh. The supervisor has the car slow and stop in good order for a perception that is
+gone, before anything else would, and asks for Emergency in that same frame when the run is over;
+the VCU's own checks stand either way.
 
 **The graph** (`ksu_autonomy_graph`, text or `--json`, `--watch SEC`): every session of ours enables
 Zenoh's admin space (`adminspace/enabled`), which lists, per session, the publishers and subscribers
@@ -991,5 +1023,30 @@ the walk's ends.
   30.68, mapped 43.48 / 40.06 / 35.76, `--laps 1`, ebs-test, inspection, remote-stop, stack-silent,
   perception-lost and -long all pass; `sim/determinism.sh` on the mapped autocross agrees; the line
   check never tripped on them.
-- Left (#539): the stack, having stopped the car for a lost line, can't ask the VCU for Emergency
-  (`dv_drive_command` has no abort): the car stands in Driving, braked by the DSB.
+- Left (#539, done below): the stack, having stopped the car for a lost line, couldn't ask the VCU
+  for Emergency (`dv_drive_command` had no abort): the car stood in Driving, braked by the DSB.
+
+### 2026-12-26: the stack ends the run, the VCU goes to Emergency (#539)
+
+- **On CAN:** `dv_abort` (bit 41) and `dv_abort_reason` (42-45: off course, perception lost, stack
+  fault) in `dv_drive_command`, inside its CRC and counter; `vcu_dv_reason` 10 stack abort, and
+  `vcu_dv_abort_reason` (19-22) in `vcu_dv_status`. The DBC and proto hashes moved (the DV frames'
+  later fields renumber in the logger's schema; no car logs of them exist).
+- **The VCU** (`driverless.cpp`): the abort, read from any fresh good frame, opens the relay in any
+  state with it closed (Off before Ready, Ready, Driving, finishing): Emergency, latched as every
+  fault is; the relay won't close while the stack aborts; after Finished it changes nothing. Tests in
+  `test_driverless` (mid-run, in Ready and before, finishing, repeated, after Finished, a corrupt
+  frame, a reason without the bit, through the firmware over CAN).
+- **The stack** (`supervisor.hpp`): the line lost, perception lost for 20 s, or no pose for 1 s while
+  the VCU lets it drive end the run, latched; every frame carries the abort, and the brakes stay asked
+  for. `SupervisorStatus.abort`.
+- **The sim:** `--fault off-course` (the stub steering runs to full lock silently): on autocross, the
+  line lost 1.9 s after, Emergency for the stack's abort, the EBS 10 ms after (CI). The scorer calls
+  an Emergency for the stack's abort a DNF with its reason. On autodrive's racing plan (`--courses`
+  with it as the trackdrive plan) each car now ends in Emergency at its first spin: ng_4wd_dti 35 s
+  in, 3.5 m off the line; rwd_emrax 52 s in, 82 deg from it ("the VCU confirms Emergency" 30 ms after
+  the abort).
+- Unchanged (`--fast`): trackdrive 10 laps on both cars (803.47 s, 821.15 s), autocross 30.68 s,
+  acceleration 4.44 s, remote-stop, stack-silent, perception-lost and -long; `sim/determinism.sh`
+  on the mapped autocross agrees.
+- After #511 (the 3 s hold, DD.3.2.3) merges: an abort during the hold must still open the relay.

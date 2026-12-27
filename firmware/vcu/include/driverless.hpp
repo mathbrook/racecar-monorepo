@@ -9,7 +9,9 @@
 // The VCU stays in charge: the stack asks, this decides. Its only way to stop
 // the car is the relay: opening it opens the shutdown circuit, and the EBS
 // (hardware) brakes. So every fault ends the same way, relay open, EBS
-// activated, Emergency.
+// activated, Emergency. The stack decides every driving matter, so it can end
+// a run too (dv_abort: off course, perception gone for good, its own fault):
+// the VCU takes that as one more fault, the same way (STACK_ABORT, #539).
 //
 // The flowchart (DO.1.1.1), as step() answers it:
 //   EBS activated (opened after passing the startup check, DO.1.1.2)?
@@ -72,6 +74,17 @@ enum class Reason : uint8_t {
                        // power, the TS's own shutdown, ...)
   TS_LOST = 9,         // the VCU left ready to drive while driving (the TS
                        // dropped out)
+  STACK_ABORT = 10,    // the stack ended the run (dv_abort): off course,
+                       // perception gone for good, its own fault
+};
+
+// Why the stack ended the run (dv_drive_command's dv_abort_reason), for the
+// log: the VCU keeps it with STACK_ABORT and acts the same on every one
+enum class AbortReason : uint8_t {
+  NONE = 0, // an abort with no reason given is still an abort
+  OFF_COURSE = 1,
+  PERCEPTION_LOST = 2,
+  STACK_FAULT = 3,
 };
 
 enum class Light : uint8_t { OFF = 0, YELLOW = 1, BLUE = 2 };
@@ -114,6 +127,12 @@ struct Inputs {
   bool remote_stop = false;    // the remote stop has opened the circuit
   bool stack_alive = false;    // the stack's commands are fresh and valid
   bool stack_finished = false; // the stack says its mission is done
+  // The stack ends the run (dv_abort, or a reason without it): from any
+  // good frame that's fresh, settled or not. With the relay closed it opens
+  // it (Emergency); with the relay open it keeps it open. A corrupt frame
+  // never clears it: it isn't read, and while driving it is itself a fault
+  bool stack_abort = false;
+  AbortReason stack_abort_reason = AbortReason::NONE;
   bool steering_ok = true;
   bool standstill = false; // every wheel stopped
 };
@@ -142,6 +161,8 @@ public:
 
   Status status() const { return current; }
   Reason reason() const { return why; }
+  // The stack's reason, when reason() is STACK_ABORT (NONE otherwise)
+  AbortReason abort_reason() const { return abort_why; }
   // The mission locked in when the relay closed (NONE when it's open)
   Mission mission() const { return locked; }
 
@@ -153,6 +174,7 @@ private:
 
   Status current = Status::OFF;
   Reason why = Reason::NONE;
+  AbortReason abort_why = AbortReason::NONE;
   Mission locked = Mission::NONE;
   bool relay = false;
   bool relay_opened = false; // opened this run: stays open until start_over
