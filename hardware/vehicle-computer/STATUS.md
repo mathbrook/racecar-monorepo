@@ -103,3 +103,9 @@ CAN driver. No answers yet.
   INA229-Q1, AXC4T774, LM2903B, TUSB4041I, FT4232HAQ, 93LC46B, TPS25730, LM74800, USB-C, PhotoMOS, TS3USB221A, LEDs,
   tactile switch). Next: draw #576 expanders, then the rest block by block.
 - Pedal ADC: ADS7038-Q1 x2, powered from SENS_5V_A/B (ratiometric in hardware), user-approved.
+
+## 2026-12-27: input protection decisions (user)
+- 60 V / -60 V survival on the power inputs; FMEA in docs/fmea_inputs.md.
+- Front end: real fuse (~30 A time-lag, >= 63 VDC, first on LV_IN) -> bidirectional TVS (SMBJ60CA class) -> LTC4367HDD#W + back-to-back 100 V N-FETs (OV cut-off ~31 V, UV 8 V; user asked 28 V, agreed 31 V because a charged 8S LiFePO4 is 29.2 V) -> LM74930 breaker (eFuse) -> LV_PROT. eFuse trips before the fuse.
+- LTspice XVII batch: `XVIIx64.exe -Run -b file.asc` (plain -b opens the GUI). Sims S1-S10 listed in the FMEA.
+- 02_1 VIN_MCU OR-ing now U210/U211 LM74700-Q1 + Q201/Q202 NVMFS6H836NL (drawn, cramped, tidy pending; not committed).
