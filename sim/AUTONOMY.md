@@ -1535,3 +1535,39 @@ What the VCU still decided, and where it went:
   pacer), ebs-test passes, determinism agrees.
 - Left: ng_4wd_dti's 35 % unspent can't buy time inside the conservative DV limits; a faster ceiling
   (`--plans fast`'s grip) for endurance would, and is a safety call, not the pacer's.
+
+### 2026-12-27: rwd_emrax regenerates, at the rear (#580)
+
+- **Design as built:** `firmware/vcu/docs/regen.md`, "rwd_emrax" (its diagram, and the evidence that
+  the Cascadia/EMRAX has charged the pack before: the KS6e dyno log, -101.8 A at a zero command).
+  The stack asks the EMRAX for (s - (1 - b)) / b = 0.31 of the brake (b 0.65, s the rear's most
+  share of all the braking, 0.55) in `dv_regen_command`'s rear slots; the VCU bounds it as the hub
+  cars' (fade, CCL, 585-595 V, slip) and against the hydraulics it has (R <= 0.44 H); the stack's
+  pressure is the rest. The plant's EMRAX generates through the datasheet's efficiency map and the
+  0.97 inverter estimate (kmslap's, unchanged).
+- **Endurance** (`big-sim-rwd_emrax --private --fast --mission endurance --check`, once):
+
+  | | rwd_emrax, paced, regen | rwd_emrax, paced (#575) |
+  |---|--:|--:|
+  | laps | 19 of 19, PASS | 19 of 19, PASS |
+  | time | 1528.18 s (laps 79.7-84.3 s) | 1556.64 s (81.7-84.2 s) |
+  | energy, net | 5.804 kWh, 0.305 a lap, 25.9 kWh / 100 km | 5.84 kWh, 0.307 a lap, 26.0 |
+  | regen | 0.574 kWh (0.033 a lap from lap 3; 0 and 0.005 on laps 1-2, full pack), peak 13.5 kW | 0 |
+  | SOC at the end | 15.0 % | 15.0 % |
+  | hottest cell, lowest cell | 37.0 C, 3.148 V | 34.5 C, 3.144 V |
+  | the pace | 0.95-1.00 | 0.97-1.00 |
+
+  28.5 s faster on the same energy: the plan (kmslap export-endurance, regen on) budgets the regen
+  in, so its speeds are higher (coasting 17 % of the lap against 24 %). Regen is a tenth of the
+  braking work's worth: the rear's share is capped at 0.31 of the brake, and the plan coasts into
+  the corners. Laps 1-3 are slower (84.3, 83.1, 82.3 s): no regen into a full pack, so the pacer
+  trims to 0.95 until it has room. The cells run 2.5 C hotter (charging adds I^2 R).
+- **kmslap's prediction** of the same plan, open loop: 19 laps, 1519.8 s, 5.80 kWh net (0.567 back),
+  15.3 %, 35.7 C. big-sim 0.6 % slower, the same energy and regen.
+- **Checks:** VCU native (531, and 57 on each hub env), `test_regen_rwd`, `test_driverless`;
+  `regen_blend_test` (autonomy, 134); kmslap `test_regen.py` (the rear's share, the VCU's bounds, the
+  pack charging); gen_tool (the DBC hashes: 0x13 and 0xCE's comments). big-sim rwd_emrax `--fast
+  --check`: autocross 31.22 s, trackdrive 822.36 s (821.28 before), ebs-test, all PASS; faults
+  remote-stop and stack-silent PASS; `sim/determinism.sh` on autocross deterministic.
+- Left: the Cascadia's EEPROM regen settings and 0x202 on the bench; brake pressure sensors in
+  place of the BSE's travel for the pedal's balance (regen.md, "To settle before the car").
