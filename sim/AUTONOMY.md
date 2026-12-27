@@ -1428,6 +1428,60 @@ What the VCU still decided, and where it went:
   (`bms_cell_temps`) carries 0.5 C, and the endurance score reads that. The plant's `pack_temp` (the
   replay's temperature series) is 0x6B2's Average_Temperature, so it moves in whole degrees too.
 
+### 2026-12-27: the driverless car regenerates, regen first; the 4WD finishes endurance (#557)
+
+- **Design as built:** `firmware/vcu/docs/regen.md`, "Driverless". The stack asks each hub motor for
+  its regen on `dv_regen_command` (0x13, new; each axle the hydraulic bias's share), the VCU bounds it
+  (`Drivetrain::command_regen`: the 5-8 km/h fade, each motor's curve, the BMS's CCL and pack voltage,
+  the 585-595 V fade, slip, the rear no more than the bias's share) and reports what it gave on
+  `vcu_motor_torque_commands`; the stack's brake pressure is the rest (`regen_blend.hpp`). Never in
+  Emergency or the hold, never once the stack aborts: the EBS, remote stop and abort stay hydraulic.
+- **The rules (FSAE 2027, `FSAE_Rules_2027_V1.pdf`, and the DV supplement):**
+  - Regen is allowed in DV and in endurance. The DV supplement says nothing of regen; its DA.1.1.2
+    applies the main rules. DT.3.1: "the Tractive System is not a Brake System", and DT.3.2.1 a: the
+    EBS passive and mechanical, so regen is never the DSB or the EBS. EV.3.3.3: none from 0 to 5 km/h.
+    EV.3.3.2: 600 V between any two points (a full pack, 604.8 V open circuit, takes none). T.3.2.4's
+    regen travel is the pedal's, for the driver.
+  - The Energy Meter (EV.3.2.6) integrates its measured voltage times its measured current: signed, so
+    net. EV.3.4.1's violations are EV.3.3.1's 80 kW and EV.3.3.2's 600 V; the scorer reads 80 kW as power
+    out (regen peaked at 39 kW in either way).
+  - Efficiency (D.13.4.2): "full credit is given for energy recovered through regenerative braking":
+    the energy used is the net. The scorer's energy was the signed integral already; each lap's regen and
+    the peak regen power are now reported beside it.
+- **Endurance with regen** (`big-sim --private --fast --mission endurance --check`, once each):
+
+  | | ng_4wd_dti | rwd_emrax |
+  |---|--:|--:|
+  | laps | **19 of 19, finished** (PASS), 1521.76 s | 16, DNF (pack flat, as #538) |
+  | energy, net / lap | 0.412, 0.331, 0.262, then 0.230-0.238 kWh | 0.397-0.422 kWh |
+  | regen / lap | 0.003, 0.075, 0.146, then 0.175-0.183 kWh | 0 |
+  | net, recovered | 4.743 kWh net, 3.070 kWh recovered (21.1 kWh / 100 km) | 6.384 kWh, 0 (33.8) |
+  | SOC at the end | 30.0 % | 5.0 % |
+  | the hottest cell | 43.0 C (limit 45) | 39.0 C |
+  | peak power out / in | 79.2 kW / 39.0 kW, 0 violations | 79.8 kW / 0 |
+
+  The 4WD now finishes with 30 % left and under efficiency's ceiling (30.8 kWh / 100 km), where without
+  regen it ran flat after 15 laps. Regen is nearly nothing for the first lap and a half: the full pack
+  is over 585 V, so EV.3.3.2's fade holds it off until the pack drops. The cost is heat: charging adds
+  I^2 R, and the hottest cell reaches 43.0 C, 2 C under the limit (39 C without regen, in 15 laps). The
+  lap times are as without regen (79.5-80.3 s flying). rwd_emrax is unchanged: its Cascadia never
+  regenerates (the firmware's decision, `regen.md`), so the stack sends no regen there.
+- **kmslap's prediction** (`kmslap endurance-trackdrive -d CAR`, now regen first by default:
+  `RegenPolicy(blend="first")`): ng_4wd_dti 19 laps, finished, 4.346 kWh net (0.213 a lap steady),
+  2.814 kWh recovered, SOC 36.5 %, 38.5 C (the lumped pack); rwd_emrax 16 laps, 6.40 kWh, no regen, flat
+  at 5 %. big-sim's 4WD uses 9 % more net and recovers 9 % more: the same gap as #538's 10 % without
+  regen, which #569 put down to the chain the stack drives through braking more often (more braking to
+  recover, and more to make up). Its hottest cell is 4.5 C over kmslap's lumped pack: the BMS sim's cell
+  spread on a pack now working both ways.
+- **Checks:** `test/4wd_dti/test_dv_regen` (both 4WD envs) and `test_driverless`; `regen_blend_test`;
+  `endurance_score_test`; kmslap `tests/test_regen.py`; `bms_sim_check.py` (charging). big-sim `--fast
+  --check`: autocross 30.70 s, skidpad 5.77 s, ebs-test, trackdrive 806.54 s, all PASS; faults
+  remote-stop, off-course, stack-silent PASS; `sim/determinism.sh --private --mission autocross --check`
+  deterministic.
+- Left: the motors' and inverters' temperatures and derating (regen adds to both); the DSB's 50 ms lag
+  against regen dropping out at 8 km/h (the stack's pressure follows one frame later); a hub motor's own
+  DTI DC brake current isn't modelled in the plant (the VCU sets it, the plant ignores it).
+
 ### 2026-12-27: endurance paced: an energy-budgeted plan, the stack's pacer, both cars finish (#575)
 
 - Design as built: Endurance, above ("The pacing"). With #557's regen merged (the hub car regenerates
