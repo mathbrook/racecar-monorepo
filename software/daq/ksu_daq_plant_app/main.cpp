@@ -30,6 +30,7 @@
 #include "ksu_daq/sim/dv_fault.hpp"
 #include "ksu_daq/sim/dv_hardware.hpp"
 #include "ksu_daq/sim/dv_score.hpp"
+#include "ksu_daq/sim/endurance_score.hpp"
 #include "ksu_daq/sim/gamepad.hpp"
 #include "ksu_daq/sim/pack_feed.hpp"
 #include "ksu_daq/sim/plan_follower.hpp"
@@ -139,6 +140,7 @@ struct Options {
   double stop_at = -1;  // press Stop this long into the run (< 0: never)
   bool check = false;   // score the run, passing or failing
   int mission_laps = 10;  // trackdrive's laps, scored with --check
+  bool endurance = false;  // trackdrive as endurance: the energy and the pack scored too (#538)
   bool smoke = false;   // stop once the VCU goes Ready, then Driving
   // With --mission: the cone sensors (sim/AUTONOMY.md step 3), their numbers and where they publish
   std::string sensors = std::string(KSU_DAQ_SHARE_DIR) + "/sensors/cone_sensors.toml";
@@ -187,6 +189,9 @@ void usage(const char* program, std::ostream& out) {
       << "                            the stop, Finished), stop when it's over, exit 0 if it passed.\n"
       << "                            trackdrive: on a closed track (ac18), --mission-laps laps\n"
       << "      --mission-laps N      trackdrive's laps (default 10)\n"
+      << "      --endurance           with --mission trackdrive --check: an endurance run (#538), the energy\n"
+      << "                            (the pack's V x I), the Energy Meter's violations (EV.3.4.1) and the\n"
+      << "                            BMS's SOC, cell temperatures and voltages scored too\n"
       << "      --smoke               with --mission: stop once the VCU's Driverless System Status goes\n"
       << "                            Ready, then Driving: exit 0 if it did within 20 s\n"
       << "      --sensors FILE        with --mission: the cone sensors' numbers (default sensors/cone_sensors.toml)\n"
@@ -236,7 +241,7 @@ bool parse(const char* text, T& out) {
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
             Host, LapsOpt, MissionLaps, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, RunOpt, ConnectOpt, ListenOpt, NoScoutOpt,
-            FaultOpt, StackPid, StateNoise, TireScale, ClockOpt, ClockTimeout, TruthPose };
+            FaultOpt, StackPid, StateNoise, TireScale, ClockOpt, ClockTimeout, EnduranceOpt, TruthPose };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
   static const option options[] = {
@@ -260,6 +265,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"port", required_argument, nullptr, 'p'},
     {"laps", required_argument, nullptr, LapsOpt},
     {"mission-laps", required_argument, nullptr, MissionLaps},
+    {"endurance", no_argument, nullptr, EnduranceOpt},
     {"lap-window", required_argument, nullptr, LapWindow},
     {"record", required_argument, nullptr, Record},
     {"mission", required_argument, nullptr, MissionOpt},
@@ -313,6 +319,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case Host: o.host = optarg; break;
       case LapsOpt: ok = parse(optarg, o.laps) && o.laps > 0; break;
       case MissionLaps: ok = parse(optarg, o.mission_laps) && o.mission_laps > 0; break;
+      case EnduranceOpt: o.endurance = true; break;
       case LapWindow: {
         const std::string_view w(optarg);
         const auto colon = w.find(':');
@@ -401,6 +408,11 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     exit_code = 2;
     return std::nullopt;
   }
+  if (o.endurance && (!o.check || !o.mission || *o.mission != dv::Mission::kTrackdrive)) {
+    std::cerr << argv[0] << ": --endurance needs --mission trackdrive --check\n";
+    exit_code = 2;
+    return std::nullopt;
+  }
   if ((o.fault || o.perception_fault) &&
       (!o.mission || o.check || o.smoke ||
        (o.fault && o.fault->kind == dv::FaultKind::kStackSilent && o.stack_pid == 0))) {
@@ -455,6 +467,8 @@ struct Signals {
   int torque_cmd, steer, brake_torque, drs;
   // The hub motors' (the plant has them for every vehicle; a variant without ignores them)
   int hub_cmd[4], hub_torque[4], hub_ratio;
+  // Where the energy goes: the hub motors' and the drivetrain's power, and the drag force
+  int hub_power, drive_power, drag;
 
   explicit Signals(const PlantModel& m) {
     const auto need = [](int i, const char* name) {
@@ -481,6 +495,9 @@ struct Signals {
       hub_torque[w] = need(m.output_index(std::string("hub_torque_") + wheels[w]), "hub_torque");
     }
     hub_ratio = need(m.param_index("hub_ratio"), "hub_ratio");
+    hub_power = need(m.output_index("hub_power"), "hub_power");
+    drive_power = need(m.output_index("drive_power"), "drive_power");
+    drag = need(m.output_index("drag"), "drag");
     ax = need(m.output_index("ax"), "ax");
     ay = need(m.output_index("ay"), "ay");
     motor_torque = need(m.output_index("motor_torque"), "motor_torque");
@@ -546,6 +563,9 @@ class CanOut {
       return static_cast<int32_t>(std::lround(std::clamp(rpm * kDtiPolePairs, -2.0e9, 2.0e9)));
     };
     const auto dc = [&](int w) { return y[s.bus_i] * (total > 1 ? power[w] / total : 0.25); };
+    // The AC current (A peak) for the torque each hub makes, the inverse of the command's
+    // (kDtiKt: N m per A rms), which the VCU reads back as the motor's torque (DtiHv500::on_frame)
+    const auto ac = [&](int w) { return y[s.hub_torque[w]] * std::sqrt(2.0) / kDtiKt; };
     const auto volts = static_cast<int16_t>(std::lround(x[s.bus_v]));
 #define KSU_DTI_FEEDBACK(w, pos)                \
   {                                             \
@@ -554,6 +574,7 @@ class CanOut {
     e.Actual_InputVoltage = volts;              \
     ::send(inv_, e);                            \
     ksu::can::inv_##pos##_ac_dc_current c;      \
+    c.Actual_ACCurrent = ac(w);                 \
     c.Actual_DCCurrent = dc(w);                 \
     ::send(inv_, c);                            \
   }
@@ -914,6 +935,27 @@ int main(int argc, char** argv) {
     });
     start_reader(*dv_status_reader);
   }
+  // --endurance (#538): the energy and the pack scored beside the laps. The cells must stay below
+  // the lower of the datasheet's continuous discharge maximum and 60 C (EV.8.5.2: the lower of the
+  // datasheet's and 60 C; the continuous figure, the conservative reading of a datasheet that gives
+  // an intermittent one too) and above its minimum voltage (EV.8.4.2); 80 kW (EV.3.3.1)
+  std::optional<ksu_daq::sim::EnduranceScore> endurance;
+  ksu_daq::sim::BmsWatch bms_watch;
+  if (o.endurance) {
+    ksu_daq::sim::EnduranceLimits limits;
+    if (const auto* p = params->find("pack", "temp_max_discharge_continuous_c")) {
+      limits.cell_temp_max_c = std::min(60.0, p->value);
+    } else {
+      limits.cell_temp_max_c = 60;
+    }
+    if (const auto* p = params->find("pack", "v_cell_min")) {
+      limits.cell_v_min = p->value;
+    }
+    endurance.emplace(limits);
+    spdlog::info("endurance: {} laps of {} ({:.1f} km); the cells under {:.1f} C and over {:.2f} V, {:.0f} kW",
+                 o.mission_laps, track->name, o.mission_laps * score->lap_length() / 1e3, limits.cell_temp_max_c,
+                 limits.cell_v_min, limits.power_max_w / 1e3);
+  }
   // The pack is the BMS sim's: its voltage, charge and temperature as the Orion reports them on
   // the DAQ bus, in place of the plant's own pack until the BMS is heard
   ksu_daq::sim::PackFeed pack_feed;
@@ -925,8 +967,18 @@ int main(int argc, char** argv) {
       pack_feed.on_voltage(m.Pack_Inst_Voltage);
     } else if (ksu::can::MSGID_0X6B2 m2; f.id == m2.kId && m2.decode(f.data.data(), f.len)) {
       pack_feed.on_temp(m2.Average_Temperature);
+      bms_watch.on_low_cell_v(m2.Low_Cell_Voltage);
     } else if (ksu::can::MSGID_0X6B3 m3; f.id == m3.kId && m3.decode(f.data.data(), f.len)) {
       pack_feed.on_soc(m3.Pack_SOC / 100.0);
+      bms_watch.on_soc(m3.Pack_SOC / 100.0);
+    } else if (ksu::can::bms_cell_temps m6; f.id == m6.kId && m6.decode(f.data.data(), f.len)) {
+      // Every sensor's, 0.5 C; 0xFF (87.5 C decoded) is no sensor
+      for (const double c : {m6.bms_cell_temp_a, m6.bms_cell_temp_b, m6.bms_cell_temp_c, m6.bms_cell_temp_d,
+                             m6.bms_cell_temp_e, m6.bms_cell_temp_f, m6.bms_cell_temp_g}) {
+        if (c < 87.25) {
+          bms_watch.on_cell_temp(c);
+        }
+      }
     }
   });
   start_reader(pack_reader);
@@ -1521,6 +1573,10 @@ int main(int argc, char** argv) {
 
     const auto& x = plant->state();
     const auto& y = plant->outputs();
+    if (endurance) {
+      // The Energy Meter: the pack's terminal voltage (the BMS's) times the current the inverters draw
+      endurance->step(double(tick) * 1e-3, x[size_t(s->bus_v)], y[size_t(s->bus_i)], double(kTickNs) * 1e-9);
+    }
     if (tick % 10 == 0) {
       can_out.send(*plant, *s, *track, cm.out());
       for (const size_t c : track->cones_touching(x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], 1.4, 0.7)) {
@@ -1551,9 +1607,22 @@ int main(int argc, char** argv) {
           const int laps_before = score->laps_done();
           score->step(double(tick) * 1e-3, x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], x[size_t(s->vx)],
                       status);
+          if (endurance) {
+            const auto seen = bms_watch.take();
+            endurance->observe_bms(seen.soc, seen.hottest_c, seen.lowest_v, double(tick) * 1e-3);
+          }
           if (score->laps_done() > laps_before) {
-            spdlog::info("t {:.2f} s: lap {} of {}, {} cones", double(tick) * 1e-3, score->laps_done(), score->laps(),
-                         cones_hit.size());
+            if (endurance) {
+              endurance->lap(double(tick) * 1e-3);
+              const auto e = endurance->result();
+              spdlog::info("t {:.2f} s: lap {} of {}, {} cones; {:.3f} kWh this lap, SOC {}, the hottest cell yet {}",
+                           double(tick) * 1e-3, score->laps_done(), score->laps(), cones_hit.size(),
+                           e.lap_energy_kwh.back(), e.soc_end ? fmt::format("{:.1f} %", 100 * *e.soc_end) : "-",
+                           e.cell_temp_peak_c ? fmt::format("{:.1f} C", *e.cell_temp_peak_c) : "-");
+            } else {
+              spdlog::info("t {:.2f} s: lap {} of {}, {} cones", double(tick) * 1e-3, score->laps_done(), score->laps(),
+                           cones_hit.size());
+            }
           }
           finished = o.check && score->done();
         }
@@ -1603,6 +1672,11 @@ int main(int argc, char** argv) {
         {"omega", {x[size_t(s->omega[0])], x[size_t(s->omega[1])], x[size_t(s->omega[2])], x[size_t(s->omega[3])]}},
         {"kappa", {x[size_t(s->kappa[0])], x[size_t(s->kappa[1])], x[size_t(s->kappa[2])], x[size_t(s->kappa[3])]}},
         {"fz", {y[size_t(s->fz[0])], y[size_t(s->fz[1])], y[size_t(s->fz[2])], y[size_t(s->fz[3])]}},
+        // The hub motors' torque (motor side, N m, after the inverters' lag) and the powers (W)
+        {"hub_torque", {y[size_t(s->hub_torque[0])], y[size_t(s->hub_torque[1])], y[size_t(s->hub_torque[2])],
+                        y[size_t(s->hub_torque[3])]}},
+        {"hub_power", y[size_t(s->hub_power)]}, {"drive_power", y[size_t(s->drive_power)]},
+        {"drag", y[size_t(s->drag)]},
         {"vcu_frames", vcu_frames.load()}, {"cones_this_lap", cones_hit.size()}};
       // The pedals as the car got them (through the VCU when it drives one), and its state
       st["pedals"] = {{"throttle", throttle}, {"brake", brake}};
@@ -1765,13 +1839,40 @@ int main(int argc, char** argv) {
       const auto& cone = track->cones[c];
       spdlog::info("cone {} down or out: {} {} at ({:.2f}, {:.2f})", c, cone.color, cone.role, cone.x, cone.y);
     }
-    for (const auto& f : r.failures) {
+    auto failures_all = r.failures;
+    if (endurance) {
+      // The endurance's own lines (#538): the energy, the pack, the Energy Meter, the corrected time
+      // (D.12.13.1: 2 s a cone; EV.3.5.2: 60 s a violation), and efficiency's ceiling (D.13.4.5)
+      const auto e = endurance->result();
+      const double km = r.laps_done * score->lap_length() / 1e3;
+      const auto pct = [](const std::optional<double>& v) { return v ? fmt::format("{:.1f} %", 100 * *v) : "-"; };
+      const auto num = [](const std::optional<double>& v, int digits) {
+        return v ? fmt::format("{:.{}f}", *v, digits) : std::string("-");
+      };
+      spdlog::info("endurance: {:.2f} km, {:.3f} kWh from the pack ({:.3f} kWh regen), {:.1f} kWh / 100 km (efficiency's "
+                   "ceiling {:.1f}, D.13.4.5), SOC {} to {}",
+                   km, e.energy_kwh, e.regen_kwh, km > 0 ? 100 * e.energy_kwh / km : 0.0,
+                   ksu_daq::sim::EnduranceScore::kEfficiencyMaxKwhPer100Km, pct(e.soc_start), pct(e.soc_end));
+      spdlog::info("endurance: the hottest cell {} C (at {} s; {} C at the start, the limit {:.1f} C), the lowest cell "
+                   "{} V (the limit {:.2f} V), peak power {:.1f} kW, {} Energy Meter violations (EV.3.4.1)",
+                   num(e.cell_temp_peak_c, 1), num(e.cell_temp_peak_at_s, 0),
+                   num(e.cell_temp_start_c, 1), endurance->limits().cell_temp_max_c, num(e.cell_v_min, 3),
+                   endurance->limits().cell_v_min, e.peak_power_kw, e.power_violations);
+      spdlog::info("endurance: each lap's energy, kWh: {:.3f}", fmt::join(e.lap_energy_kwh, ", "));
+      if (r.run_time_s) {
+        spdlog::info("endurance: corrected time {:.2f} s (D.12.13.1: the time, 2 s a cone; 60 s a violation, EV.3.5.2)",
+                     *r.run_time_s + 2.0 * double(r.cones.size()) +
+                         ksu_daq::sim::EnduranceScore::kViolationPenaltyS * e.power_violations);
+      }
+      failures_all.insert(failures_all.end(), e.failures.begin(), e.failures.end());
+    }
+    for (const auto& f : failures_all) {
       spdlog::error("FAIL: {}", f);
     }
-    if (r.passed()) {
-      spdlog::info("PASS: {}", dv::mission_name(*o.mission));
+    if (failures_all.empty()) {
+      spdlog::info("PASS: {}", endurance ? "endurance" : dv::mission_name(*o.mission));
     }
-    return r.passed() ? 0 : 1;
+    return failures_all.empty() ? 0 : 1;
   }
   if (o.laps == 0) {
     return 0;

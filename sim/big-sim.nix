@@ -8,6 +8,7 @@
 #   nix run .#big-sim -- --private --mission skidpad --check   # a driverless run, scored
 #   nix run .#big-sim -- --private --mission acceleration --smoke  # Ready, then Driving (CI)
 #   nix run .#big-sim -- --private --fast --mission skidpad --check   # the same, on the sim's clock
+#   nix run .#big-sim -- --private --fast --mission endurance --check  # ~22 km, energy and pack scored
 #
 # The plant (kmslap's double-track model) is the driver and the motor: its pedals go to the
 # VCU on vcan_sim, the VCU's torque command comes back on vcan_inv. The BMS sim is the
@@ -48,7 +49,7 @@ writeShellApplication {
       --for SEC      stop after SEC seconds (of the wall clock)
       --laps N       autodrive N laps, then stop: exit 0 if they were clean (the VCU ready
                      to drive and staying so, no cones, every lap inside --lap-window). With
-                     --mission trackdrive: its laps (default 10)
+                     --mission trackdrive: its laps (default 10); endurance: its laps (default 19)
       --lap-window MIN:MAX  the lap times --laps accepts, s
       --mission NAME a driverless run, nobody driving: the DSMS on and NAME on the mission
                      switch (inspection, ebs-test, acceleration, skidpad, autocross,
@@ -56,7 +57,10 @@ writeShellApplication {
                      docs/driverless.md). A gamepad is then only the remote stop: button 0
                      Go, button 2 Stop. The stack drives the mission's track: dv_acceleration
                      (and for inspection), dv_ebs_test, dv_skidpad, dv_autocross_1, ac18
-                     (trackdrive, 10 laps, on plans/ac18_trackdrive_VEHICLE: kmslap export-trackdrive)
+                     (trackdrive, 10 laps, on plans/ac18_trackdrive_VEHICLE: kmslap export-trackdrive).
+                     endurance: trackdrive on the switch for about 22 km (19 laps of ac18), the
+                     pack starting full; with --check the energy, the Energy Meter's 80 kW and
+                     the BMS's SOC and cells scored too (sim/AUTONOMY.md, "Endurance")
       --track NAME   another track for the mission (dv_autocross_2, dv_autocross_3, ac18)
       --courses DIR  look for the track and its plan in DIR/tracks and DIR/plans (kmslap export-dv --out DIR)
                      instead of the ones built in, for --track names not in the repo (sim/sweep.py)
@@ -166,8 +170,8 @@ writeShellApplication {
       echo "--fast is the sim's own clock: not with --gamepad" >&2
       exit 1
     fi
-    if (( laps )) && [[ -n $pad || ( -n $mission && $mission != trackdrive ) || -n $lap_window && -n $mission ]]; then
-      echo "--laps is for autodrive or --mission trackdrive (its laps), not with --gamepad or another mission" >&2
+    if (( laps )) && [[ -n $pad || ( -n $mission && $mission != trackdrive && $mission != endurance ) || -n $lap_window && -n $mission ]]; then
+      echo "--laps is for autodrive or --mission trackdrive or endurance (its laps), not with --gamepad or another mission" >&2
       exit 1
     fi
     if (( ''${#dv_args[@]} + ''${#raw_pose[@]} + sensor_noise + map )) && [[ -z $mission ]]; then
@@ -210,11 +214,24 @@ writeShellApplication {
     # Each mission's track, and its lap plan for the stack's driver (kmslap export-dv; trackdrive's
     # kmslap export-trackdrive: ac18's centreline as a loop at the DV plans' limits, not autodrive's
     # racing line, which spun the stack's car every lap, #537)
+    # Endurance (#538) is trackdrive on the mission switch (the rules have no driverless endurance
+    # mission) for about 22 km (D.12.2.1: 19 laps of ac18, 22.4 km), with the energy and the pack
+    # scored, starting full (D.13.2.2). No driver change: there is no driver (sim/AUTONOMY.md)
     stack_laps=1
-    if [[ $mission == trackdrive ]]; then
+    vcu_mission=$mission
+    bms_args=()
+    if [[ $mission == trackdrive || $mission == endurance ]]; then
       stack_laps=''${laps:-0}
-      (( stack_laps )) || stack_laps=10
+      if (( ! stack_laps )); then
+        if [[ $mission == endurance ]]; then stack_laps=19; else stack_laps=10; fi
+      fi
       laps=0  # the stack's laps and the scorer's, not autodrive's
+    fi
+    if [[ $mission == endurance ]]; then
+      vcu_mission=trackdrive
+      # Scored with --check (the plant's --endurance); without it, the laps only
+      [[ " ''${dv_args[*]} " != *" --check "* ]] || dv_args+=(--endurance)
+      bms_args=(--soc 1.0)
     fi
     if [[ -n $mission && -z $track ]]; then
       case "$mission" in
@@ -223,12 +240,12 @@ writeShellApplication {
         ebs-test) track=dv_ebs_test ;;
         skidpad) track=dv_skidpad ;;
         autocross) track=dv_autocross_1 ;;
-        trackdrive) track=ac18 ;;
-        *) echo "--mission: inspection, ebs-test, acceleration, skidpad, autocross or trackdrive" >&2; exit 1 ;;
+        trackdrive|endurance) track=ac18 ;;
+        *) echo "--mission: inspection, ebs-test, acceleration, skidpad, autocross, trackdrive or endurance" >&2; exit 1 ;;
       esac
     fi
     plan_name=$track
-    if [[ $mission == trackdrive ]]; then
+    if [[ $vcu_mission == trackdrive ]]; then
       plan_name=''${track}_trackdrive
       dv_args+=(--mission-laps "$stack_laps")
     fi
@@ -345,7 +362,7 @@ writeShellApplication {
     fi
     if [[ -n $mission ]]; then
       (( fast )) || plant_args+=("''${transport_plant[@]}")
-      plant_args+=(--mission "$mission" --track "$tracks_dir/$track.json" "''${dv_args[@]}")
+      plant_args+=(--mission "$vcu_mission" --track "$tracks_dir/$track.json" "''${dv_args[@]}")
       if [[ $sensors == rendered-lidar ]]; then
         # None of the plant's synthetic cone sensors: the cones are the detector's. The plant
         # sends its true pose instead, for Gazebo
@@ -379,7 +396,7 @@ writeShellApplication {
     rm -f "$dir/recordings/control_summary.txt" "$dir/recordings/gz.log" "$dir/recordings/lidar.log"
     trap 'pkill -P $$ 2>/dev/null || true; for _ in $(seq 20); do pgrep -P $$ >/dev/null || break; sleep 0.1; done; if [[ -s $dir/recordings/control_summary.txt ]]; then sed "s/^/[control summary] /" "$dir/recordings/control_summary.txt" >&2; fi; grep -hsE "scans rendered|scans, wall|  mean " "$dir/recordings/gz.log" "$dir/recordings/lidar.log" | sed "s/^/[rendered lidar] /" >&2 || true' EXIT
     run vcu "''${vcu_clock[@]}" ${vcu-sil}/bin/vcu-sil --driver vcan_sim "''${vcu_args[@]}"
-    run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu "''${bms_clock[@]}"
+    run bms ${ksu_daq}/bin/ksu_daq_bms_sim -c vcan_acc -c vcan_daq --current-from vcan_inv --acu "''${bms_args[@]}" "''${bms_clock[@]}"
     run logger ${ksu_daq}/bin/ksu_daq -c vcan_daq -r "$dir/recordings" -s 0 "''${logger_clock[@]}"
     run control ${ksu_daq}/bin/ksu_daq_control -c vcan_daq -s 0 --summary "$dir/recordings/control_summary.txt" "''${controller[@]}" "''${control_clock[@]}" "''${control_yaw[@]}"
     # Driverless: the autonomy stack's driver, on the DAQ bus as on the car

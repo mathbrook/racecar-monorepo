@@ -66,6 +66,9 @@ jobs:
           # Trackdrive on ac18, two of its ten laps (166 s of sim time, 35 s on a laptop; the ten on a
           # laptop): the lap over the line, the stop past it, the supervisor's line check
           ./result/bin/big-sim --fast --mission trackdrive --laps 2 --check
+          # Endurance (#538), two of its 19 laps: the energy, the Energy Meter's 80 kW and the BMS's
+          # SOC, cells and temperatures scored beside the laps (the whole 22 km on a laptop)
+          ./result/bin/big-sim --fast --mission endurance --laps 2 --check
           for fault in remote-stop stack-silent; do
             ./result/bin/big-sim --fast --mission acceleration --fault "$fault"
           done

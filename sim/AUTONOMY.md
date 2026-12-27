@@ -22,7 +22,7 @@ the sim's clock (`--fast`, The clock below): each scored, in seconds. CI runs:
 - smoke tests that take seconds: the stack starts, a message round-trips through Zenoh
   into an MCAP and back out through replay, and the sim reaches Ready, then Driving;
 - the missions, `big-sim --fast --mission NAME --check` (acceleration, skidpad, autocross, the
-  EBS test, inspection, autocross on the stack's own map, two laps of trackdrive) and three faults to Emergency
+  EBS test, inspection, autocross on the stack's own map, two laps of trackdrive, two of endurance) and three faults to Emergency
   (`remote-stop`, `stack-silent`, and `off-course` on autocross: the stack's own abort), and one of them run twice to show it's the same run
   (`sim/determinism.sh`). In `_sim.yml`; real time stays on the laptop.
 
@@ -644,6 +644,57 @@ sequenceDiagram
   ticks, so which tick a request arrives on can differ run to run (as the perception faults). The
   runs with it are not in `sim/determinism.sh`.
 
+## Endurance (#538)
+
+`big-sim --fast --mission endurance --check`: the stack drives trackdrive's plan (ac18's smoothed
+centreline at the conservative DV limits, `kmslap export-trackdrive`) for about 22 km, and the run is
+scored for the energy and the pack as well as the laps. The rules have no driverless endurance (the DV
+supplement's dynamic events are acceleration, skidpad, autocross and, later, trackdrive), so this is
+FSAE 2027's D.12 and D.13 on the driverless car:
+
+- **The distance (D.12.2.1):** about 22 km: 19 laps of ac18 (1177 m), 22.4 km. ac18 is an endurance
+  course, not a DV one (its tightest turn, smoothed, is 4.2 m, short of DD.4.4.1's 4.5). The plan's
+  average, about 53 km/h, is inside D.12.2.2's 48-57.
+- **The mission switch:** trackdrive. The VCU knows nothing of endurance: same mission, more laps, the
+  stack stopping itself 15 m past the line after the last.
+- **The driver change (D.12.1.3, D.12.8): ignored.** There is no driver to change, and nothing a team
+  could do in it (D.12.7.2) applies. The run is one stint with no 3 minute stop. That is the harder
+  case for the pack (no rest to cool in; kmslap's driver-change stop cools it) and changes no time:
+  the driver change lap is deleted from the time anyway (D.12.8.3).
+- **The pack:** the BMS sim's (every cell's SOC and temperature, I^2 R heating against a lumped
+  cooling to 25 C ambient, with cell-to-cell spread in capacity, resistance and cooling), starting
+  full (D.13.2.2) at 25 C. The plant reads what the BMS says on CAN, as the car would: the SOC (0x6B3,
+  0.5 %), every cell sensor (`bms_cell_temps`, 0.5 C) and the lowest cell (0x6B2).
+- **Scored** (`software/daq` `ksu_daq/sim/endurance_score.hpp`, beside `dv_score.hpp`'s laps, time,
+  cones and stop): the energy as the Energy Meter integrates it (EV.3.2.6: the pack's voltage times its
+  current), net and each lap's; peak power and the Energy Meter's violations (EV.3.4.1: over 80 kW for
+  100 ms, or in the 500 ms average; 60 s each, EV.3.5.2); the corrected time (D.12.13.1: 2 s a cone);
+  energy per 100 km against efficiency's ceiling (D.13.4.5, 30.8 kWh / 100 km: over it, no efficiency
+  points; reported, not failed). It **fails** if a cell reaches the lower of its datasheet's continuous
+  discharge maximum and 60 C (EV.8.5.2; 45 C on the COSMX 95B0D0HD, whose intermittent figure is 70 C:
+  the conservative reading), a cell falls under its datasheet minimum (EV.8.4.2, 3.0 V), the pack
+  runs flat, or the car doesn't finish its laps (trackdrive's rules: a car standing short of them
+  ends the run).
+- **Not modelled:** the motors' and inverters' temperatures and derating (neither the plant nor the
+  VCU has them), and regen: the plant can (the hub cars' `regen_enabled`), but the stack asks the VCU
+  for torque of 0 or more and hydraulic brake pressure (`dv_torque_request` has no negative range), so
+  a driverless car brakes on its hydraulics alone. Both are gaps on the energy side, not the stack's.
+- **The prediction:** `kmslap endurance-trackdrive -d VEHICLE` drives the same plan in kmslap's
+  double-track model (`trackdrive_endurance`: the same line and speeds, one stint, the load split, no
+  regen, the lumped pack with no cell spread).
+
+```mermaid
+flowchart LR
+    stack["ksu_autonomy_driver<br/>trackdrive's plan, 19 laps"] -- "dv_drive_command<br/>(torque >= 0, brake bar)" --> vcu[VCU]
+    vcu -- "inverter commands" --> plant["ksu_daq_plant<br/>(the car)"]
+    plant -- "the inverters' DC current" --> bms["ksu_daq_bms_sim<br/>(every cell: SOC, heat)"]
+    bms -- "0x6B1 pack V, I<br/>0x6B2 lowest cell<br/>0x6B3 SOC<br/>bms_cell_temps" --> plant
+    plant --> dv["dv_score.hpp<br/>laps, time, cones, stop"]
+    plant -- "V x I each ms,<br/>each lap's end,<br/>the BMS's cells" --> en["endurance_score.hpp<br/>kWh, 80 kW, SOC,<br/>hottest cell, lowest cell"]
+    dv --> verdict["PASS: endurance,<br/>or FAIL and why"]
+    en --> verdict
+```
+
 ## Steps
 
 0. **A spike.** Check that Gazebo (gz Harmonic) runs from Nix. It isn't in nixpkgs;
@@ -1175,6 +1226,43 @@ the walk's ends.
 - Merged with #511's 3 s hold (DD.3.2.3): the abort during the hold opens the relay like any
   fault (test_driverless; big-sim `--fault off-course@SEC` in the hold).
 
+### 2026-12-26: endurance, about 22 km on trackdrive's plan, the energy and the pack scored (#538)
+
+- Design as built: Endurance, above. `big-sim --mission endurance` (trackdrive on the switch, 19 laps of
+  ac18, the pack full at 25 C); the plant's `--endurance` scores `endurance_score.hpp` beside `dv_score.hpp`;
+  CI runs two laps (165.8 s, 0.82 kWh, PASS). `kmslap endurance-trackdrive` predicts it on the same plan.
+- **Neither car finishes: both run the pack flat.** `big-sim --fast --mission endurance --check`, the
+  conservative plan, the load split, no regen:
+
+  | | ng_4wd_dti | rwd_emrax |
+  |---|--:|--:|
+  | laps (of 19) | 15, 17.7 km | 16, 18.9 km |
+  | lap times | 83.95, 81.05, then 79.3-80.4 s | 85.86, 82.92, then 81.2-82.1 s; the 16th 83.60 |
+  | energy, each lap | 0.413-0.422 kWh | 0.397-0.422 kWh (0.343 the 16th) |
+  | energy from the pack | 6.39 kWh (36.1 kWh / 100 km) | 6.38 kWh (33.8 kWh / 100 km) |
+  | SOC | 100 to 5.0 % | 100 to 5.0 % |
+  | the hottest cell | 39.0 C (limit 45) | 39.0 C |
+  | peak power, violations | 79.2 kW, 0 | 79.8 kW, 0 |
+  | the end | stood 572 m into lap 16, DNF | stood 249 m into lap 17, DNF |
+
+  Both fail for the energy, not the heat: at 5 % SOC the pack's open-circuit voltage is at the cells'
+  3.0 V floor, the plant's pack gives no more, the car stands in Driving and the scorer ends the run
+  (DD.2.1.3 b) with a cell at 2.789 V (EV.8.4.2: the BMS sim's weakest cell, whose spread the plant's
+  lumped pack limit doesn't see). Both also exceed efficiency's ceiling (30.8 kWh / 100 km, D.13.4.5).
+  No fade from heat: the laps get faster over the first five (the pack warming, its resistance falling)
+  and hold to 0.1 s until the pack is nearly flat. Nothing was tuned.
+- **kmslap's prediction** (`kmslap endurance-trackdrive`, the same line and speeds, the lumped pack):
+  ng_4wd_dti 17 laps (20.0 km), 0.381-0.383 kWh a lap, laps 79.9-81.6 s, 6.43 kWh, 35.9 C; rwd_emrax 16
+  laps (18.8 km), 0.398-0.424 kWh a lap, laps 81.0-85.6 s, 6.40 kWh, 37.7 C. Both run flat at 5.0 % too.
+  rwd_emrax agrees within 0.5 % a lap on energy and 0.1 s on lap time. ng_4wd_dti uses 10 % more a lap
+  in big-sim (0.42 against 0.38 kWh) at 0.6 s a lap faster: two laps fewer. Not root-caused; the
+  differences between the two are the stack (its own estimate, CAN, the stub steering, the VCU's torque
+  path and the DTI command model) against kmslap's follower on the truth. The hottest cell is 1-3 C over
+  kmslap's lumped pack: the BMS sim's cell spread (resistance 3.5 %, cooling 10 %) puts one cell above
+  the average.
+- Left: regen for a driverless car (the stack can't ask for negative torque) and the motors' and
+  inverters' temperatures, neither modelled (#557).
+
 ### 2026-12-26: the OS1 rendered in the loop, cones from its scans (#555)
 
 `big-sim --private --fast --mission autocross --map --check --sensors rendered-lidar` (ng_4wd_dti,
@@ -1269,3 +1357,31 @@ What the VCU still decided, and where it went:
   after asking for Finished is Emergency (stack silent): conservative, kept. Tests in
   `test_driverless`; the big sim's inspection, ebs-test, autocross and trackdrive `--check` and
   `sim/determinism.sh` unchanged.
+
+### 2026-12-26: the endurance replay's oddities, checked (#569)
+
+- **0x6B1 Pack_Current is filled and right.** Over the whole ng_4wd_dti run the logged frame follows the
+  plant's bus current (correlation 0.9991, both 12.309 Ah); it reads 0 only when nothing is drawn (37 % of
+  frames, 35 % for the plant). The replay's extractor never read 0x6B1. Every other BMS field the sim
+  sends checked the same way: the voltages, SOC (0.5 %), the cell voltages (0.1 mV) and temperatures.
+- **The hub torque was the demand, not a cap.** The VCU passes the stack's request through 1:1 (median
+  commanded / requested 1.000); the plan's 6 m/s^2 and, at the top, the 80 kW at the pack ask at most
+  ~13.4 N m a motor (kmslap's own follower on the same plan: 11.5). The extractor's ×0.492 ÷ √2 is
+  the plant's own scaling; its zeros while the pack gives power are the inverters' torque lag after a
+  command drops (the plant's `torque_tau`), which a torque rebuilt from the commands doesn't have.
+  Fixed: the plant now logs each hub's torque after the lag, the hub and drive power and the drag on
+  `/plant/state` (no more rebuilding), and fills the DTIs' `Actual_ACCurrent`, which was 0, so the VCU
+  read every hub motor's torque as 0 (its log and traction control's readback; traction control only
+  reads a rear-axle motor, which the hub car hasn't, so nothing drove differently).
+- **The 4WD's 10 % over kmslap a lap is not a unit or a cap.** Lap 1, ng_4wd_dti: pack 0.420 kWh in
+  big-sim against 0.393 in kmslap, at the same efficiency from the pack to the motors (both 1.066),
+  so 7 % more work at the motors (0.394 against 0.368 kWh): 0.014 more of it braking (0.223 against
+  0.209 kWh; the brakes on 53 % of the time at the wheels against 40 %), the rest drag and the tyres.
+  The stack brakes as kmslap's follower does (44 brake applications against 43, the brake asked for
+  40 % of the time, never with torque); the difference is the chain the stack drives through (its
+  estimate, CAN, the VCU, the DSB's 50 ms, the inverters' lag) at each change between driving and
+  braking. Not tuned. The fixes above don't change the energy.
+- **The hottest cell in whole degrees is the Orion's frame:** 0x6B2's High_Temperature is 8 bits at
+  1 C (the Orion DBC), and the BMS sim rounds to it as the Orion would. Our own cell frame
+  (`bms_cell_temps`) carries 0.5 C, and the endurance score reads that. The plant's `pack_temp` (the
+  replay's temperature series) is 0x6B2's Average_Temperature, so it moves in whole degrees too.

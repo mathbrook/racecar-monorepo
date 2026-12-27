@@ -76,8 +76,11 @@ def smoothed_line(track, step: float = 0.5):
     return best, best_offset
 
 
-def write_trackdrive(drivetrain: str, out: Path, grip: float | None = None) -> list[Path]:
-    """plans/ac18_trackdrive_<drivetrain>.{csv,json}: the closed DV plan on ac18's centreline."""
+def trackdrive_plan(drivetrain: str, grip: float | None = None) -> SimpleNamespace:
+    """The trackdrive plan, not written: the car, the smoothed line and its largest offset from the
+    centreline, the speeds, the limits, and the follower's settings (follower_kw: PathFollower's
+    keywords past the line, the speeds and the car). write_trackdrive writes it; the endurance
+    prediction (events/endurance.trackdrive_endurance) drives it."""
     from kmslap.driving.follower import PathFollower, peak_lateral_accel, power_limited_accel, steady_state_feedforward
     from kmslap.events import track as T
     car = variant(drivetrain)
@@ -93,8 +96,19 @@ def write_trackdrive(drivetrain: str, out: Path, grip: float | None = None) -> l
                          f"{R_MIN} m (the car's full lock is 3.1 m): not written")
     v = periodic_speed_profile(line, a_lat, a_long, brake)
     steer_ff, beta_ff, yaw_ff = steady_state_feedforward(car, line.k, v)
-    f = PathFollower(line, speed=v, car=car, lateral="lqr", steer_ff=steer_ff, beta_ff=beta_ff, yaw_ff=yaw_ff,
-                     **_hub_pedal(car), steer_preview=DV_STEER_PREVIEW, k_lateral=0.08, k_heading=1.0)
+    follower_kw = dict(lateral="lqr", steer_ff=steer_ff, beta_ff=beta_ff, yaw_ff=yaw_ff, **_hub_pedal(car),
+                       steer_preview=DV_STEER_PREVIEW, k_lateral=0.08, k_heading=1.0)
+    return SimpleNamespace(car=car, line=line, offset=offset, v=v, grip=grip, a_lat=a_lat, brake=brake,
+                           steer_ff=steer_ff, beta_ff=beta_ff, yaw_ff=yaw_ff, follower_kw=follower_kw)
+
+
+def write_trackdrive(drivetrain: str, out: Path, grip: float | None = None) -> list[Path]:
+    """plans/ac18_trackdrive_<drivetrain>.{csv,json}: the closed DV plan on ac18's centreline."""
+    from kmslap.driving.follower import PathFollower
+    p = trackdrive_plan(drivetrain, grip)
+    car, line, offset, v, grip, a_lat, brake = p.car, p.line, p.offset, p.v, p.grip, p.a_lat, p.brake
+    steer_ff, beta_ff, yaw_ff = p.steer_ff, p.beta_ff, p.yaw_ff
+    f = PathFollower(line, speed=v, car=car, **p.follower_kw)
     ds = np.diff(np.append(line.s, line.length))
     lap_time = float(np.sum(ds / np.maximum(v, 0.05)))
     info = {"grip": grip, "regen": False, "soc": 1.0, "lap_time_s": lap_time, "converged": True,

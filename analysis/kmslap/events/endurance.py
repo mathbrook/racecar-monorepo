@@ -8,6 +8,8 @@ temperature and capacity, driving style and drag matter most.
 
     accel endurance --out endurance.png
         # wing closed, wing set open by hand, DRS, lift-and-coast
+    kmslap endurance-trackdrive -d ng_4wd_dti
+        # big-sim's driverless endurance mission (#538), predicted: the trackdrive plan, ~22 km
 """
 import math
 from dataclasses import dataclass
@@ -38,13 +40,14 @@ def endurance(car: Car = None, *, laps: int = 18, margin: float = 0.8, coast_tim
               drs: DrsPolicy | None = None, regen=None, pack: Pack | str = "cosmx600v", path=None,
               speed=None, driver_change: bool = True, soc0: float = 1.0,
               pack_temp0: float | None = None, log_period: float = 0.02, label: str = "",
-              torque_mode: str = "load") -> EnduranceResult:
+              torque_mode: str = "load", follower_kw: dict | None = None) -> EnduranceResult:
     """Run the event: two stints of laps/2 from a standing start, the pack cooling
     to ambient between them for DRIVER_CHANGE_S.
 
     margin: drive at this fraction of the car's grip envelope (endurance pace).
     speed: target speed along the path instead of the envelope's (m/s per point).
     torque_mode: a hub motor car's torque controller mode (vcu/torque_control.MODES).
+    follower_kw: PathFollower's settings past its defaults (a DV plan's feedforward and gains).
     """
     car = car or Car()
     pack = Pack(PACKS[pack]) if isinstance(pack, str) else pack
@@ -60,9 +63,10 @@ def endurance(car: Car = None, *, laps: int = 18, margin: float = 0.8, coast_tim
             temp = pack.ambient_c + (temp - pack.ambient_c) * math.exp(-DRIVER_CHANGE_S / tau)
         follower = PathFollower(path, speed=speed, car=car, laps=stint_laps, coast_time=coast_time,
                                 brake_regen_fraction=regen.brake_fraction if regen else 0.0,
-                                pedal_regen_torque=regen.lift_torque if regen else 0.0)
+                                pedal_regen_torque=regen.lift_torque if regen else 0.0,
+                                **(follower_kw or {}))
         res = drive(follower, car, pack=pack, drs=drs, regen=regen, soc0=soc, pack_temp0=temp,
-                    psi0=float(path.heading[0]), t_max=stint_laps * 200.0, log_period=log_period,
+                    psi0=float(path.heading[0]), X0=float(path.x[0]), Y0=float(path.y[0]), t_max=stint_laps * 200.0, log_period=log_period,
                     torque_mode=torque_mode, progress=_what(car, label, n, len(stints), regen, drs))
         d = res.df.copy()
         d["stint"] = n
@@ -94,6 +98,43 @@ def endurance(car: Car = None, *, laps: int = 18, margin: float = 0.8, coast_tim
         "drs_open_fraction": float((df.drs > 0.5).mean()),
     }
     return EnduranceResult(df, summary, lap_times)
+
+
+ENDURANCE_M = 22_000.0       # D.12.2.1: approximately 22 km
+
+
+def trackdrive_endurance(drivetrain: str, laps: int | None = None, soc0: float = 1.0,
+                         log_period: float = 0.02) -> EnduranceResult:
+    """kmslap's prediction of big-sim's endurance mission (#538): the trackdrive plan (ac18's
+    smoothed centreline at the conservative DV plans' limits, export_trackdrive.trackdrive_plan)
+    driven by its follower for about 22 km, in one stint: a driverless car has no driver to change
+    (D.12.1.3, D.12.8), so no 3 minute stop and no cooling in it. The VCU's load split
+    (torque_mode "load", as big-sim's hub car without torque vectoring) and no regen (the stack asks
+    the VCU for torque >= 0 and hydraulic brake pressure: dv_drive_command has no regen).
+
+    summary gains: the plan, the distance, each lap's energy (kWh, net from the pack) and the lap
+    times' fade (the slowest flying lap less the fastest)."""
+    from kmslap.car.export_trackdrive import trackdrive_plan
+    p = trackdrive_plan(drivetrain)
+    laps = laps or max(1, round(ENDURANCE_M / p.line.length))
+    res = endurance(p.car, laps=laps, path=p.line, speed=p.v, driver_change=False, soc0=soc0,
+                    log_period=log_period, label=f"trackdrive endurance, {drivetrain}", torque_mode="load",
+                    follower_kw=p.follower_kw)
+    df = res.df
+    power = (df.bus_v * df.bus_i).to_numpy()
+    crossings = np.cumsum(res.lap_times)
+    edges = np.concatenate([[-np.inf], crossings])
+    t = df.t.to_numpy()
+    lap_kwh = [float(power[(t > a) & (t <= b)].sum() * log_period / 3.6e6) for a, b in zip(edges[:-1], edges[1:])]
+    flying = res.lap_times[1:]
+    res.summary.update({
+        "drivetrain": drivetrain, "laps_planned": laps, "lap_m": float(p.line.length),
+        "distance_km": float(len(res.lap_times) * p.line.length / 1e3),
+        "lap_times_s": [float(x) for x in res.lap_times], "lap_energy_kwh": lap_kwh,
+        "fade_s": float(max(flying) - min(flying)) if len(flying) > 1 else 0.0,
+        "plan_lap_s": float(np.sum(np.diff(np.append(p.line.s, p.line.length)) / np.maximum(p.v, 0.05))),
+    })
+    return res
 
 
 def _what(car, label, stint, stints, regen, drs) -> str:

@@ -91,6 +91,7 @@ class DvScore {
   void set_laps(int laps);
   int laps() const { return laps_; }
   int laps_done() const { return lap_; }
+  double lap_length() const { return length_; }  // a closed track's lap (m)
 
   // Every step of the run: the time since staging, the car's pose and speed, the VCU's status
   void step(double t, double x, double y, double psi, double speed, DvStatus status);

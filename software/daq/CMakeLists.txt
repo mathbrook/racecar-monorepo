@@ -94,7 +94,8 @@ target_compile_options(ksu_daq_plant_model PRIVATE -O2 -ffp-contract=off -fno-fa
 
 add_library(ksu_daq_sim STATIC ksu_daq_sim/src/plant_model.cpp ksu_daq_sim/src/track.cpp ksu_daq_sim/src/gamepad.cpp
   ksu_daq_sim/src/plan_follower.cpp ksu_daq_sim/src/dv_hardware.cpp ksu_daq_sim/src/dv_score.cpp
-  ksu_daq_sim/src/cone_sensor.cpp ksu_daq_sim/src/dv_fault.cpp ksu_daq_sim/src/state_sensors.cpp)
+  ksu_daq_sim/src/cone_sensor.cpp ksu_daq_sim/src/dv_fault.cpp ksu_daq_sim/src/state_sensors.cpp
+  ksu_daq_sim/src/endurance_score.cpp)
 find_package(tomlplusplus CONFIG REQUIRED)
 target_include_directories(ksu_daq_sim PUBLIC ksu_daq_sim/include)
 target_link_libraries(ksu_daq_sim PUBLIC ksu_daq_plant_model ksu_daq_models
@@ -195,6 +196,10 @@ if(BUILD_TESTING)
   add_executable(pack_feed_test tests/pack_feed_test.cpp)
   target_link_libraries(pack_feed_test PRIVATE ksu_daq_sim GTest::gtest_main)
   gtest_discover_tests(pack_feed_test)
+
+  add_executable(endurance_score_test tests/endurance_score_test.cpp)
+  target_link_libraries(endurance_score_test PRIVATE ksu_daq_sim GTest::gtest_main)
+  gtest_discover_tests(endurance_score_test)
 
   add_executable(cone_sensor_test tests/cone_sensor_test.cpp)
   target_link_libraries(cone_sensor_test PRIVATE ksu_daq_sim GTest::gtest_main)
