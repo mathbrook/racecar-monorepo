@@ -59,10 +59,11 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track
   --link PATH    the Orin's on-board link to the MCU (#582, firmware/vcu/docs/onboard-link.md): its
                  UART, here a Unix socket the SIL VCU listens on. The commands go there first and on
                  CAN too, the backup; the VCU's status comes back on it. Without it: CAN only
-  --can-mirror N with --link, every Nth command frame also on CAN (default 1, every one: the VCU's
-                 failover within its bound needs it; 0: none, no backup)
+  --can-mirror N with --link, 1 (default): every command frame also on CAN, the backup; 0: none
+                 (no backup). Nothing between: a mirror with gaps is no backup
   --link-fault KIND@SEC  the sim's link faults, SEC after the VCU first reports Driving: dead (the
-                 link), garbage (every packet's CRC broken), can-dead (the CAN mirror stops),
+                 link), garbage (every packet's CRC broken), frozen (its last packet, valid, over and
+                 over), can-dead (the CAN mirror stops),
                  both-dead (both: a silent stack, the EBS)
   --map          drive a track it hasn't been given: map the cones the sensors report, plan the
                  line as it goes, stop past the finish line it maps (autocross). --plan then
@@ -308,16 +309,17 @@ int main(int argc, char** argv) {
     raw_pose = args.has("raw-pose");
     link_path = args.get("link");
     can_mirror = int(args.get_number("can-mirror", 1));
-    if (can_mirror < 0) {
-      throw std::invalid_argument("--can-mirror is 0 or more");
+    if (can_mirror != 0 && can_mirror != 1) {
+      // Every Nth frame would leave gaps in the counter the VCU's backup needs whole
+      throw std::invalid_argument("--can-mirror is 1 (every frame, the backup) or 0 (none)");
     }
     if (const std::string f = args.get("link-fault"); !f.empty()) {
       const auto at = f.find('@');
       link_fault = f.substr(0, at);
       link_fault_at_s = at == std::string::npos ? 2.0 : std::stod(f.substr(at + 1));
-      if (link_fault != "dead" && link_fault != "garbage" && link_fault != "can-dead" &&
-          link_fault != "both-dead") {
-        throw std::invalid_argument("--link-fault: dead, garbage, can-dead or both-dead");
+      if (link_fault != "dead" && link_fault != "garbage" && link_fault != "frozen" &&
+          link_fault != "can-dead" && link_fault != "both-dead") {
+        throw std::invalid_argument("--link-fault: dead, garbage, frozen, can-dead or both-dead");
       }
       if (link_path.empty() && link_fault != "can-dead") {
         throw std::invalid_argument("--link-fault " + link_fault + " needs --link");
@@ -503,21 +505,17 @@ int main(int argc, char** argv) {
       return 1;
     }
     spdlog::info("the commands on the on-board link {} first, {} on {}", link_path,
-                 can_mirror == 0   ? "none"
-                 : can_mirror == 1 ? "each mirrored"
-                                   : "mirrored 1 in " + std::to_string(can_mirror),
-                 can_if);
+                 can_mirror == 0 ? "none mirrored" : "each mirrored", can_if);
   }
   bool can_dead = false;  // --link-fault can-dead, both-dead
   std::optional<double> driving_since;
   bool link_fault_in = false;
-  uint64_t command_frames = 0;
-  // A command frame out: on the link if there is one, and on CAN (every can_mirror-th with a link)
+  // A command frame out: on the link if there is one, and on CAN (every one, unless --can-mirror 0)
   const auto send_command = [&](uint32_t id, const uint8_t* data, uint8_t len) {
     if (link) {
       link->add(id, data, len);
     }
-    const bool mirror = !link || (can_mirror > 0 && command_frames % uint64_t(can_mirror) == 0);
+    const bool mirror = !link || can_mirror == 1;
     if (mirror && !can_dead) {
       sender.send(id, false, data, len);
     }
@@ -702,6 +700,8 @@ int main(int argc, char** argv) {
           link->set_fault(F::kDead);
         } else if (link_fault == "garbage") {
           link->set_fault(F::kGarbage);
+        } else if (link_fault == "frozen") {
+          link->set_fault(F::kFrozen);
         }
         can_dead = link_fault == "can-dead" || link_fault == "both-dead";
         spdlog::warn("t {:.2f} s: --link-fault {}: {}", t, link_fault,
@@ -923,7 +923,6 @@ int main(int argc, char** argv) {
       const uint8_t regen_len = regen_tx.encode(data_out);
       send_command(ksu::can::dv_regen_command::kId, data_out, regen_len);
     }
-    ++command_frames;
     if (link) {
       link->send();  // this period's commands, one packet
     }

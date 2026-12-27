@@ -9,19 +9,22 @@
 // link only carries them (protocols/can codec/ksu_link.hpp).
 //
 // Each command stream (one message ID) is taken from one source at a time:
-// - It starts on the on-board link. With no on-board link at all (a VCU built
-//   without one, the current car), it is on CAN from the first frame.
+// - A frame counts only if its receiver would take it: the right length, its
+//   CRC, no stray bits, and a counter newer than the last one admitted from
+//   either source. A frozen or replayed frame, a duplicate, or the other
+//   path's copy of a frame already admitted is dropped, and doesn't count as
+//   that source delivering. So the receiver's counter check sees one sequence.
+// - The stream starts on the on-board link (at power-up CAN waits failover_ms
+//   for it). With no on-board link at all (a VCU built without one, the
+//   current car), it is on CAN from the first frame, every frame as before.
 // - It stays where it is while that source delivers. It moves to the other
-//   only once its own has been quiet for failover_ms (1.5 periods: under
-//   stale_after less a period, so the stream never goes stale in between),
-//   and a frame from the other arrives. Frames from the source not in use are
-//   dropped: the two are never mixed, so the receiver's counter check sees
-//   one sequence. As the module sends the same frame (same counter) on both,
-//   the first after a switch carries on the sequence the receiver knows.
+//   only once its own has delivered nothing for failover_ms (1.5 periods) and
+//   the other delivers a newer frame. The module sends the same sealed frame
+//   on both, so the first after a switch carries on the sequence.
 // - It doesn't go back while the new one delivers: a link that comes and goes
-//   can't make the stream alternate. A stream that's gone quiet everywhere for
-//   its stale_after has ended (its receiver already treats it as gone); the
-//   next frame starts it afresh, on-board first again.
+//   can't make the stream alternate. A stream quiet everywhere for its
+//   stale_after has ended (its receiver already treats it as gone); its next
+//   frame, from either source, starts it afresh.
 // - Every switch is counted, logged, and reported (vcu_command_links).
 // The receivers' checks and timeouts (the Pi supervisor's, the driverless
 // system's) don't change: a dead module still means local control or the EBS,
@@ -33,6 +36,12 @@
 #include <ksu_link.hpp>
 
 #include "parameters.hpp"
+
+// The stack's commands on-board only needs an on-board link to carry them: a
+// build without one would drop every dv_* frame
+#if !DV_COMMANDS_CAN_BACKUP && !defined(VCU_ONBOARD_LINKS)
+#error "DV_COMMANDS_CAN_BACKUP false needs the Orin's link (VCU_ONBOARD_LINKS)"
+#endif
 
 namespace links {
 
@@ -72,34 +81,63 @@ inline Module module_of(Stream s) {
   return s == PI_CEILING || s == PI_MOTORS ? CM5 : ORIN;
 }
 
-// A source is quiet after 1.5 of the message's periods without a good frame.
-// The switch comes with the other source's next frame, a period at most
-// later: within stale_after, so the receiver never sees the stream go stale
+// The jitter a frame may arrive with, either path, that the failover still
+// absorbs before the receiver's timeout
+constexpr uint16_t FAILOVER_JITTER_MS = 4;
+
+// A source is quiet after 1.5 of the message's periods without a frame it
+// counts. The switch comes with the other source's next frame, a period
+// later at most, plus jitter: within stale_after, so the receiver never sees
+// the stream go stale. Not one period: a frame a millisecond late on the
+// link would then hand the stream to CAN's copy of it (docs/onboard-link.md)
 template <class M> constexpr uint16_t failover_ms() {
   static_assert(M::kEveryMs > 0 && M::kStaleAfterMs > 0,
                 "a command stream has a rate and a timeout");
-  static_assert(M::kEveryMs + M::kEveryMs / 2 + M::kEveryMs < M::kStaleAfterMs,
-                "the failover and the next frame must fit in stale_after");
+  static_assert(M::kEveryMs + M::kEveryMs / 2 + M::kEveryMs +
+                        FAILOVER_JITTER_MS <=
+                    M::kStaleAfterMs,
+                "the failover, the next frame and the jitter must fit in "
+                "stale_after");
   return uint16_t(M::kEveryMs + M::kEveryMs / 2);
 }
 
-// The frame's own CRC-8 matches (the codec's check, before the receiver's)
-inline bool crc_good(Stream s, const uint8_t *d, uint8_t len) {
+// What a frame is worth before its receiver sees it: whether the receiver
+// would take its layout (length, CRC, no stray bits), and its counter
+struct Check {
+  bool ok = false;
+  uint8_t counter = 0;
+};
+namespace detail {
+template <class M> Check check(const uint8_t *d, uint8_t len) {
+  namespace c = ksu::can;
+  Check r;
+  r.ok = len == M::kLength && c::crc_ok<M>(d, len) &&
+         c::unused_bits_clear<M>(d, len);
+  if (r.ok)
+    r.counter = c::counter_of<M>(d, len);
+  return r;
+}
+template <class M> constexpr uint8_t counter_mask() {
+  return uint8_t(ksu::can::detail::mask(M::kSignals[M::kCounterSignal].length));
+}
+} // namespace detail
+inline Check check(Stream s, const uint8_t *d, uint8_t len) {
   namespace c = ksu::can;
   switch (s) {
-  case PI_CEILING: return c::crc_ok<c::pi_torque_command>(d, len);
-  case PI_MOTORS: return c::crc_ok<c::pi_motor_torque_command>(d, len);
-  case DV_DRIVE: return c::crc_ok<c::dv_drive_command>(d, len);
-  case DV_REGEN: return c::crc_ok<c::dv_regen_command>(d, len);
+  case PI_CEILING: return detail::check<c::pi_torque_command>(d, len);
+  case PI_MOTORS: return detail::check<c::pi_motor_torque_command>(d, len);
+  case DV_DRIVE: return detail::check<c::dv_drive_command>(d, len);
+  case DV_REGEN: return detail::check<c::dv_regen_command>(d, len);
   }
-  return false;
+  return {};
 }
 
 // One command stream's choice of source
 class Arbiter {
 public:
-  Arbiter(uint16_t failover_ms, uint16_t ended_ms)
-      : failover(failover_ms), ended(ended_ms) {}
+  // counter_mask: the frames' counter's (a newer one is 1 to half of it on)
+  Arbiter(uint16_t failover_ms, uint16_t ended_ms, uint8_t counter_mask)
+      : failover(failover_ms), ended(ended_ms), mask(counter_mask) {}
 
   // Whether there's an on-board link to prefer (else CAN from the first
   // frame), and whether CAN may carry the stream at all
@@ -108,16 +146,15 @@ public:
     can_ok = can_allowed;
   }
 
-  // A frame of the stream arrived from `src` at now; `good`: its own CRC
-  // matched. Whether it goes on to the stream's receiver. A bad frame from
-  // the source in use goes on (the receiver counts it, as it always has);
-  // one from the other is dropped and doesn't count as hearing from it
-  bool admit(Source src, bool good, uint32_t now) {
+  // A frame of the stream arrived from `src` at now, as check() found it.
+  // Whether it goes on to the stream's receiver
+  bool admit(Source src, const Check &c, uint32_t now) {
     if (src == CAN && !can_ok)
       return false;
     if (!onboard && src == CAN) {
-      // No link for this stream: CAN is all there is, every frame as before
-      if (good) {
+      // No link for this stream: CAN is all there is, every frame to the
+      // receiver as before, to fault on if it's bad
+      if (c.ok) {
         heard[CAN] = true;
         last_ms[CAN] = now;
         if (current != CAN)
@@ -126,38 +163,47 @@ public:
       return true;
     }
     if (current != NONE && now - last_ms[current] > ended) {
-      // The stream ended where it was: start afresh, on-board first
+      // The stream ended where it was: the next counter starts it afresh
       previous = current;
       current = NONE;
-      waiting = false;
+      has_counter = false;
     }
-    if (!good)
-      return src == current;
+    if (!c.ok) {
+      if (rejected_ < 255)
+        rejected_++;
+      return false;
+    }
+    if (has_counter) {
+      const uint8_t ahead = uint8_t((c.counter - counter) & mask);
+      if (ahead == 0 || ahead > mask / 2)
+        return false; // a duplicate, a replay or the other path's late copy
+    }
     heard[src] = true;
     last_ms[src] = now;
-    if (current == src)
-      return true;
     if (current == NONE) {
-      if (src == CAN && onboard) {
-        // On-board first: CAN only once it's had failover_ms to speak
+      // At power-up only, CAN gives the link failover_ms to speak first
+      if (src == CAN && !started) {
         if (!waiting) {
           waiting = true;
           waiting_since = now;
         }
-        if (now - waiting_since < failover || !quiet(ONBOARD, now))
+        if (now - waiting_since < failover)
           return false;
       }
-      take(src, now);
-      return true;
-    }
-    if (!quiet(current, now))
+    } else if (current != src && !quiet(current, now)) {
       return false; // the one in use is delivering: never mixed
-    take(src, now);
+    }
+    if (current != src)
+      take(src, now);
+    counter = c.counter;
+    has_counter = true;
     return true;
   }
 
   Source source() const { return current; }
   uint8_t switches() const { return switched; }
+  // Frames turned down for their layout (length, CRC, stray bits)
+  uint8_t rejected() const { return rejected_; }
   // The last change of source: from, to (NONE to something is the stream
   // starting), and when; seq counts them
   struct Change {
@@ -179,22 +225,27 @@ private:
     current = to;
     previous = to;
     waiting = false;
+    started = true;
   }
 
   uint16_t failover, ended;
+  uint8_t mask;
   bool onboard = false, can_ok = true;
   Source current = NONE, previous = NONE;
   bool heard[3] = {};
   uint32_t last_ms[3] = {};
-  bool waiting = false;
+  bool started = false, waiting = false;
   uint32_t waiting_since = 0;
-  uint8_t switched = 0;
+  bool has_counter = false;
+  uint8_t counter = 0; // the last admitted, either source
+  uint8_t switched = 0, rejected_ = 0;
   Change change;
 };
 
 // The MCU's end of an on-board link: its transport (an SPI slave, a UART),
 // for the VCU to read packets from and hand its replies to. On the board it's
-// the HAL's (docs/onboard-link.md, "Hardware"); in the SIL a socket
+// the HAL's (link_ports.hpp, docs/onboard-link.md "Hardware"); in the SIL a
+// socket
 class Port {
 public:
   virtual ~Port() = default;
@@ -204,20 +255,18 @@ public:
   // The VCU's replies since the last: SPI arms them for the next exchange,
   // a UART sends them now
   virtual void send(const ksu::link::Builder &replies) = 0;
+  // Packets it had no room for (saturating)
+  virtual uint8_t dropped() const { return 0; }
 };
 
 // Every stream's arbiter, the links' health, and the replies for each link
 class CommandLinks {
 public:
   CommandLinks()
-      : arb{{failover_ms<ksu::can::pi_torque_command>(),
-             ksu::can::pi_torque_command::kStaleAfterMs},
-            {failover_ms<ksu::can::pi_motor_torque_command>(),
-             ksu::can::pi_motor_torque_command::kStaleAfterMs},
-            {failover_ms<ksu::can::dv_drive_command>(),
-             ksu::can::dv_drive_command::kStaleAfterMs},
-            {failover_ms<ksu::can::dv_regen_command>(),
-             ksu::can::dv_regen_command::kStaleAfterMs}} {
+      : arb{make<ksu::can::pi_torque_command>(),
+            make<ksu::can::pi_motor_torque_command>(),
+            make<ksu::can::dv_drive_command>(),
+            make<ksu::can::dv_regen_command>()} {
     configure();
   }
 
@@ -300,16 +349,29 @@ public:
   uint8_t bad_packets(Module m) const { return bad[m]; }
   uint8_t misrouted_frames() const { return misrouted; }
   const ksu::link::Stats &link_stats(Module m) const { return stats[m]; }
-  uint8_t switches() const {
+  uint8_t switches() const { return sum([](const Arbiter &a) { return a.switches(); }); }
+  // Command frames turned down for their layout, any stream
+  uint8_t rejected_frames() const { return sum([](const Arbiter &a) { return a.rejected(); }); }
+  // Packets the links' ports had no room for
+  uint8_t dropped_packets() const {
     unsigned n = 0;
-    for (const Arbiter &a : arb)
-      n += a.switches();
+    for (const Port *p : port)
+      n += p != nullptr ? p->dropped() : 0;
     return uint8_t(n > 255 ? 255 : n);
   }
 
   static constexpr uint32_t LINK_UP_MS = 50;
 
 private:
+  template <class M> static Arbiter make() {
+    return Arbiter(failover_ms<M>(), M::kStaleAfterMs, detail::counter_mask<M>());
+  }
+  template <class G> uint8_t sum(G &&get) const {
+    unsigned n = 0;
+    for (const Arbiter &a : arb)
+      n += get(a);
+    return uint8_t(n > 255 ? 255 : n);
+  }
   void configure() {
     for (size_t s = 0; s < STREAMS; s++) {
       const bool dv = s == DV_DRIVE || s == DV_REGEN;
@@ -319,7 +381,7 @@ private:
   }
   bool admit(Stream s, Source src, const uint8_t *d, uint8_t len,
              uint32_t now) {
-    return arb[s].admit(src, crc_good(s, d, len), now);
+    return arb[s].admit(src, check(s, d, len), now);
   }
 
   Arbiter arb[STREAMS];

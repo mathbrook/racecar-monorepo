@@ -1601,3 +1601,9 @@ bus stays their backup (and the sensor and telemetry bus): `firmware/vcu/docs/on
   to CAN at 11.441 s (the stack's fault at 11.43 s, inside the 25 ms bound) and pass as before; `can-dead` stays on the link
   and passes; `links-dead` is Emergency 70 ms after, the brakes at once, as `stack-silent`.
   remote-stop and stack-silent pass; `sim/determinism.sh` agrees with the links.
+- Review fixes: a source counts as delivering only with frames its receiver would take (layout and
+  a counter newer than the last admitted, from either path), so a frozen link fails over
+  (`--fault link-frozen`: CAN at 11.441 s, the run as before, both cars) and a late copy can't
+  latch a counter fault; the UART port never rewrites a packet the DMA is sending; idle SPI blocks
+  stay out of the port's ring, its drops in 0xD1; `--can-mirror` is 1 or 0. Lap times unchanged
+  (rwd 31.21 s, 821.46 s; ng 30.71 s, 806.57 s).

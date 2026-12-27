@@ -80,7 +80,7 @@ struct Options {
   // qp, yaw: take the stack's yaw rate request (control/yaw_request, #445) on the same transport
   bool yaw_request = false;
   // The CM5's on-board link to the MCU (#582): its SPI, the commands' first path; CAN mirrors
-  // every can_mirror-th frame (0: none)
+  // every frame (0: none)
   std::string link;
   unsigned can_mirror = 1;
 };
@@ -114,7 +114,7 @@ void usage(const char* program, std::ostream& out) {
       << "      --link PATH            the CM5's on-board link to the MCU (its SPI, #582; here a Unix socket the SIL\n"
       << "                             VCU listens on): the commands there first, an exchange every tick on the\n"
       << "                             sim's clock (every period on the wall clock), vcu_pi_status back on it\n"
-      << "      --can-mirror N         with --link, every Nth command also on CAN, the backup (default 1; 0: none)\n"
+      << "      --can-mirror N         with --link, 1 (default): every command also on CAN, the backup; 0: none\n"
       << "  -h, --help                show this help\n";
 }
 
@@ -224,8 +224,9 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
         o.link = optarg;
         break;
       case CanMirrorOpt:
-        if (!parse(optarg, o.can_mirror) || o.can_mirror > 1000) {
-          return fail("--can-mirror takes 0 to 1000");
+        if (!parse(optarg, o.can_mirror) || o.can_mirror > 1) {
+          // Every Nth frame would leave gaps in the counter the VCU's backup needs whole
+          return fail("--can-mirror takes 1 (every frame, the backup) or 0 (none)");
         }
         break;
       case RtPriority:
@@ -440,9 +441,7 @@ int main(int argc, char** argv) {
       return 1;
     }
     spdlog::info("the commands on the on-board link {} first; on {} {}", o.link, o.interface,
-                 o.can_mirror == 0 ? std::string("not at all")
-                                   : o.can_mirror == 1 ? std::string("each one too")
-                                                       : "1 in " + std::to_string(o.can_mirror));
+                 o.can_mirror == 0 ? "not at all" : "each one too");
   }
   // With --clock: a member of the sim's clock. The control loop takes every tick (the reader drained
   // on it, at its time) and sends at its rate in the sim's time
@@ -519,13 +518,13 @@ int main(int argc, char** argv) {
       const auto data = hub ? pi_motor_torque_command(motor_nm, engage, counter)
                             : pi_torque_command(ceiling_nm, engage, counter);
       const uint32_t id = hub ? pi_motor_torque_command_id() : pi_torque_command_id();
-      // The link first, the same frame on CAN (every can_mirror-th): the VCU takes one path at a time
+      // The link first, the same frame on CAN (unless --can-mirror 0): the VCU takes one path at a time
       // (firmware/vcu command_links.hpp), so the two copies are one sequence
       const bool on_link = link && link->connected();
       if (link) {
         link->add(id, data.data(), uint8_t(data.size()));
       }
-      const bool mirror = !link || (o.can_mirror > 0 && counter % o.can_mirror == 0);
+      const bool mirror = !link || o.can_mirror == 1;
       const bool on_can = mirror && sender.send(id, false, data.data(), data.size());
       // Only a frame that went out moves the counter on, so the VCU sees it step by 1
       if (on_can || on_link) {

@@ -79,7 +79,14 @@ bool OnboardLink::send() {
     return false;  // a UART sends only what there is
   }
   uint8_t raw[ksu::link::kMaxPacket];
-  size_t n = b.packet(seq_++, raw);
+  size_t n = 0;
+  if (fault_ == Fault::kFrozen && !last_.empty()) {
+    n = last_.size();  // the same packet again: its frames' counters stand still
+    std::memcpy(raw, last_.data(), n);
+  } else {
+    n = b.packet(seq_++, raw);
+    last_.assign(raw, raw + n);
+  }
   if (fault_ == Fault::kGarbage) {
     raw[n - 1] ^= 0x5A;  // the packet's CRC broken
   }

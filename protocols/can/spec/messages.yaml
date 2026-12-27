@@ -2269,3 +2269,11 @@ messages:
         bits: 40+8
         range: [0, 255]
         doc: Command frames that came on the other module's link, dropped (saturating)
+      vcu_link_dropped:
+        bits: 48+8
+        range: [0, 255]
+        doc: Packets the MCU's link ports had no room for, the loop stalled (saturating)
+      vcu_link_rejected:
+        bits: 56+8
+        range: [0, 255]
+        doc: Command frames turned down before their receiver, for their length, CRC or stray bits (saturating)

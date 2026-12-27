@@ -8,11 +8,13 @@
 #include <driverless.hpp>
 #include <sim_car.hpp>
 
+#include <cstring>
 #include <deque>
 #include <vector>
 
 using links::Arbiter;
 using links::CAN;
+using links::Check;
 using links::NONE;
 using links::ONBOARD;
 using M = ksu::can::dv_drive_command;
@@ -22,32 +24,58 @@ namespace {
 constexpr uint16_t FAILOVER = links::failover_ms<M>();
 
 Arbiter dv_arbiter(bool onboard = true, bool can_ok = true) {
-  Arbiter a(FAILOVER, M::kStaleAfterMs);
+  Arbiter a(FAILOVER, M::kStaleAfterMs, 0x0F);
   a.configure(onboard, can_ok);
   return a;
 }
 
+Check good(uint8_t counter) { return {true, uint8_t(counter & 0x0F)}; }
+const Check BAD{false, 0};
+
 // A module sending one stream on both paths, the same sealed frame on each,
-// every 10 ms, into an Rx through the arbiter
+// every 10 ms, into an Rx through the arbiter. `frozen`: the link repeats
+// its last frame instead; `can_first`: CAN's copy lands first; `late_ms`:
+// the link's copy lands this much later than CAN's
 struct Module {
   ksu::can::Tx<M> tx;
   ksu::can::Rx<M> rx;
   Arbiter arb = dv_arbiter();
-  bool onboard = true, can = true;
+  bool onboard = true, can = true, frozen = false;
+  uint32_t late_ms = 0;
   uint32_t now = 0;
   bool always_valid = true; // valid() never dropped once it was
   bool was_valid = false;
+  uint8_t last[8] = {}, late[8] = {};
+  bool late_pending = false;
+  uint32_t late_at = 0;
 
+  void offer(links::Source src, const uint8_t *d) {
+    if (arb.admit(src, links::check(links::DV_DRIVE, d, 8), now))
+      rx.on_frame(d, 8, now);
+  }
   void run(uint32_t ms) {
     for (uint32_t end = now + ms; now < end; now++) {
+      if (late_pending && now >= late_at) {
+        late_pending = false;
+        offer(ONBOARD, late);
+      }
       if (now % 10 == 0) {
         uint8_t d[8];
-        const uint8_t n = tx.encode(d);
-        // The on-board copy lands first, as the link's latency is lower
-        if (onboard && arb.admit(ONBOARD, true, now))
-          rx.on_frame(d, n, now);
-        if (can && arb.admit(CAN, true, now))
-          rx.on_frame(d, n, now);
+        tx.encode(d);
+        if (onboard) {
+          const uint8_t *on = frozen ? last : d;
+          if (late_ms == 0) {
+            offer(ONBOARD, on);
+          } else {
+            memcpy(late, on, 8);
+            late_pending = true;
+            late_at = now + late_ms;
+          }
+        }
+        if (can)
+          offer(CAN, d);
+        if (!frozen)
+          memcpy(last, d, 8);
       }
       const bool v = rx.valid(now);
       if (was_valid && !v)
@@ -59,19 +87,34 @@ struct Module {
 
 } // namespace
 
-TEST_CASE("the failover bound fits in each command's stale_after") {
+TEST_CASE("the failover bound fits in each command's stale_after, with jitter") {
   CHECK(links::failover_ms<ksu::can::pi_torque_command>() == 15);
   CHECK(links::failover_ms<ksu::can::dv_drive_command>() == 15);
-  // 15 ms quiet, then the next CAN frame (10 ms at most): 25 ms, under 30 and 50
-  CHECK(FAILOVER + M::kEveryMs < ksu::can::pi_torque_command::kStaleAfterMs);
+  // 15 ms quiet, the next CAN frame (10 ms) and the jitter allowance: 29 ms
+  CHECK(FAILOVER + M::kEveryMs + links::FAILOVER_JITTER_MS <=
+        ksu::can::pi_torque_command::kStaleAfterMs);
+}
+
+TEST_CASE("check(): what the receiver would take") {
+  uint8_t d[8];
+  ksu::can::Tx<M> tx;
+  tx.set_counter(5);
+  tx.encode(d);
+  const Check c = links::check(links::DV_DRIVE, d, 8);
+  CHECK(c.ok);
+  CHECK(c.counter == 5);
+  CHECK_FALSE(links::check(links::DV_DRIVE, d, 7).ok); // short
+  d[0] ^= 1;
+  CHECK_FALSE(links::check(links::DV_DRIVE, d, 8).ok); // CRC
 }
 
 TEST_CASE("with no on-board link a stream is on CAN from its first frame, "
           "every frame as before") {
   Arbiter a = dv_arbiter(false);
-  CHECK(a.admit(CAN, true, 0));
+  CHECK(a.admit(CAN, good(0), 0));
   CHECK(a.source() == CAN);
-  CHECK(a.admit(CAN, false, 10)); // a bad one goes on, to be counted
+  CHECK(a.admit(CAN, BAD, 10)); // a bad one goes on, to be counted
+  CHECK(a.admit(CAN, good(0), 20)); // a repeat too: the receiver judges it
   CHECK(a.switches() == 0);
 }
 
@@ -82,6 +125,16 @@ TEST_CASE("on-board first; CAN's copies dropped while it delivers") {
   CHECK(m.arb.switches() == 0);
   CHECK(m.rx.valid(m.now));
   CHECK(m.rx.bad_frames() == 0); // never mixed: the counter saw one sequence
+}
+
+TEST_CASE("the link a few ms behind CAN: still on-board, CAN's copy first is "
+          "no switch") {
+  Module m;
+  m.late_ms = 3;
+  m.run(1000);
+  CHECK(m.arb.source() == ONBOARD);
+  CHECK(m.arb.switches() == 0);
+  CHECK(m.rx.bad_frames() == 0);
 }
 
 TEST_CASE("the link dies: CAN within the bound, and the stream never stale") {
@@ -113,7 +166,41 @@ TEST_CASE("the link dies: CAN within the bound, and the stream never stale") {
     CHECK(m.arb.source() == ONBOARD);
     CHECK(m.arb.switches() == 2);
     CHECK(m.always_valid);
+    CHECK(m.rx.bad_frames() == 0);
   }
+}
+
+TEST_CASE("the link freezes on one valid frame: not delivering, CAN takes "
+          "over") {
+  Module m;
+  m.run(500);
+  m.frozen = true;
+  m.run(200);
+  CHECK(m.arb.source() == CAN);
+  CHECK(m.arb.switches() == 1);
+  CHECK(m.rx.bad_frames() == 0); // the repeats never reached the receiver
+  CHECK(m.always_valid);
+}
+
+TEST_CASE("a late copy from the link after a switch back is dropped, not a "
+          "counter fault") {
+  Arbiter a = dv_arbiter();
+  CHECK(a.admit(ONBOARD, good(1), 0));
+  CHECK(a.admit(ONBOARD, good(2), 10));
+  // The link stalls; CAN takes over with 4, 5
+  CHECK_FALSE(a.admit(CAN, good(3), 20));
+  CHECK(a.admit(CAN, good(4), 30));
+  CHECK(a.source() == CAN);
+  CHECK(a.admit(CAN, good(5), 40));
+  // The link's queue drains after the stall: all old, none admitted, and
+  // none counts as the link delivering
+  CHECK_FALSE(a.admit(ONBOARD, good(3), 41));
+  CHECK_FALSE(a.admit(ONBOARD, good(4), 41));
+  CHECK_FALSE(a.admit(ONBOARD, good(5), 41));
+  // CAN dies; the link's next newer frame takes it back
+  CHECK(a.admit(ONBOARD, good(6), 60));
+  CHECK(a.source() == ONBOARD);
+  CHECK_FALSE(a.admit(CAN, good(6), 61)); // CAN's late copy: dropped
 }
 
 TEST_CASE("CAN dead, on-board fine: nothing changes") {
@@ -132,47 +219,45 @@ TEST_CASE("both dead: the stream goes stale, as it always did") {
   m.run(M::kStaleAfterMs + 1);
   CHECK_FALSE(m.rx.valid(m.now));
 
-  SUBCASE("a stream that ended starts afresh on-board, not where it was") {
+  SUBCASE("a stream that ended takes the first source back at once") {
     m.can = true;
-    m.run(10); // CAN's frame first: held back for the link
-    CHECK(m.arb.source() == NONE); // ended: waiting for the link
-    m.onboard = true;
-    m.run(100);
-    CHECK(m.arb.source() == ONBOARD);
-    CHECK(m.arb.switches() == 0);
+    m.run(10);
+    CHECK(m.arb.source() == CAN); // no wait after a restart
+    CHECK(m.arb.switches() == 1);
   }
 }
 
-TEST_CASE("at the start CAN waits failover_ms for the link") {
+TEST_CASE("at power-up CAN waits failover_ms for the link") {
   Arbiter a = dv_arbiter();
-  CHECK_FALSE(a.admit(CAN, true, 0));
-  CHECK_FALSE(a.admit(CAN, true, 10));
-  CHECK(a.admit(ONBOARD, true, 12)); // the link spoke in time
+  CHECK_FALSE(a.admit(CAN, good(0), 0));
+  CHECK_FALSE(a.admit(CAN, good(1), 10));
+  CHECK(a.admit(ONBOARD, good(1), 12)); // the link spoke in time
   CHECK(a.source() == ONBOARD);
 
   Arbiter b = dv_arbiter();
-  CHECK_FALSE(b.admit(CAN, true, 0));
-  CHECK_FALSE(b.admit(CAN, true, 10));
-  CHECK(b.admit(CAN, true, 20)); // it didn't
+  CHECK_FALSE(b.admit(CAN, good(0), 0));
+  CHECK_FALSE(b.admit(CAN, good(1), 10));
+  CHECK(b.admit(CAN, good(2), 20)); // it didn't
   CHECK(b.source() == CAN);
   CHECK(b.switches() == 0); // starting isn't a switch
 }
 
-TEST_CASE("a bad frame counts only from the source in use") {
+TEST_CASE("bad frames are dropped and counted, from either source") {
   Arbiter a = dv_arbiter();
-  CHECK(a.admit(ONBOARD, true, 0));
-  CHECK_FALSE(a.admit(CAN, false, 1)); // dropped
-  CHECK(a.admit(ONBOARD, false, 10));  // to the receiver, to fault on
+  CHECK(a.admit(ONBOARD, good(0), 0));
+  CHECK_FALSE(a.admit(CAN, BAD, 1));
+  CHECK_FALSE(a.admit(ONBOARD, BAD, 10));
+  CHECK_FALSE(a.admit(ONBOARD, BAD, 20));
+  CHECK(a.rejected() == 3);
   // Bad frames on-board aren't hearing from it: CAN takes over
-  CHECK(a.admit(ONBOARD, false, 20));
-  CHECK(a.admit(CAN, true, 26));
+  CHECK(a.admit(CAN, good(3), 26));
   CHECK(a.source() == CAN);
 }
 
 TEST_CASE("CAN not allowed for a stream: on-board only") {
   Arbiter a = dv_arbiter(true, false);
-  CHECK(a.admit(ONBOARD, true, 0));
-  CHECK_FALSE(a.admit(CAN, true, 100));
+  CHECK(a.admit(ONBOARD, good(0), 0));
+  CHECK_FALSE(a.admit(CAN, good(1), 100));
   CHECK(a.source() == ONBOARD);
 }
 
@@ -390,17 +475,19 @@ TEST_CASE("SPI slave: the master's block in, the replies one exchange late") {
 }
 
 namespace {
-std::vector<uint8_t> uart_wire;
-bool uart_busy = false;
+// The board's DMA, in memory: what it's sending reads straight from the
+// port's buffer until it's done
+const uint8_t *dma_src = nullptr;
+size_t dma_n = 0;
 bool fake_transmit(const uint8_t *d, size_t n, void *) {
-  if (uart_busy)
-    return false;
-  uart_wire.assign(d, d + n);
+  dma_src = d;
+  dma_n = n;
   return true;
 }
 } // namespace
 
-TEST_CASE("UART: bursts in, whole packets out; a busy transmit drops one") {
+TEST_CASE("UART: bursts in, whole packets out; a busy transmit leaves the "
+          "wire alone") {
   links::UartPort port(fake_transmit);
   uint8_t f[8];
   ksu::can::Tx<ksu::can::dv_drive_command> tx;
@@ -418,11 +505,43 @@ TEST_CASE("UART: bursts in, whole packets out; a busy transmit drops one") {
   CHECK(s == ksu::link::Status::OK);
   CHECK(p.seq == 3);
 
+  // The first packet out: what's on the wire decodes to it
   port.send(b);
-  CHECK_FALSE(uart_wire.empty());
-  CHECK(uart_wire.back() == 0);
-  uart_busy = true;
-  port.send(b);
+  REQUIRE(dma_src != nullptr);
+  const std::vector<uint8_t> first(dma_src, dma_src + dma_n);
+  CHECK(first.back() == 0);
+  // Another while the DMA is still sending: dropped, the bytes untouched
+  ksu::link::Builder other;
+  const uint8_t junk[8] = {9, 9, 9, 9, 9, 9, 9, 9};
+  other.add(ksu::can::vcu_dv_status::kId, junk, 8);
+  port.send(other);
   CHECK(port.busy() == 1);
-  uart_busy = false;
+  CHECK(std::vector<uint8_t>(dma_src, dma_src + dma_n) == first);
+  ksu::link::UartReader r;
+  bool whole = false;
+  for (uint8_t byte : first)
+    whole = r.feed(byte, s, p) || whole;
+  CHECK(whole);
+  CHECK(s == ksu::link::Status::OK);
+  CHECK(p.frames[0].id == ksu::can::dv_drive_command::kId);
+  // Done: the next one goes
+  port.on_tx_done();
+  port.send(other);
+  CHECK(port.busy() == 1);
+}
+
+TEST_CASE("SPI: idle blocks take no room; a full ring counts its drops") {
+  links::SpiSlavePort port;
+  uint8_t idle[ksu::link::kSpiBlock] = {};
+  for (int i = 0; i < 20; i++)
+    port.on_exchange(idle);
+  ksu::link::Status s;
+  ksu::link::Packet p;
+  CHECK_FALSE(port.receive(s, p));
+  CHECK(port.dropped() == 0);
+  uint8_t block[ksu::link::kSpiBlock];
+  ksu::link::spi_block(ksu::link::Builder(), 0, block);
+  for (int i = 0; i < 10; i++)
+    port.on_exchange(block);
+  CHECK(port.dropped() == 3); // 7 fit in a ring of 8
 }

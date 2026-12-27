@@ -831,5 +831,7 @@ void VCU::send_command_links_message() {
   m.vcu_link_cm5_bad = links.bad_packets(links::CM5);
   m.vcu_link_orin_bad = links.bad_packets(links::ORIN);
   m.vcu_link_misrouted = links.misrouted_frames();
+  m.vcu_link_dropped = links.dropped_packets();
+  m.vcu_link_rejected = links.rejected_frames();
   send_daq(frame(out.command_links));
 }

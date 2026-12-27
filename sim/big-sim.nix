@@ -88,7 +88,8 @@ writeShellApplication {
                      The on-board link (#582, firmware/vcu/docs/onboard-link.md): link-dead (the
                      Orin's link dies SEC into Driving: the VCU must take the stack's commands off
                      CAN within its bound and the run pass as it would), link-garbage (its packets'
-                     CRC broken: the same), can-dead (the commands' CAN mirror dies: nothing changes),
+                     CRC broken: the same), link-frozen (it repeats one valid packet: the same),
+                     can-dead (the commands' CAN mirror dies: nothing changes),
                      links-dead (both: a silent stack, Emergency)
       --no-links     no on-board links: the modules' commands on the DAQ bus only, as the current car
       --sensor-noise the VectorNav and the wheel speeds with noise and bias, as the car's
@@ -171,7 +172,7 @@ writeShellApplication {
           # The on-board link's faults are the stack's to make (#582). One path lost is no fault at
           # all: the run must pass as it would; both lost is a silent stack, the plant's to check
           case "$2" in
-            link-dead|link-dead@*|link-garbage|link-garbage@*|can-dead|can-dead@*) link_fault=$2; dv_args+=(--check) ;;
+            link-dead|link-dead@*|link-garbage|link-garbage@*|link-frozen|link-frozen@*|can-dead|can-dead@*) link_fault=$2; dv_args+=(--check) ;;
             links-dead|links-dead@*) link_fault=$2; dv_args+=("$1" "$2") ;;
             *) dv_args+=("$1" "$2") ;;
           esac
@@ -352,6 +353,7 @@ writeShellApplication {
       case $link_fault in
         link-dead*) stack_link+=(--link-fault "dead@$at") ;;
         link-garbage*) stack_link+=(--link-fault "garbage@$at") ;;
+        link-frozen*) stack_link+=(--link-fault "frozen@$at") ;;
         can-dead*) stack_link+=(--link-fault "can-dead@$at") ;;
         links-dead*) stack_link+=(--link-fault "both-dead@$at") ;;
       esac

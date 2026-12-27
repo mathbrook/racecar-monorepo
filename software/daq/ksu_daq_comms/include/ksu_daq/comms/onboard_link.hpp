@@ -25,9 +25,10 @@ namespace ksu_daq::comms {
 class OnboardLink {
  public:
   enum class Transport { kSpi, kUart };
-  // Injected faults, for the sim: dead (nothing goes out; what comes in is read and ignored), or
-  // garbage (every packet's CRC broken on the way out)
-  enum class Fault { kNone, kDead, kGarbage };
+  // Injected faults, for the sim: dead (nothing goes out; what comes in is read and ignored),
+  // garbage (every packet's CRC broken on the way out), or frozen (the last packet sent before it,
+  // valid in every way, sent again and again in place of new ones)
+  enum class Fault { kNone, kDead, kGarbage, kFrozen };
   using Handler = std::function<void(const CanFrame&)>;
 
   // `name`: the link on the sim's clock (link_cm5, link_orin)
@@ -74,7 +75,8 @@ class OnboardLink {
   size_t queued_frames_ = 0;
   uint8_t seq_ = 0;
   uint64_t sent_ = 0, received_ = 0, good_ = 0, bad_ = 0;
-  std::vector<uint8_t> in_;  // read, not yet taken
+  std::vector<uint8_t> last_;  // the last packet sent, as it was (for the frozen fault)
+  std::vector<uint8_t> in_;    // read, not yet taken
   std::vector<uint8_t> rx_;  // SPI: a partial block; UART: a partial packet (COBS)
 };
 
