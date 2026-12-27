@@ -473,20 +473,60 @@ re-checked here).
   (CM4/CM5 datasheet behaviour, **not verified** against RP-008180-DS Table 4).
 - **Page:** **08_1_CM5_Module**. **MCU pins:** none.
 
-## 9. Status LEDs (user, 2026-12-27)
+## 9. Status LEDs (user, 2026-12-27: "LEDs for basically as much as possible")
 
-**Purpose.** See the board's state at a glance (bench and pits) without a laptop or CAN tool.
-None of these LEDs is a safety indicator required by the rules; none drives or loads a safety net (P-4, P-13).
+**Purpose.** Read the board's state by eye on the bench and in the pits. Information only:
+no LED is a rules-required indicator, and none drives a safety net (P-4) or touches the
+BSPD's comparators, latch or sensor supply (P-13). Every LED is fed from the domain it
+reports, so an off domain stays unloaded and nothing back-powers it (P-10).
+Part numbers marked * are not yet verified against their data sheets.
 
-| Group | LEDs | Driven by | Notes |
-|---|---|---|---|
-| Rails (no firmware) | `LV_PROT`, `5V_BSPD`, `3V3_MCU`, `3V3_NET`, `5V_CM5`, `3V3_ORIN` (green) | the rail itself through R | Each LED on its own domain's rail, so an off domain stays unloaded (P-10). `LV_PROT`: 0.5 mA LED current source (24-34 V); others 1 mA |
-| Module LEDs | CM5 `LED_nACT` (green), `LED_nPWR` (red); NVMe `LED1#` on J801 and J902 (amber) | the CM5 and the drives | pins are unconnected today (netlist); each LED on its module's rail |
-| MCU status | heartbeat; mode (Manual / DV / Ready to drive); fault; CM5 booting / up / failed; Orin booting / up / failed; SDC closed; BSPD tripped; watchdog permit (`SAFE_EN_RB`) | U404 MCP23S17 (address 011) on the expander SPI, outputs sinking, anodes on `3V3_MCU`, 2 mA | the boot states come from #577 (console taps, PG, INA229, heartbeat). SDC/BSPD/SAFE_EN LEDs show what the MCU reads; with the MCU in reset U404 resets and every LED goes off |
+### 9a. Rails: one LED per rail (~33)
 
-**Load.** 16 x 2 mA worst case on `3V3_MCU`: 32 mA, about 55 mW more in its TLV767 (+~5 °C). Rail LEDs about 6 mA spread over their own rails.
-**Placement.** All on the enclosure-facing edge, in one row with silkscreen labels; right-angle (side-looking) 0603/0805 or light pipes, decided with the enclosure.
-**Page:** new **02_5_Status_LEDs** (rail and MCU LEDs), module LEDs on 08_1 and 09_x next to their pins. **MCU pins:** none.
+| Rail kind | Circuit | Rails |
+|---|---|---|
+| Regulator or eFuse with a PG/FAULT flag | 2V7002L-class N-FET*, gate on the flag (high = good), LED + R from the rail itself to the drain: on = in regulation, not merely present | `5V_MCU` (U202 PG), `3V3_NET`/`1V2_NET` (`PG_NET`, RESET_N), `5V_CM5` (`PG_CM5`), `3V3_NVME_CM5`, `VIN_ORIN` (`ORIN_PG`), `3V3_ORIN`, `1V2_GMSL`, `12V_AUX`, `LV_HU`/`LV_ORIN` (nPGD), `HOLDUP_MCU`, `LV_NET`, `GSS_PWR`, `VN_PWR`, `FRONT_PWR`, `LIDAR_PWR`, `POC_CAM0/1` (FAULT) |
+| Low-voltage rail, no flag | LED + R from the rail, 1 mA | `3V3_MCU`, `5V_BSPD`, `SENS_5V_A/B`, `2V5_NET`, `3V3_CM5`, `5V_ORIN`, `1V8_GMSL`, `DAQ_VSUP`, `CM5_DAQ_VSUP` |
+| 9-34 V rail | LED + 22k (0.3 mA at 9 V, 1.4 mA / 48 mW at 34 V), high-efficiency LED | `LV_PROT`, `LV_BSPD`, `ACT_PWR`, `VIN_MCU`, `HOLDUP_CM5` |
+| No LED, on purpose | | `VREF_ADC`, `VDDA` (accuracy), `VCMP`, `BSPD_SENS_5V` (BSPD island, P-13) |
+
+### 9b. Outputs (~12)
+One LED per high-side output channel (U606-U609 TPS4H160B-Q1, TPS1H200A-Q1 loads), output to
+GND through R: shows the channel is driven. Check against each part's off-state open-load
+detection first: an LED to GND can look like a connected load*. Where it does, the LED goes on a
+buffered copy of the channel's input instead.
+
+### 9c. TX/RX activity (~14)
+Each line through a Schmitt buffer (SN74LVC2G17-Q1, already on the BOM; high-impedance on the
+signal, Ioff) into a retriggerable one-shot (74LVC1G123-Q100*, ~30 ms) so a single frame is a
+visible blink. Lines: FDCAN1-3 TXD/RXD (6), MCU console TX/RX (2), Orin link TX/RX (2), CM5 and
+Orin console taps (2), DAQ (TCAN4550 SPI CS as "DAQ activity", 1), expander/INA SPI CS (1).
+Ethernet: the KSZ9477's per-port LED pins for link/activity (ports 1-4, and 6 to the CM5),
+using Microchip's LED-on-strap-pin circuit so the straps still read correctly*.
+
+### 9d. MCU and computers (~24)
+
+| Group | LEDs | Driven by |
+|---|---|---|
+| MCU, firmware-independent | ALIVE: `WDT_KICK` into a one-shot (lit while kicks arrive); RESET (red): `NRST` low; `SAFE_EN` (watchdog permit) | hardware |
+| MCU, firmware | heartbeat; mode: Manual / DV / Ready to drive / Emergency; fault; hold-up active; LV fault | LED driver (below) |
+| Safety state as the MCU reads it | SDC closed, BSPD tripped, DSMS, TS active | LED driver |
+| CM5 | power (`LED_nPWR`), activity (`LED_nACT`), NVMe activity (J801 `LED1#`): from the module; heartbeat (`CM5_HEARTBEAT` via buffer); boot state booting / up / failed (2-colour) from #577 | module, buffer, LED driver |
+| Orin | NVMe activity (J902 `LED1#`); heartbeat (`ORIN_HEARTBEAT` via buffer); `ORIN_ATTN`; boot state booting / up / failed (2-colour) | module, buffer, LED driver |
+| Network, cameras | GMSL link lock (MAX9296A LOCK), USB-C PD contract (TPS25730), bench-power active | part pins via buffer / LED driver |
+
+**LED driver.** 3 x TLC6C598-Q1* (8-bit shift register, open-drain 40 V outputs, AEC-Q100) daisy-
+chained on the expander SPI with a latch from U403's spare GPB7: 24 outputs, anodes on `5V_MCU`
+(now 6 A, section 1/decision), not `3V3_MCU`, whose TLV767 is already at Tj 129 °C. Outputs
+clear when the MCU resets (SRCLR on `NRST`), so firmware LEDs go dark and the hardware ones
+(ALIVE off, RESET on) say why.
+
+**Load and parts.** ~80 LEDs; about 60 mA typical spread over their domains, ~30 mA of it on
+`5V_MCU`. Every LED 0603 with 1 mA-2 mA (high-efficiency parts, one green/red/amber/blue part
+number each). **Placement:** rail and output LEDs next to their circuits, labelled (debug with
+the lid off); MCU/computer/safety LEDs in one labelled row on the enclosure-facing edge with
+light pipes, decided with the enclosure. **Pages:** new **02_5_Status_LEDs** (driver, MCU,
+computer and safety LEDs), the rest on each circuit's own page. **MCU pins:** none.
 
 ## Open questions (with a recommendation each)
 
