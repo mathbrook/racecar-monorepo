@@ -1,0 +1,82 @@
+[
+ {
+  "cls": "PCIE_85",
+  "layer": "L1",
+  "target_ohm": 85.0,
+  "diff": true,
+  "width_mm": 0.13,
+  "gap_mm": 0.15,
+  "z_ohm": 85.4,
+  "er_eff": 2.92
+ },
+ {
+  "cls": "PCIE_85",
+  "layer": "L3",
+  "target_ohm": 85.0,
+  "diff": true,
+  "width_mm": 0.185,
+  "gap_mm": 0.15,
+  "z_ohm": 85.3,
+  "er_eff": 4.48
+ },
+ {
+  "cls": "USB_90",
+  "layer": "L1",
+  "target_ohm": 90.0,
+  "diff": true,
+  "width_mm": 0.115,
+  "gap_mm": 0.15,
+  "z_ohm": 90.0,
+  "er_eff": 2.9
+ },
+ {
+  "cls": "USB_90",
+  "layer": "L3",
+  "target_ohm": 90.0,
+  "diff": true,
+  "width_mm": 0.16,
+  "gap_mm": 0.15,
+  "z_ohm": 89.7,
+  "er_eff": 4.49
+ },
+ {
+  "cls": "DIFF_100",
+  "layer": "L1",
+  "target_ohm": 100.0,
+  "diff": true,
+  "width_mm": 0.09,
+  "gap_mm": 0.15,
+  "z_ohm": 99.1,
+  "er_eff": 2.87
+ },
+ {
+  "cls": "DIFF_100",
+  "layer": "L3",
+  "target_ohm": 100.0,
+  "diff": true,
+  "width_mm": 0.14,
+  "gap_mm": 0.2,
+  "z_ohm": 100.5,
+  "er_eff": 4.49
+ },
+ {
+  "cls": "SE_50",
+  "layer": "L1",
+  "target_ohm": 50.0,
+  "diff": false,
+  "width_mm": 0.125,
+  "gap_mm": null,
+  "z_ohm": 50.0,
+  "er_eff": 3.17
+ },
+ {
+  "cls": "SE_50",
+  "layer": "L3",
+  "target_ohm": 50.0,
+  "diff": false,
+  "width_mm": 0.23,
+  "gap_mm": null,
+  "z_ohm": 50.5,
+  "er_eff": 4.47
+ }
+]
