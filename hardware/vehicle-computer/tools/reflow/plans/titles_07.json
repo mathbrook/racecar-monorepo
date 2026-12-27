@@ -1,0 +1,5 @@
+{"07_CAN":"CAN (block): pages and their links",
+ "07_1_CAN_ACC":"CAN: ACC bus transceiver U701, termination, ESD",
+ "07_2_CAN_INV":"CAN: INV bus transceiver U702, termination, ESD",
+ "07_3_CAN_FRONT_DAQ_Supply":"CAN: FRONT bus transceiver U703; DAQ_VSUP LDO U705",
+ "07_4_CAN_DAQ_Controller":"CAN: DAQ bus CAN FD controller TCAN4550-Q1 (U704)"}

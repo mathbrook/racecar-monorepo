@@ -5,6 +5,6 @@
  "d":{"file":"07_4_CAN_DAQ_Controller.SchDoc","title":"DAQ CAN FD controller (U704)","x":1000,"top":1700}},
  "rails":["5V_MCU","3V3_MCU"],
  "single":["DAQ_VSUP"],
- "io":{"DAQ_VSUP":{"f":"output","d":"input"}},
+ "io":{"DAQ_VSUP": {"f": "unspecified", "d": "unspecified"}},
  "extra_ports":{"a":["CAN_STB"],"i":["CAN_STB"]},
  "order":["a","i","f","d"]}

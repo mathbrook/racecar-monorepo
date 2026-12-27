@@ -1,0 +1,5 @@
+{"10_Ethernet":"Ethernet (block): pages and their links",
+ "10_1_Ethernet_Switch":"Ethernet: KSZ9477S switch U1001, SPI level shift to the MCU",
+ "10_2_Ethernet_Clock_ESD_LIDAR":"Ethernet: clock, bias, straps, port ESD, LIDAR power switch, reset",
+ "10_3_Ethernet_Supplies":"Ethernet: switch supplies 1V2 (U1002) and 2V5 (U1003)",
+ "10_4_Ethernet_Magnetics":"Ethernet: magnetics T1001-T1004, one per port"}

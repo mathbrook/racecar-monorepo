@@ -1,0 +1,8 @@
+{"group":"Safety outputs (new)","before":"CM5 block (cleanups)","sha":"e3aa23b","tag":"safety outputs","pages":[
+ ["06_Safety_Outputs","Block sheet",["Six page symbols. SAFETY_ARM carries SAFE_EN and the ten MCU arming lines into the gates; GATED_INV_EN and GATED_EBS carry the gated enables to U606 and U607; HS_DIAG is shared by all four high sides.","The block keeps its 40 single ports to 00_Top until 00_Top is re-flowed."]],
+ ["06_1_Watchdog_Inputs","Watchdog, arming latch, MCU inputs",["U601 window watchdog and U602 arming latch: SAFE_EN; the MCU-side series resistors and pull-downs."]],
+ ["06_2_Gating_Low_Sides","Gating by SAFE_EN, low sides",["U603-U605 AND every MCU arming line with SAFE_EN; Q601/Q602 low-side drivers."]],
+ ["06_3_High_Side_U606","U606: inverter enables",["TPS4H160B-Q1, four inverter enables."]],
+ ["06_4_High_Side_U607","U607: EBS valves, steering",["TPS4H160B-Q1: EBS valves 1 and 2, STEER_EN."]],
+ ["06_5_High_Side_U608","U608: DV relay, buzzer, alert",["TPS4H160B-Q1: DV relay coil (G_DV_RELAY from 06_2), RTD buzzer, DV alert sound."]],
+ ["06_6_High_Side_U609","U609: ASSI lamps",["TPS4H160B-Q1: ASSI blue and yellow."]]]}

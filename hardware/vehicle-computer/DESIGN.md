@@ -1705,7 +1705,10 @@ B size (Tabloid 17 x 11 in, `altium/KSU_Sheet_B.SchDot`), re-flowed block by blo
 | `06_1_Watchdog_Inputs` | B | U601 watchdog, U602 arming latch, MCU inputs (series R and pull-downs) |
 | `06_2_Gating_Low_Sides` | B | U603-U605 AND gates on `SAFE_EN`, low-side drivers Q601/Q602 |
 | `06_3_High_Side_U606` ... `06_6_High_Side_U609` | B | one TPS4H160B-Q1 each: U606 inverter enables, U607 EBS valves and `STEER_EN`, U608 DV relay, RTD buzzer, DV alert, U609 ASSI lamps |
-| `07_CAN` | D (re-flow pending) | |
+| `07_CAN` | B | block: four page symbols; `CAN_STB` is one block port joined to the ACC, INV and FRONT pages; `DAQ_VSUP` runs from 07_3 to 07_4 |
+| `07_1_CAN_ACC`, `07_2_CAN_INV` | B | TCAN1044AV-Q1 U701/U702, choke, split termination behind the DIP switch, ESD |
+| `07_3_CAN_FRONT_DAQ_Supply` | B | U703 FRONT transceiver; TPS7B4253-Q1 U705 making `DAQ_VSUP` from `LV_PROT` |
+| `07_4_CAN_DAQ_Controller` | B | TCAN4550-Q1 U704 on SPI2, 40 MHz crystal, DAQ termination and ESD |
 | `08_CM5` | B | block sheet: four pages, harnesses `CM5_CAN` (TCAN4550 SPI, INT, RST), `CM5_PCIE` (PCIe lane, clock, CLKREQ, PERST, NVME_EN), `CM5_HOLDUP` (LTC3350 I2C, SMBALERT, PFO, CAPGD), `CM5_VN` (VN UART2 and SYNC_OUT buffer nets); the block's 30 ports to `00_Top` |
 | `08_1_CM5_Module` | B | U801A/B/E power, ground and unused MIPI/HDMI, U801D GPIO, U801C Ethernet/PCIe/USB, MCU links (U805) |
 | `08_2_CM5_NVMe_CAN` | B | J801 M.2 NVMe with the 3V3_NVME buck (U802), U803 TCAN4550 DAQ CAN controller |

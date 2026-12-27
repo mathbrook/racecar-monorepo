@@ -1,0 +1,1303 @@
+{
+ "ifaces": {
+  "MCU_ADC": [
+   "ADC_APPS1",
+   "ADC_APPS2",
+   "ADC_BSE",
+   "ADC_BRAKE_F",
+   "ADC_BRAKE_R",
+   "ADC_STEER",
+   "ADC_EBS_1",
+   "ADC_EBS_2",
+   "ADC_SDC_IN",
+   "ADC_SDC_OUT",
+   "ADC_SENS_A",
+   "ADC_SENS_B",
+   "ADC_SPARE_1",
+   "ADC_SPARE_2",
+   "ADC_SPARE_3",
+   "ADC_SPARE_4",
+   "ADC_SPARE_5",
+   "ADC_SPARE_6"
+  ],
+  "SAFETY_IN": [
+   "DSMS_SENSE",
+   "EBS_STATE",
+   "RES_GO",
+   "RES_STOP_SENSE",
+   "TS_ACTIVE_SENSE"
+  ],
+  "BSPD_STATUS": [
+   "BSPD_BRAKE_HIGH",
+   "BSPD_CURRENT_HIGH",
+   "BSPD_SENSOR_OK",
+   "BSPD_FAULT"
+  ],
+  "INV_EN": [
+   "INV_EN_FL",
+   "INV_EN_FR",
+   "INV_EN_RL",
+   "INV_EN_RR"
+  ],
+  "SAFETY_OUT": [
+   "DV_RELAY_COIL",
+   "EBS_VALVE_1",
+   "EBS_VALVE_2",
+   "STEER_EN",
+   "ASSI_YELLOW",
+   "ASSI_BLUE",
+   "DV_ALERT_SOUND",
+   "RTD_BUZZER",
+   "LOWSIDE_1",
+   "LOWSIDE_2",
+   "WDT_KICK",
+   "WDT_ARM",
+   "SAFE_EN_RB"
+  ],
+  "HS_CTRL": [
+   "HS_DIAG_EN",
+   "HS_SEH",
+   "HS_SEL",
+   "HS_FAULT",
+   "HS_CS_1",
+   "HS_CS_2",
+   "HS_CS_3",
+   "HS_CS_4"
+  ],
+  "POWER_CTRL": [
+   "LV_SENSE",
+   "LV_FAULT",
+   "HOLDUP_EN",
+   "EN_NET",
+   "PG_NET",
+   "EN_CM5",
+   "PG_CM5",
+   "EN_ORIN",
+   "PG_ORIN",
+   "EN_FRONT",
+   "PG_FRONT",
+   "EN_VN",
+   "EN_LIDAR",
+   "PG_LIDAR"
+  ],
+  "MCU_UART": [
+   "MCU_CONSOLE_TX",
+   "MCU_CONSOLE_RX",
+   "VN_UART1_TX",
+   "VN_UART1_RX",
+   "GSS_TX",
+   "GSS_RX"
+  ],
+  "MCU_CAN": [
+   "MCU_CAN_ACC_TX",
+   "MCU_CAN_ACC_RX",
+   "MCU_CAN_FRONT_TX",
+   "MCU_CAN_FRONT_RX",
+   "MCU_CAN_INV_TX",
+   "MCU_CAN_INV_RX",
+   "CAN_STB"
+  ],
+  "DAQ_SPI": [
+   "DAQ_CANFD_SCK",
+   "DAQ_CANFD_MOSI",
+   "DAQ_CANFD_MISO",
+   "DAQ_CANFD_CS",
+   "DAQ_CANFD_INT"
+  ],
+  "CM5_LINK": [
+   "CM5_RUN",
+   "CM5_SHUTDOWN_REQ",
+   "CM5_HEARTBEAT",
+   "CM5_SPI_SCK",
+   "CM5_SPI_MOSI",
+   "CM5_SPI_MISO",
+   "CM5_SPI_CS"
+  ],
+  "ORIN_LINK": [
+   "ORIN_SYS_RESET",
+   "ORIN_SHUTDOWN_REQ",
+   "ORIN_HEARTBEAT"
+  ],
+  "NET_MGMT": [
+   "NET_SPI_SCK",
+   "NET_SPI_MOSI",
+   "NET_SPI_MISO",
+   "NET_SPI_CS",
+   "NET_INT",
+   "NET_RESET"
+  ],
+  "BSPD_SENSORS": [
+   "BSPD_BRAKE_PRESS",
+   "BSPD_HALL",
+   "BSPD_SENS_5V"
+  ],
+  "SDC_BSPD": [
+   "SDC_BSPD_IN",
+   "SDC_BSPD_OUT"
+  ],
+  "CAN_DAQ": [
+   "CAN_DAQ_H",
+   "CAN_DAQ_L"
+  ],
+  "CAN_BUSES": [
+   "CAN_ACC_H",
+   "CAN_ACC_L",
+   "CAN_FRONT_H",
+   "CAN_FRONT_L",
+   "CAN_INV_H",
+   "CAN_INV_L"
+  ],
+  "CM5_EXT": [
+   "CM5_NRPIBOOT",
+   "LIDAR_SYNC",
+   "UART_CM5_CONSOLE_RX",
+   "UART_CM5_CONSOLE_TX",
+   "USB_CM5_BOOT_N",
+   "USB_CM5_BOOT_P",
+   "USB_TELEMETRY_N",
+   "USB_TELEMETRY_P",
+   "USB_TELEMETRY_VBUS_EN",
+   "VN_SYNC_OUT",
+   "VN_UART2_RX",
+   "VN_UART2_TX"
+  ],
+  "ETH_CM5": [
+   "ETH_CM5_TRD0_N",
+   "ETH_CM5_TRD0_P",
+   "ETH_CM5_TRD1_N",
+   "ETH_CM5_TRD1_P",
+   "ETH_CM5_TRD2_N",
+   "ETH_CM5_TRD2_P",
+   "ETH_CM5_TRD3_N",
+   "ETH_CM5_TRD3_P"
+  ],
+  "ETH_DEBUG": [
+   "ETH_DEBUG_TRD0_N",
+   "ETH_DEBUG_TRD0_P",
+   "ETH_DEBUG_TRD1_N",
+   "ETH_DEBUG_TRD1_P",
+   "ETH_DEBUG_TRD2_N",
+   "ETH_DEBUG_TRD2_P",
+   "ETH_DEBUG_TRD3_N",
+   "ETH_DEBUG_TRD3_P"
+  ],
+  "ETH_LIDAR": [
+   "ETH_LIDAR_TRD0_N",
+   "ETH_LIDAR_TRD0_P",
+   "ETH_LIDAR_TRD1_N",
+   "ETH_LIDAR_TRD1_P",
+   "ETH_LIDAR_TRD2_N",
+   "ETH_LIDAR_TRD2_P",
+   "ETH_LIDAR_TRD3_N",
+   "ETH_LIDAR_TRD3_P",
+   "LIDAR_PWR"
+  ],
+  "GMSL_COAX": [
+   "GMSL2_CAM0",
+   "GMSL2_CAM1",
+   "POC_CAM0",
+   "POC_CAM1"
+  ],
+  "SENSOR_IN": [
+   "AIN_SPARE_1",
+   "AIN_SPARE_2",
+   "AIN_SPARE_3",
+   "AIN_SPARE_4",
+   "AIN_SPARE_5",
+   "AIN_SPARE_6",
+   "APPS1",
+   "APPS2",
+   "BRAKE_PRESS_F",
+   "BRAKE_PRESS_R",
+   "BSE",
+   "DSMS_SENSE_EXT",
+   "EBS_PRESS_1",
+   "EBS_PRESS_2",
+   "EBS_STATE_EXT",
+   "RES_GO_EXT",
+   "RES_STOP_SENSE_EXT",
+   "STEER_ANGLE",
+   "TS_ACTIVE_SENSE_EXT"
+  ],
+  "ORIN_EXT": [
+   "ORIN_FORCE_RECOVERY_N",
+   "UART_ORIN_CONSOLE_RX",
+   "UART_ORIN_CONSOLE_TX",
+   "USB_ORIN_RECOVERY_N",
+   "USB_ORIN_RECOVERY_P"
+  ],
+  "SAFETY_EXT": [
+   "ASSI_BLUE_EXT",
+   "ASSI_YELLOW_EXT",
+   "DV_ALERT_SOUND_EXT",
+   "DV_RELAY_COIL_EXT",
+   "EBS_VALVE_1_EXT",
+   "EBS_VALVE_2_EXT",
+   "INV_EN_FL_EXT",
+   "INV_EN_FR_EXT",
+   "INV_EN_RL_EXT",
+   "INV_EN_RR_EXT",
+   "LOWSIDE_1_EXT",
+   "LOWSIDE_2_EXT",
+   "RTD_BUZZER_EXT",
+   "STEER_EN_EXT"
+  ],
+  "ETH_ORIN": [
+   "ETH_ORIN_TRD0_N",
+   "ETH_ORIN_TRD0_P",
+   "ETH_ORIN_TRD1_N",
+   "ETH_ORIN_TRD1_P",
+   "ETH_ORIN_TRD2_N",
+   "ETH_ORIN_TRD2_P",
+   "ETH_ORIN_TRD3_N",
+   "ETH_ORIN_TRD3_P"
+  ],
+  "ORIN_CAMERA": [
+   "GMSL_I2C_SCL",
+   "GMSL_I2C_SDA",
+   "ORIN_CSI0_CLK_N",
+   "ORIN_CSI0_CLK_P",
+   "ORIN_CSI0_D0_N",
+   "ORIN_CSI0_D0_P",
+   "ORIN_CSI0_D1_N",
+   "ORIN_CSI0_D1_P",
+   "ORIN_CSI1_D0_N",
+   "ORIN_CSI1_D0_P",
+   "ORIN_CSI1_D1_N",
+   "ORIN_CSI1_D1_P",
+   "ORIN_CSI2_CLK_N",
+   "ORIN_CSI2_CLK_P",
+   "ORIN_CSI2_D0_N",
+   "ORIN_CSI2_D0_P",
+   "ORIN_CSI2_D1_N",
+   "ORIN_CSI2_D1_P",
+   "ORIN_CSI3_D0_N",
+   "ORIN_CSI3_D0_P",
+   "ORIN_CSI3_D1_N",
+   "ORIN_CSI3_D1_P"
+  ]
+ },
+ "singles": [
+  "ACT_IN",
+  "FRONT_PWR",
+  "LV_IN",
+  "VN_PWR",
+  "WDT_CLR_N"
+ ],
+ "blocks": {
+  "MCU": [
+   "BSPD_STATUS",
+   "CM5_LINK",
+   "DAQ_SPI",
+   "HS_CTRL",
+   "INV_EN",
+   "MCU_ADC",
+   "MCU_CAN",
+   "MCU_UART",
+   "NET_MGMT",
+   "ORIN_LINK",
+   "POWER_CTRL",
+   "SAFETY_IN",
+   "SAFETY_OUT",
+   "w:WDT_CLR_N"
+  ],
+  "MCU_Analog": [
+   "MCU_ADC",
+   "SAFETY_IN",
+   "SDC_BSPD",
+   "SENSOR_IN"
+  ],
+  "Rails": [
+   "MCU_ADC",
+   "POWER_CTRL"
+  ],
+  "BSPD": [
+   "BSPD_SENSORS",
+   "BSPD_STATUS",
+   "SDC_BSPD"
+  ],
+  "Safety_Outputs": [
+   "HS_CTRL",
+   "INV_EN",
+   "SAFETY_EXT",
+   "SAFETY_OUT",
+   "w:WDT_CLR_N"
+  ],
+  "Power_Input": [
+   "POWER_CTRL",
+   "w:ACT_IN",
+   "w:FRONT_PWR",
+   "w:LV_IN",
+   "w:VN_PWR"
+  ],
+  "CM5": [
+   "CAN_DAQ",
+   "CM5_EXT",
+   "CM5_LINK",
+   "ETH_CM5",
+   "POWER_CTRL"
+  ],
+  "Ethernet": [
+   "ETH_CM5",
+   "ETH_DEBUG",
+   "ETH_LIDAR",
+   "ETH_ORIN",
+   "NET_MGMT",
+   "POWER_CTRL"
+  ],
+  "Orin": [
+   "CAN_DAQ",
+   "ETH_ORIN",
+   "ORIN_CAMERA",
+   "ORIN_EXT",
+   "ORIN_LINK",
+   "POWER_CTRL"
+  ],
+  "Connectors": [
+   "BSPD_SENSORS",
+   "CAN_BUSES",
+   "CAN_DAQ",
+   "CM5_EXT",
+   "ETH_DEBUG",
+   "ETH_LIDAR",
+   "GMSL_COAX",
+   "MCU_UART",
+   "ORIN_EXT",
+   "SAFETY_EXT",
+   "SDC_BSPD",
+   "SENSOR_IN",
+   "w:ACT_IN",
+   "w:FRONT_PWR",
+   "w:LV_IN",
+   "w:VN_PWR"
+  ],
+  "CAN": [
+   "CAN_BUSES",
+   "CAN_DAQ",
+   "DAQ_SPI",
+   "MCU_CAN"
+  ],
+  "GMSL2": [
+   "GMSL_COAX",
+   "ORIN_CAMERA"
+  ]
+ },
+ "name2blocks": {
+  "EN_FRONT": [
+   "MCU",
+   "Power_Input"
+  ],
+  "EN_VN": [
+   "MCU",
+   "Power_Input"
+  ],
+  "LV_FAULT": [
+   "MCU",
+   "Power_Input"
+  ],
+  "LV_SENSE": [
+   "MCU",
+   "Power_Input"
+  ],
+  "PG_FRONT": [
+   "MCU",
+   "Power_Input"
+  ],
+  "ACT_IN": [
+   "Connectors",
+   "Power_Input"
+  ],
+  "FRONT_PWR": [
+   "Connectors",
+   "Power_Input"
+  ],
+  "LV_IN": [
+   "Connectors",
+   "Power_Input"
+  ],
+  "VN_PWR": [
+   "Connectors",
+   "Power_Input"
+  ],
+  "ADC_SENS_A": [
+   "MCU",
+   "Rails"
+  ],
+  "ADC_SENS_B": [
+   "MCU",
+   "Rails"
+  ],
+  "EN_CM5": [
+   "MCU",
+   "Rails"
+  ],
+  "EN_NET": [
+   "MCU",
+   "Rails"
+  ],
+  "PG_CM5": [
+   "MCU",
+   "Rails"
+  ],
+  "PG_NET": [
+   "Ethernet",
+   "MCU",
+   "Rails"
+  ],
+  "HOLDUP_EN": [
+   "CM5",
+   "MCU",
+   "Rails"
+  ],
+  "BSPD_BRAKE_HIGH": [
+   "BSPD",
+   "MCU"
+  ],
+  "BSPD_CURRENT_HIGH": [
+   "BSPD",
+   "MCU"
+  ],
+  "BSPD_FAULT": [
+   "BSPD",
+   "MCU"
+  ],
+  "BSPD_SENSOR_OK": [
+   "BSPD",
+   "MCU"
+  ],
+  "BSPD_BRAKE_PRESS": [
+   "BSPD",
+   "Connectors"
+  ],
+  "BSPD_HALL": [
+   "BSPD",
+   "Connectors"
+  ],
+  "BSPD_SENS_5V": [
+   "BSPD",
+   "Connectors"
+  ],
+  "SDC_BSPD_IN": [
+   "BSPD",
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "SDC_BSPD_OUT": [
+   "BSPD",
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "ADC_APPS1": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_APPS2": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_BRAKE_F": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_BRAKE_R": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_BSE": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_EBS_1": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_EBS_2": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_SDC_IN": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_SDC_OUT": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_SPARE_1": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_SPARE_2": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_SPARE_3": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_SPARE_4": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_SPARE_5": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_SPARE_6": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "ADC_STEER": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "DSMS_SENSE": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "EBS_STATE": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "RES_GO": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "RES_STOP_SENSE": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "TS_ACTIVE_SENSE": [
+   "MCU",
+   "MCU_Analog"
+  ],
+  "EN_ORIN": [
+   "MCU",
+   "Orin"
+  ],
+  "ORIN_HEARTBEAT": [
+   "MCU",
+   "Orin"
+  ],
+  "ORIN_SHUTDOWN_REQ": [
+   "MCU",
+   "Orin"
+  ],
+  "ORIN_SYS_RESET": [
+   "MCU",
+   "Orin"
+  ],
+  "PG_ORIN": [
+   "MCU",
+   "Orin"
+  ],
+  "EN_LIDAR": [
+   "Ethernet",
+   "MCU"
+  ],
+  "NET_INT": [
+   "Ethernet",
+   "MCU"
+  ],
+  "NET_RESET": [
+   "Ethernet",
+   "MCU"
+  ],
+  "NET_SPI_CS": [
+   "Ethernet",
+   "MCU"
+  ],
+  "NET_SPI_MISO": [
+   "Ethernet",
+   "MCU"
+  ],
+  "NET_SPI_MOSI": [
+   "Ethernet",
+   "MCU"
+  ],
+  "NET_SPI_SCK": [
+   "Ethernet",
+   "MCU"
+  ],
+  "PG_LIDAR": [
+   "Ethernet",
+   "MCU"
+  ],
+  "CM5_HEARTBEAT": [
+   "CM5",
+   "MCU"
+  ],
+  "CM5_RUN": [
+   "CM5",
+   "MCU"
+  ],
+  "CM5_SHUTDOWN_REQ": [
+   "CM5",
+   "MCU"
+  ],
+  "CM5_SPI_CS": [
+   "CM5",
+   "MCU"
+  ],
+  "CM5_SPI_MISO": [
+   "CM5",
+   "MCU"
+  ],
+  "CM5_SPI_MOSI": [
+   "CM5",
+   "MCU"
+  ],
+  "CM5_SPI_SCK": [
+   "CM5",
+   "MCU"
+  ],
+  "CAN_STB": [
+   "CAN",
+   "MCU"
+  ],
+  "DAQ_CANFD_CS": [
+   "CAN",
+   "MCU"
+  ],
+  "DAQ_CANFD_INT": [
+   "CAN",
+   "MCU"
+  ],
+  "DAQ_CANFD_MISO": [
+   "CAN",
+   "MCU"
+  ],
+  "DAQ_CANFD_MOSI": [
+   "CAN",
+   "MCU"
+  ],
+  "DAQ_CANFD_SCK": [
+   "CAN",
+   "MCU"
+  ],
+  "MCU_CAN_ACC_RX": [
+   "CAN",
+   "MCU"
+  ],
+  "MCU_CAN_ACC_TX": [
+   "CAN",
+   "MCU"
+  ],
+  "MCU_CAN_FRONT_RX": [
+   "CAN",
+   "MCU"
+  ],
+  "MCU_CAN_FRONT_TX": [
+   "CAN",
+   "MCU"
+  ],
+  "MCU_CAN_INV_RX": [
+   "CAN",
+   "MCU"
+  ],
+  "MCU_CAN_INV_TX": [
+   "CAN",
+   "MCU"
+  ],
+  "ASSI_BLUE": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "ASSI_YELLOW": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "DV_ALERT_SOUND": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "DV_RELAY_COIL": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "EBS_VALVE_1": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "EBS_VALVE_2": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "HS_CS_1": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "HS_CS_2": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "HS_CS_3": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "HS_CS_4": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "HS_DIAG_EN": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "HS_FAULT": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "HS_SEH": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "HS_SEL": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "INV_EN_FL": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "INV_EN_FR": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "INV_EN_RL": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "INV_EN_RR": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "LOWSIDE_1": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "LOWSIDE_2": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "RTD_BUZZER": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "SAFE_EN_RB": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "STEER_EN": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "WDT_ARM": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "WDT_KICK": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "MCU_CONSOLE_RX": [
+   "Connectors",
+   "MCU"
+  ],
+  "MCU_CONSOLE_TX": [
+   "Connectors",
+   "MCU"
+  ],
+  "VN_UART1_RX": [
+   "Connectors",
+   "MCU"
+  ],
+  "VN_UART1_TX": [
+   "Connectors",
+   "MCU"
+  ],
+  "WDT_CLR_N": [
+   "MCU",
+   "Safety_Outputs"
+  ],
+  "GSS_RX": [
+   "Connectors",
+   "MCU"
+  ],
+  "GSS_TX": [
+   "Connectors",
+   "MCU"
+  ],
+  "AIN_SPARE_1": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "AIN_SPARE_2": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "AIN_SPARE_3": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "AIN_SPARE_4": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "AIN_SPARE_5": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "AIN_SPARE_6": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "APPS1": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "APPS2": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "BRAKE_PRESS_F": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "BRAKE_PRESS_R": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "BSE": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "DSMS_SENSE_EXT": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "EBS_PRESS_1": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "EBS_PRESS_2": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "EBS_STATE_EXT": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "RES_GO_EXT": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "RES_STOP_SENSE_EXT": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "STEER_ANGLE": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "TS_ACTIVE_SENSE_EXT": [
+   "Connectors",
+   "MCU_Analog"
+  ],
+  "ASSI_BLUE_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "ASSI_YELLOW_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "DV_ALERT_SOUND_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "DV_RELAY_COIL_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "EBS_VALVE_1_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "EBS_VALVE_2_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "INV_EN_FL_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "INV_EN_FR_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "INV_EN_RL_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "INV_EN_RR_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "LOWSIDE_1_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "LOWSIDE_2_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "RTD_BUZZER_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "STEER_EN_EXT": [
+   "Connectors",
+   "Safety_Outputs"
+  ],
+  "CAN_ACC_H": [
+   "CAN",
+   "Connectors"
+  ],
+  "CAN_ACC_L": [
+   "CAN",
+   "Connectors"
+  ],
+  "CAN_FRONT_H": [
+   "CAN",
+   "Connectors"
+  ],
+  "CAN_FRONT_L": [
+   "CAN",
+   "Connectors"
+  ],
+  "CAN_INV_H": [
+   "CAN",
+   "Connectors"
+  ],
+  "CAN_INV_L": [
+   "CAN",
+   "Connectors"
+  ],
+  "CAN_DAQ_H": [
+   "CAN",
+   "CM5",
+   "Connectors",
+   "Orin"
+  ],
+  "CAN_DAQ_L": [
+   "CAN",
+   "CM5",
+   "Connectors",
+   "Orin"
+  ],
+  "ETH_CM5_TRD0_N": [
+   "CM5",
+   "Ethernet"
+  ],
+  "ETH_CM5_TRD0_P": [
+   "CM5",
+   "Ethernet"
+  ],
+  "ETH_CM5_TRD1_N": [
+   "CM5",
+   "Ethernet"
+  ],
+  "ETH_CM5_TRD1_P": [
+   "CM5",
+   "Ethernet"
+  ],
+  "ETH_CM5_TRD2_N": [
+   "CM5",
+   "Ethernet"
+  ],
+  "ETH_CM5_TRD2_P": [
+   "CM5",
+   "Ethernet"
+  ],
+  "ETH_CM5_TRD3_N": [
+   "CM5",
+   "Ethernet"
+  ],
+  "ETH_CM5_TRD3_P": [
+   "CM5",
+   "Ethernet"
+  ],
+  "CM5_NRPIBOOT": [
+   "CM5",
+   "Connectors"
+  ],
+  "LIDAR_SYNC": [
+   "CM5",
+   "Connectors"
+  ],
+  "UART_CM5_CONSOLE_RX": [
+   "CM5",
+   "Connectors"
+  ],
+  "UART_CM5_CONSOLE_TX": [
+   "CM5",
+   "Connectors"
+  ],
+  "USB_CM5_BOOT_N": [
+   "CM5",
+   "Connectors"
+  ],
+  "USB_CM5_BOOT_P": [
+   "CM5",
+   "Connectors"
+  ],
+  "USB_TELEMETRY_N": [
+   "CM5",
+   "Connectors"
+  ],
+  "USB_TELEMETRY_P": [
+   "CM5",
+   "Connectors"
+  ],
+  "USB_TELEMETRY_VBUS_EN": [
+   "CM5",
+   "Connectors"
+  ],
+  "VN_SYNC_OUT": [
+   "CM5",
+   "Connectors"
+  ],
+  "VN_UART2_RX": [
+   "CM5",
+   "Connectors"
+  ],
+  "VN_UART2_TX": [
+   "CM5",
+   "Connectors"
+  ],
+  "ETH_ORIN_TRD0_N": [
+   "Ethernet",
+   "Orin"
+  ],
+  "ETH_ORIN_TRD0_P": [
+   "Ethernet",
+   "Orin"
+  ],
+  "ETH_ORIN_TRD1_N": [
+   "Ethernet",
+   "Orin"
+  ],
+  "ETH_ORIN_TRD1_P": [
+   "Ethernet",
+   "Orin"
+  ],
+  "ETH_ORIN_TRD2_N": [
+   "Ethernet",
+   "Orin"
+  ],
+  "ETH_ORIN_TRD2_P": [
+   "Ethernet",
+   "Orin"
+  ],
+  "ETH_ORIN_TRD3_N": [
+   "Ethernet",
+   "Orin"
+  ],
+  "ETH_ORIN_TRD3_P": [
+   "Ethernet",
+   "Orin"
+  ],
+  "ORIN_FORCE_RECOVERY_N": [
+   "Connectors",
+   "Orin"
+  ],
+  "UART_ORIN_CONSOLE_RX": [
+   "Connectors",
+   "Orin"
+  ],
+  "UART_ORIN_CONSOLE_TX": [
+   "Connectors",
+   "Orin"
+  ],
+  "USB_ORIN_RECOVERY_N": [
+   "Connectors",
+   "Orin"
+  ],
+  "USB_ORIN_RECOVERY_P": [
+   "Connectors",
+   "Orin"
+  ],
+  "GMSL_I2C_SCL": [
+   "GMSL2",
+   "Orin"
+  ],
+  "GMSL_I2C_SDA": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI0_CLK_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI0_CLK_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI0_D0_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI0_D0_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI0_D1_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI0_D1_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI1_D0_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI1_D0_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI1_D1_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI1_D1_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI2_CLK_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI2_CLK_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI2_D0_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI2_D0_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI2_D1_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI2_D1_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI3_D0_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI3_D0_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI3_D1_N": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ORIN_CSI3_D1_P": [
+   "GMSL2",
+   "Orin"
+  ],
+  "ETH_DEBUG_TRD0_N": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_DEBUG_TRD0_P": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_DEBUG_TRD1_N": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_DEBUG_TRD1_P": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_DEBUG_TRD2_N": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_DEBUG_TRD2_P": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_DEBUG_TRD3_N": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_DEBUG_TRD3_P": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_LIDAR_TRD0_N": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_LIDAR_TRD0_P": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_LIDAR_TRD1_N": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_LIDAR_TRD1_P": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_LIDAR_TRD2_N": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_LIDAR_TRD2_P": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_LIDAR_TRD3_N": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "ETH_LIDAR_TRD3_P": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "LIDAR_PWR": [
+   "Connectors",
+   "Ethernet"
+  ],
+  "GMSL2_CAM0": [
+   "Connectors",
+   "GMSL2"
+  ],
+  "GMSL2_CAM1": [
+   "Connectors",
+   "GMSL2"
+  ],
+  "POC_CAM0": [
+   "Connectors",
+   "GMSL2"
+  ],
+  "POC_CAM1": [
+   "Connectors",
+   "GMSL2"
+  ]
+ }
+}
