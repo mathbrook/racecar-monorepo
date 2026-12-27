@@ -37,7 +37,8 @@
         inherit vehicle;
         ksu_daq = daq.packages.${system}."ksu_daq-${vehicle}";
         vcu-sil = vcu.packages.${system}."sil-${vehicle}";
-        inherit (autonomy.packages.${system}) ksu_autonomy;
+        # With the LiDAR cone detector (PCL), for --sensors rendered-lidar
+        ksu_autonomy = autonomy.packages.${system}.ksu_autonomy_lidar;
       };
     in
     {

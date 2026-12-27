@@ -87,6 +87,7 @@ std::vector<LidarCone> detect_cones(const std::vector<LidarPoint>& scan, const L
   cloud->reserve(scan.size() / 4);
   const double r2_min = c.range_min_m * c.range_min_m, r2_max = c.range_max_m * c.range_max_m;
   for (const auto& p : scan) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;  // no return, or garbage
     const double x = m.x + xx * p.x + xy * p.y + xz * p.z, y = m.y + yx * p.x + yy * p.y + yz * p.z,
                  z = m.z + zx * p.x + zy * p.y + zz * p.z;
     const double dx = x - m.x, dy = y - m.y, r2 = dx * dx + dy * dy;
@@ -96,14 +97,15 @@ std::vector<LidarCone> detect_cones(const std::vector<LidarPoint>& scan, const L
     q.x = float(x);
     q.y = float(y);
     q.z = float(z);
-    q.intensity = p.intensity;
+    q.intensity = std::isfinite(p.intensity) ? p.intensity : 0.0f;
     cloud->push_back(q);
   }
   t.points_kept = int(cloud->size());
   t.crop_ms = ms_since(start);
 
   // The ground: a plane near level through the low returns (RANSAC, PCL's fixed seed: the same
-  // scan gives the same plane). Without one (nothing low), the ground is base_link's z = 0
+  // scan gives the same plane). Without one (too little low, or no plane through most of it), the ground
+  // is base_link's z = 0
   start = Clock::now();
   double a = 0, b = 0, cz = 1, d = 0;
   {
@@ -124,7 +126,11 @@ std::vector<LidarCone> detect_cones(const std::vector<LidarPoint>& scan, const L
       pcl::ModelCoefficients coefficients;
       pcl::PointIndices inliers;
       seg.segment(inliers, coefficients);
-      if (coefficients.values.size() == 4 && !inliers.indices.empty()) {
+      // A plane through only a few of the low returns isn't the ground (a car beside, a kerb, grass):
+      // base_link's z = 0 is a better guess
+      if (coefficients.values.size() == 4 &&
+          double(inliers.indices.size()) >= c.ground_min_inlier_share * double(low->size())) {
+        t.ground_fitted = true;
         a = coefficients.values[0];
         b = coefficients.values[1];
         cz = coefficients.values[2];

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -163,6 +164,58 @@ TEST(LidarCones, NothingOnAnEmptyGround) {
     }
   }
   EXPECT_TRUE(ksu_autonomy::detect_cones(scan, kMount).empty());
+}
+
+// A small cone's returns at (x, y) in base_link, in the sensor's frame: rings up its near side
+void add_cone(std::vector<LidarPoint>& scan, double x, double y) {
+  for (double h = 0.04; h <= 0.32; h += 0.035) {
+    const double r = 0.09 - 0.07 * h / 0.325;
+    for (int k = -2; k <= 2; ++k) {
+      const double a = std::atan2(y - kMount.y, x - kMount.x) + M_PI + 0.3 * k;
+      scan.push_back({float(x + r * std::cos(a) - kMount.x), float(y + r * std::sin(a) - kMount.y),
+                      float(h - kMount.z), 20, 0});
+    }
+  }
+}
+
+TEST(LidarCones, NoPlaneThroughMostOfTheLowReturnsIsNoGround) {
+  // Low clutter with no plane through half of it (grass, a kerb): the ground stays base_link's
+  // z = 0, so the cone is as tall as it is
+  std::vector<LidarPoint> scan;
+  uint32_t seed = 1;
+  const auto next = [&] {
+    seed = seed * 1664525u + 1013904223u;
+    return double(seed >> 8) / double(1u << 24);
+  };
+  for (int i = 0; i < 2000; ++i) {
+    const double x = 3 + 15 * next(), y = -8 + 16 * next(), z = 0.14 * next();
+    scan.push_back({float(x - kMount.x), float(y), float(z - kMount.z), 10, 0});
+  }
+  add_cone(scan, 6, 1.5);
+  ksu_autonomy::LidarConesConfig config;
+  config.cluster_min_points = 20;  // the clutter's own clumps aren't cones
+  ksu_autonomy::LidarConesTimings t;
+  const auto cones = ksu_autonomy::detect_cones(scan, kMount, config, &t);
+  EXPECT_FALSE(t.ground_fitted);
+  ASSERT_EQ(cones.size(), 1u);
+  EXPECT_NEAR(cones[0].x, 6, 0.1);
+  EXPECT_NEAR(cones[0].y, 1.5, 0.1);
+  EXPECT_NEAR(cones[0].height, 0.285, 0.02);  // its top return, from z = 0
+}
+
+TEST(LidarCones, PointsWithNoReturnAreLeftOut) {
+  std::vector<LidarPoint> scan;
+  add_cone(scan, 6, -1.5);
+  const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+  for (int i = 0; i < 100; ++i) {
+    scan.push_back({inf, inf, inf, 0, 0});
+    scan.push_back({nan, 1, 0, 0, 0});
+  }
+  scan.push_back({4.5f, -1.5f, -0.05f, nan, 0});  // a return with no intensity: dark, not poison
+  const auto cones = ksu_autonomy::detect_cones(scan, kMount);
+  ASSERT_EQ(cones.size(), 1u);
+  EXPECT_NEAR(cones[0].x, 6, 0.1);
+  EXPECT_NEAR(cones[0].y, -1.5, 0.1);
 }
 
 }  // namespace

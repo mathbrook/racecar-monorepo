@@ -14,6 +14,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -30,6 +31,8 @@
 #include "ksu_autonomy/liveliness.hpp"
 #include "ksu_autonomy/lockstep.hpp"
 #include "ksu_autonomy/transport.hpp"
+
+static_assert(std::endian::native == std::endian::little, "foxglove.PointCloud's fields are little-endian");
 
 namespace {
 
@@ -61,7 +64,10 @@ ksu::autonomy::v1::ConeColor to_proto(LidarConeColour c) {
   return ksu::autonomy::v1::CONE_COLOR_UNSPECIFIED;
 }
 
-// The scan's points, by its fields' names (x, y, z, and intensity and ring if it has them)
+// The scan's points, by its fields' names (x, y, z, and intensity and ring if it has them). A field
+// that doesn't fit in a point's stride makes the scan unreadable. The bytes are copied as they are:
+// foxglove.PackedElementField says little-endian, which every machine the stack runs on is (x86, the
+// Pi's and the Orin's arm64)
 bool unpack(const foxglove::PointCloud& cloud, std::vector<ksu_autonomy::LidarPoint>& out) {
   int ox = -1, oy = -1, oz = -1, oi = -1, oring = -1;
   for (const auto& f : cloud.fields()) {
@@ -80,6 +86,8 @@ bool unpack(const foxglove::PointCloud& cloud, std::vector<ksu_autonomy::LidarPo
   }
   const size_t stride = cloud.point_stride();
   if (ox < 0 || oy < 0 || oz < 0 || stride == 0) return false;
+  const auto fits = [&](int offset, size_t size) { return offset < 0 || size_t(offset) + size <= stride; };
+  if (!fits(ox, 4) || !fits(oy, 4) || !fits(oz, 4) || !fits(oi, 4) || !fits(oring, 2)) return false;
   const auto& data = cloud.data();
   out.resize(data.size() / stride);
   for (size_t i = 0; i < out.size(); ++i) {

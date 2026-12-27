@@ -44,6 +44,8 @@
           inherit protos daq devices;
           revision = self.shortRev or self.dirtyShortRev or "unknown";
         };
+        # With the LiDAR cone detector (PCL): the sim's build (big-sim --sensors rendered-lidar)
+        ksu_autonomy_lidar = final.ksu_autonomy.override { withLidar = true; };
       };
 
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system:
@@ -57,13 +59,15 @@
 
       packages = forAllSystems (pkgs: {
         default = pkgs.ksu_autonomy;
-        inherit (pkgs) ksu_autonomy mcap-cpp kalman;
+        inherit (pkgs) ksu_autonomy ksu_autonomy_lidar mcap-cpp kalman;
       });
 
       # The build (its unit tests and smoke test), and the linting: clang-format on the
       # C++, buf lint on the protos. All quick; none runs the sim.
       checks = forAllSystems (pkgs: {
         build = pkgs.ksu_autonomy;
+        # The LiDAR detector and its test (PCL): x86 only in CI
+        build-lidar = pkgs.ksu_autonomy_lidar;
 
         clang-format = pkgs.runCommand "ksu-autonomy-clang-format" {
           nativeBuildInputs = [ pkgs.clang-tools ];
@@ -92,7 +96,7 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          inputsFrom = [ pkgs.ksu_autonomy ];
+          inputsFrom = [ pkgs.ksu_autonomy_lidar ];  # PCL too, for -DKSU_AUTONOMY_LIDAR=ON
           packages = [ pkgs.clang-tools pkgs.buf ];
         };
       });

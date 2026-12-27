@@ -13,7 +13,9 @@ jobs:
       matrix:
         include:
           # The build runs the unit tests and the smoke test; linting needs only one arch
-          - { runner: ubuntu-latest, system: x86_64-linux, checks: build clang-format buf-lint }
+          # build-lidar: with the LiDAR cone detector (PCL, ~440 MB), as big-sim has it; the car's
+          # default build leaves it out
+          - { runner: ubuntu-latest, system: x86_64-linux, checks: build build-lidar clang-format buf-lint }
           # The Pi's and the Orin's arch, natively (free arm runners for public repos)
           - { runner: ubuntu-24.04-arm, system: aarch64-linux, checks: build }
     runs-on: ${{ matrix.runner }}

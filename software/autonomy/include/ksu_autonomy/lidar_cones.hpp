@@ -50,6 +50,8 @@ struct LidarConesConfig {
   // what's within ground_threshold_m of it is ground
   double ground_seed_m = 0.15, ground_threshold_m = 0.03, ground_max_tilt_deg = 10;
   int ground_iterations = 100;
+  // The plane is the ground only if this share of the low returns lie on it; else base_link's z = 0
+  double ground_min_inlier_share = 0.5;
   // The clusters: Euclidean, points within this of each other
   double cluster_tolerance_m = 0.2;
   int cluster_min_points = 3, cluster_max_points = 3000;
@@ -73,6 +75,7 @@ struct LidarConesConfig {
 struct LidarConesTimings {
   double crop_ms = 0, ground_ms = 0, cluster_ms = 0, classify_ms = 0;
   int points_in = 0, points_kept = 0, points_above_ground = 0, clusters = 0;
+  bool ground_fitted = false;  // the RANSAC plane taken, not base_link's z = 0
 };
 
 // The cones in one scan (its points in the sensor's frame, the sensor at `mount` in base_link)
