@@ -1,0 +1,9 @@
+{"pages":{
+ "a1":{"file":"05_1_Analog_In_A.SchDoc","title":"Analog inputs A","x":12700,"top":10300},
+ "a2":{"file":"05_2_Analog_In_B.SchDoc","title":"Analog inputs B","x":12700,"top":10300},
+ "s1":{"file":"05_3_Spare_Analog_A.SchDoc","title":"Spare analog A","x":12700,"top":10300},
+ "s2":{"file":"05_4_Spare_Analog_B.SchDoc","title":"Spare analog B","x":12700,"top":10300},
+ "d1":{"file":"05_5_Digital_In_A.SchDoc","title":"Digital inputs A","x":12700,"top":10300},
+ "d2":{"file":"05_6_Digital_In_B.SchDoc","title":"Digital inputs B and buffers","x":1000,"top":5500}},
+ "harness":{"DIN_SENSE":["DIN_DSMS_SENSE","DIN_RES_GO","DIN_RES_STOP_SENSE"]},
+ "order":["a1","a2","s1","s2","d1","d2"]}

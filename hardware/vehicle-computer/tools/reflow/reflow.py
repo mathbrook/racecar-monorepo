@@ -29,7 +29,7 @@ PROPS = {
     "ePort": "Name,Location.X,Location.Y,IOType,Width,Style",
     "ePowerObject": "Text,Location.X,Location.Y,Style,Orientation",
     "eNoERC": "Location.X,Location.Y",
-    "eLabel": "Text,Location.X,Location.Y,OwnerPartId",
+    "eLabel": "Text,Location.X,Location.Y,OwnerPartId,FontId",
     "eRectangle": "Location.X,Location.Y,Corner.X,Corner.Y,OwnerPartId",
     "eJunction": "Location.X,Location.Y",
     "eTextFrame": "Location.X,Location.Y,Corner.X,Corner.Y,Text",
@@ -147,6 +147,11 @@ def page(key, new, src):
             v = [list(map(float, p.split(","))) for p in x["set"].replace("Vertices=", "").split(";")]
             segs += [{"x1": v[i][0], "y1": v[i][1], "x2": v[i + 1][0], "y2": v[i + 1][1]} for i in range(len(v) - 1)]
     place(nd, "sch_place_wires", segs, {"length_units": "mil"})
+    fr = json.load(open(w("frames.json"))).get(key, []) if os.path.exists(w("frames.json")) else []
+    for f in fr:
+        call("app_set_active_document", {"file_path": nd})
+        r = call("sch_place_group_box", dict(f, document_path=nd, match_sheet=True, length_units="mil"))
+        print("frame", r.get("success"), f.get("title"))
     print(call("app_save_document", {"file_path": nd}).get("saved"), "DONE", key)
 
 
@@ -265,7 +270,7 @@ if __name__ == "__main__":
     elif c == "nl": sys.exit(1 if nl(a[0]) else 0)
     elif c == "png": [png(s) for s in a]
     elif c == "cmp": compare(*a)
-    elif c in ("erc", "sync"): pass
+    elif c in ("erc", "sync", "titles"): pass
     else: print(__doc__)
 
 
@@ -288,3 +293,13 @@ def sync(prefixes):
 
 if __name__ == "__main__" and sys.argv[1] in ("erc", "sync"):
     sys.exit(erc()) if sys.argv[1] == "erc" else sync(sys.argv[2:])
+
+
+def titles(path):
+    T = json.load(open(path))
+    r = call("proj_set_document_parameter", {"items": [{"file_path": doc(k), "name": "Title", "value": v} for k, v in T.items()]})
+    print("titles", r.get("succeeded") if isinstance(r, dict) else r)
+
+
+if __name__ == "__main__" and sys.argv[1] == "titles":
+    titles(sys.argv[2])
