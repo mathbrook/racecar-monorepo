@@ -157,3 +157,35 @@ models (some import into LTspice, encrypted ones need PSpice for TI).
 | S8 | 24 V PoE: LM5176 + TPS1H200A start-up into the Bullet's input capacitance, short at the M12 | PoE port | PSpice for TI |
 | S9 | USB-C VBUS hot-plug ringing (20 V PD into the board's VBUS capacitance and cable inductance) | TPS25730 abs max | LTspice |
 | S10 | GMSL2 PoC network S-parameters against the channel limits | 11_GMSL2 note | RF tool, or bench |
+
+
+### S1 results (2026-12-27, `sim/s1_input/`)
+
+Circuit simulated: SMBJ60CA at the connector, LTC4367 with 1 k (2512) + SMAJ30CA on VIN, two
+BSC079N10NS back to back (100 V, 7.9 mΩ), RGATE 5.1 k + CGATE 10 nF + 10 Ω per gate, then an
+ideal latched breaker (25.8 A, 1.5 ms) for the LM74930; 484 µF bulk, 300 nH wire with 200 Ω.
+Divider 1.62 M / 80.6 k / 28.0 k (E96): UV 7.96 V falling, OV 30.87 V rising (29.8-32.0 V with
+1 % parts and the 0.5 V ±1.5 % threshold).
+
+| Run | Result | Verdict |
+|---|---|---|
+| Hot plug 9/12/24 V at 17.6 A | inrush 1.4-1.8 A, on after 34 ms, Vgs ≤ 10.6 V | pass |
+| 24 → 60 V, 1 ms edge; 0 → 60 V in 1 s | cut-off at 31 V, `LV_PROT` ≤ 30.9 V, Vds 59.8 V | pass |
+| 24 → 60 V, 100 µs / 10 µs edge | the bulk charges through the on FETs before OV trips: 130 / 386 A, Vds up to 218 V | **fail** |
+| Reverse -24 / -36 V, slow | output 0 V | pass |
+| Reverse -45 / -60 V | the VIN clamp holds VIN and GATE at -35 V, so the second FET turns on: output follows | **fail** (LTC4367 VIN is rated ±40 V; the stage cannot block beyond about -39 V) |
+| Reverse -24 V, 1 µs edge | brief turn-on through R6 × gate capacitance (8 µs); did not converge without 100 nF on VIN | open |
+| ISO 7637-2 pulse 2a / pulse 1 | 2a absorbed by the bulk; pulse 1 drops the output 45 ms, never below -0.3 V | pass |
+| Brown-out 24 → 7 → 24 V | output back 43 ms (LTC4367) or 11 ms (LTC4367-1) after recovery | ok |
+| Short on `LV_PROT` at 24 V | 555 A peak, 3.8 J in the FET before the 1.5 ms trip, 456 A²s | check FET pulse SOA; the fuse clears first |
+
+**Consequences for the 01_1 redraw** (each a recommendation):
+1. Reverse blocking to -60 V comes from the LM74930 stage behind it (its anode is rated to -65 V),
+   not the LTC4367; keep the LM74930 and check its stage at -60 V in S1b.
+2. A bench supply switched on at 60 V is not the failing case (the LTC4367 waits 34 ms before it
+   turns the FETs on, and the SMBJ60CA does not conduct at 60 V). The failing case is a fast
+   24 → 60 V edge with the FETs already on. Accept it (a bench supply cannot slew 36 V in 100 µs
+   into 484 µF), or add a series inductor ahead of the bulk.
+3. Use **LTC4367-1** (500 µs recovery): every OV/UV event otherwise costs 43 ms of output.
+4. R6 1 k 2512 and the SMAJ30CA run at 0.7/0.9 W at a continuous 60 V: fine for minutes, not hours;
+   size R6 2 W (2 x 2512) or accept.

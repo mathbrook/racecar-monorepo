@@ -1,0 +1,104 @@
+* S1 LV input front end - r3c_rev36_10ms_cvin100n
+Vs src0 0 PWL(0 0 10m -36)
+Rri src0 src 0.001
+Rw src w1 20m
+Lw w1 w2 300n
+Rlw w1 w2 200
+Rf w2 lvin 2m
+D1a lvin tm1 TVS60
+D1b 0 tm1 TVS60
+Vsns lvin d1 0
+M1 d1 g1 s BSC079N10NS
+M2 vo g2 s BSC079N10NS
+R5a g g1 10
+R5b g g2 10
+Rgate g cgn 5.1k
+Cgate cgn 0 10n
+XU1 0 ov uv vinp g vo flt shdn LTC4367
+R6 lvin vinp 1k
+Cvin vinp 0 100n
+D3a vinp tm3 TVS30
+D3b 0 tm3 TVS30
+R4 vinp shdn 510k
+Rt lvin uv 1.62e+06
+Rm uv ov 80600
+Rb ov 0 28000
+Rflt vo flt 100k
+* breaker (behavioral): opens 1.5 ms after I>25.8 A, latched
+Sbrk vo lvp clos 0 SWB
+Bclos clos 0 V=1-V(lat)
+Ct tm 0 1u
+Rtm tm 0 1G
+Bt 0 tm I=u(I(Vsns)-25.8)*0.6667m-(1-u(I(Vsns)-25.8))*0.6667m*u(V(tm))
+Blat lat 0 V=max(u(V(tm)-1),u(V(lat)-0.5))
+Cb1 lvp n1 4.7u
+Rb1 n1 0 5m
+Cb2 lvp n2 4.7u
+Rb2 n2 0 5m
+Cb3 lvp n3 4.7u
+Rb3 n3 0 5m
+Cbulk lvp n4 470u
+Rbulk n4 0 20m
+Rload lvp 0 4.8
+
+
+* probes
+Bvds1 vds1 0 V=V(d1)-V(s)
+Bvds2 vds2 0 V=V(vo)-V(s)
+Bvgs1 vgs1 0 V=V(g1)-V(s)
+Bvgs2 vgs2 0 V=V(g2)-V(s)
+Bgv gv 0 V=V(g)-V(vo)
+Bicap icap 0 V=I(Vsns)-I(Rload)
+Bptvs ptvs 0 V=V(lvin)*I(D1a)
+Bpr6 pr6 0 V=(V(lvin)-V(vinp))*I(R6)
+Bpcl pcl 0 V=V(vinp)*I(D3a)
+Bpfet pfet 0 V=(V(lvin)-V(vo))*I(Vsns)
+Bpr6b pr6b 0 V=abs((V(lvin)-V(vinp))*I(R6))
+.model TVS60 D(Bv=66.0 Ibv=1m Rs=2.4 Is=1n N=1)
+.model TVS30 D(Bv=34.4 Ibv=1m Rs=0.9 Is=1n N=1)
+.model SWB SW(Ron=1m Roff=1G Vt=0.5 Vh=-0.1)
+.model SWS SW(Ron=10m Roff=1G Vt=0.5 Vh=-0.1)
+.lib LTC4367.sub
+.lib standard.mos
+.tran 0 60m 0 20u
+.ic V(lat)=0 V(tm)=0
+.options plotwinsize=0 numdgt=7 maxstep=0
+
+
+.meas tran vlvin_max MAX V(lvin)
+.meas tran vlvin_min MIN V(lvin)
+.meas tran vo_max MAX V(vo)
+.meas tran vo_min MIN V(vo)
+.meas tran lvp_max MAX V(lvp)
+.meas tran lvp_min MIN V(lvp)
+.meas tran vinp_max MAX V(vinp)
+.meas tran vinp_min MIN V(vinp)
+.meas tran g_max MAX V(g)
+.meas tran g_min MIN V(g)
+.meas tran gv_max MAX V(gv)
+.meas tran vds1_max MAX V(vds1)
+.meas tran vds1_min MIN V(vds1)
+.meas tran vds2_max MAX V(vds2)
+.meas tran vds2_min MIN V(vds2)
+.meas tran vgs1_max MAX V(vgs1)
+.meas tran vgs1_min MIN V(vgs1)
+.meas tran vgs2_max MAX V(vgs2)
+.meas tran vgs2_min MIN V(vgs2)
+.meas tran isns_max MAX I(Vsns)
+.meas tran isns_min MIN I(Vsns)
+.meas tran icap_max MAX V(icap)
+.meas tran pr6_max MAX V(pr6)
+.meas tran pcl_max MAX V(pcl)
+.meas tran ptvs_max MAX V(ptvs)
+.meas tran itvs_max MAX I(D1a)
+.meas tran itvs_min MIN I(D1a)
+.meas tran pfet_max MAX V(pfet)
+.meas tran efet INTEG V(pfet)
+.meas tran etvs INTEG V(ptvs)
+.meas tran uvnode_max MAX V(uv)
+.meas tran uvnode_min MIN V(uv)
+.meas tran ovnode_max MAX V(ov)
+.meas tran ovnode_min MIN V(ov)
+.meas tran lat_max MAX V(lat)
+
+.end
