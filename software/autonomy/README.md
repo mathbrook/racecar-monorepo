@@ -19,6 +19,8 @@ stages come next.
 | `ksu_autonomy_driver [--can IF] [--raw-pose] [--clock NAME]` | the driver, on the DAQ bus: estimates the car's state from the VectorNav and the wheel speeds (`state/estimate`, `StateEstimate`) and drives the lap plan on it (sim/README.md); with `--clock`, on the sim's clock |
 | `ksu_autonomy_clock_pipe --clock NAME -- PROGRAM` | a program without Zenoh (the VCU's SIL) on the sim's clock: its ticks on fd 3, its acks on fd 4 |
 | `ksu_autonomy_graph [--json] [--watch SEC]` | the live node graph: each program (by its liveliness token) with what it publishes and subscribes, and each topic's writers and readers, from Zenoh's admin space |
+| `ksu_autonomy_lidar_cones [--clock NAME]` | the LiDAR's cones: each scan on `perception/os1/points` (`foxglove.PointCloud`) to its cones on `perception/os1/cones` (below, "Cones in the LiDAR's scans"); node `perception/os1`. Only in the LiDAR build (`-DKSU_AUTONOMY_LIDAR=ON`, `nix build .#ksu_autonomy_lidar`, which big-sim uses): PCL stays out of the default build |
+| `ksu_autonomy_gz_lidar --clock NAME --sensor FILE -- PROGRAM` | the sim's side, not the stack's: Gazebo's OS1 (sim/gazebo `ksu-gz-os1`) on the transport, posed from the plant's `sim/truth/pose` at each scan's tick, its scans on `perception/os1/points` |
 
 Every program takes the transport's flags: `--run NAME`, `--connect LOCATOR`, `--listen LOCATOR`
 (repeatable) and `--no-scout`. For example, to record the stack and play it back (on one
@@ -95,7 +97,9 @@ follower, on its own state estimate (`MappedDriver`, `driver.hpp`).
 
 ```mermaid
 flowchart LR
-    sensors["ZED 2i, OS1<br/>(perception/NAME/cones,<br/>ConeArray, car frame)"] --> mapper
+    os1["OS1 scans<br/>(perception/os1/points, foxglove.PointCloud;<br/>in the sim Gazebo's: ksu_autonomy_gz_lidar)"] --> lidar
+    lidar["ksu_autonomy_lidar_cones (PCL)<br/>RANSAC ground, Euclidean clusters,<br/>a cone's size, colour from the stripes' intensity"] -- "perception/os1/cones<br/>(ConeArray, base_link)" --> mapper
+    sensors["ZED 2i; or the plant's synthetic cones<br/>(perception/NAME/cones,<br/>ConeArray, car frame)"] --> mapper
     est["StateEstimator<br/>(VectorNav + wheel speeds)"] -- "pose history,<br/>by the scan's stamp" --> mapper
     mapper["ConeMapper<br/>gated nearest-neighbour association,<br/>Kalman landmark per cone,<br/>colour votes"] -- "map/cones<br/>(ConeMap, 2 Hz)" --> out1[recording, Foxglove]
     mapper -- "cones seen 3+ scans" --> planner["Planner<br/>checked blue/yellow gates, smoothed middle line<br/>clear of strays, speed from curvature,<br/>start line, finish and stop"]

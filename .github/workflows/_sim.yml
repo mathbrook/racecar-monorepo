@@ -27,6 +27,11 @@ jobs:
       - name: Build the big sim
         run: nix build --accept-flake-config -L .#big-sim
 
+      # Gazebo's world from each track (sim/gazebo/gen_world.py), without Gazebo: rendering stays on
+      # a laptop (big-sim --sensors rendered-lidar)
+      - name: The Gazebo worlds
+        run: nix build --accept-flake-config -L .#checks.x86_64-linux.gazebo-world
+
       # Clean: the VCU ready to drive and staying so, no cones, and the lap inside the window.
       # 59.5 s on a laptop (2026-11-29); the window is wide enough for a slower runner and
       # narrow enough that losing power or grip shows.
