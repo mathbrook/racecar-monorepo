@@ -4,6 +4,7 @@
 // set on the VCU directly, as the board's glue will.
 #include <doctest.h>
 
+#include <car_model.hpp>
 #include <driverless.hpp>
 #include <sim_car.hpp>
 #include <sim_inputs.hpp>
@@ -23,6 +24,7 @@ struct FakeStack {
   double torque_nm = 50;
   double steer_deg = 0, brake_bar = 0;
   double speed_ms = 0;
+  double accel_ms2 = 0;  // VectorNav's forward acceleration
   bool vectornav = true; // the VectorNav talking
   int motor_rpm = -1;    // the inverter's motor speed, sent when 0 or more
 
@@ -46,7 +48,7 @@ struct FakeStack {
         if (talking)
           send();
         if (vectornav)
-          car.vectornav(speed_ms, 0, 0);
+          car.vectornav(speed_ms, 0, accel_ms2);
 #if VEHICLE_HAS_CASCADIA
         if (motor_rpm >= 0)
           car.inverter_motor_rpm(int16_t(motor_rpm));
@@ -849,7 +851,8 @@ TEST_CASE("rwd_emrax in Driving: the stack's regen at the rear axle "
   const double ratio = vehicle::THIS.drives[0].gear_ratio;
   const double eff = vehicle::THIS.drives[0].gear_eff;
   const double b = vehicle::THIS.brake_bias_front;
-  const double s = vehicle::THIS.max_rear_brake_share;
+  // The rear's most share at no deceleration (VectorNav's accel here is 0)
+  const double s = (1 - car_model::FRONT_WEIGHT) - REGEN_REAR_SHARE_MARGIN;
   Car car;
   FakeStack stack;
   driving(car, stack);
@@ -867,20 +870,33 @@ TEST_CASE("rwd_emrax in Driving: the stack's regen at the rear axle "
       stack.run(car, 10);
     }
   };
-  const double room_motor = (s - (1 - b)) / (1 - s) * 600 * eff / ratio;
-  REQUIRE(room_motor > 60);
+  // 600 N m of hydraulics at the bias: 390 front, 210 rear
+  const double room_motor =
+      (s * 600 - (1 - b) * 600) / (1 - s) * eff / ratio;
+  REQUIRE(room_motor > 20);
 
   // The two rear halves together, at the EMRAX
-  run(25, 25, 300);
-  CHECK(commanded_nm(car) == doctest::Approx(-50).epsilon(0.01));
+  run(10, 10, 300);
+  CHECK(commanded_nm(car) == doctest::Approx(-20).epsilon(0.01));
   // ...reported back halved, as the stack asks
-  CHECK(motor_report().vcu_motor_torque_rl == doctest::Approx(-25).epsilon(0.01));
-  CHECK(motor_report().vcu_motor_torque_rr == doctest::Approx(-25).epsilon(0.01));
+  CHECK(motor_report().vcu_motor_torque_rl == doctest::Approx(-10).epsilon(0.01));
+  CHECK(motor_report().vcu_motor_torque_rr == doctest::Approx(-10).epsilon(0.01));
   CHECK(motor_report().vcu_motor_torque_fl == 0);
 
   SUBCASE("more than the balance allows on 600 N m of hydraulics: cut to it") {
     run(40, 40, 300);
     CHECK(commanded_nm(car) == doctest::Approx(-room_motor).epsilon(0.01));
+  }
+  SUBCASE("braking at 0.7 g: past the rear's ideal with the bias alone, none") {
+    stack.accel_ms2 = -0.7 * car_model::G;
+    run(40, 40, 300);
+    CHECK(commanded_nm(car) == 0);
+  }
+  SUBCASE("the EMRAX turning backwards: none") {
+    stack.motor_rpm = -1; // no longer sent: it stays as set here
+    car.inverter_motor_rpm(-2000);
+    run(10, 10, 300);
+    CHECK(commanded_nm(car) == 0);
   }
   SUBCASE("the stack's pressure gone: no hydraulics, so no room for regen") {
     stack.brake_bar = 0;

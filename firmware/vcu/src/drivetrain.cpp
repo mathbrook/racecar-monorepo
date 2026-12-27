@@ -1,4 +1,5 @@
 #include "drivetrain.hpp"
+#include "car_model.hpp"
 #include "parameters.hpp"
 
 #include <cmath>
@@ -83,10 +84,12 @@ double Drivetrain::torque_limit_for(size_t i) const {
 void Drivetrain::set_torque_limits(bool on) {
   for (size_t i = 0; i < n; i++) {
     inverters[i]->set_torque_limit(on ? torque_limit_for(i) : 0);
-    // Every motor regenerates up to its torque limit, the Cascadia too
-    // (docs/regen.md, "rwd_emrax"): the EMRAX's curve and the pack's limits
-    // bound it below that
-    inverters[i]->set_regen_limit(on ? torque_limit_for(i) : 0);
+    // The hub motors regenerate up to their torque limit; the Cascadia only
+    // on rwd_emrax (docs/regen.md, "rwd_emrax"; the awd_emrax_* cars' EMRAX
+    // never, as before). The motor's curve and the pack's limits bound it
+    const bool can_regen = drives[i].inverter != InverterKind::CASCADIA_PM100 ||
+                           rear_axle_regen;
+    inverters[i]->set_regen_limit(on && can_regen ? torque_limit_for(i) : 0);
   }
 }
 
@@ -335,12 +338,16 @@ void Drivetrain::command_regen(const double *asked_motor_nm, double fade,
   last_command_ms = now_ms;
 }
 
-double Drivetrain::rear_regen_room(double wheel_nm) const {
-  const double b = brake_bias_front, s = max_rear_share;
-  if (!(b > 0 && b < 1) || !(s > 0 && s < 1) || !(wheel_nm > 0))
+double Drivetrain::rear_regen_room(double front_nm, double rear_nm,
+                                   double decel_ms2) {
+  const double decel = decel_ms2 > 0 ? decel_ms2 : 0; // and NaN
+  const double s =
+      car_model::ideal_rear_share(decel) - REGEN_REAR_SHARE_MARGIN;
+  const double f = front_nm > 0 ? front_nm : 0, r = rear_nm > 0 ? rear_nm : 0;
+  if (!(s > 0 && s < 1) || !(f + r > 0))
     return 0;
-  const double k = (s - (1 - b)) / (1 - s);
-  return k > 0 ? k * wheel_nm : 0;
+  const double room = (s * (f + r) - r) / (1 - s);
+  return room > 0 ? room : 0;
 }
 
 void Drivetrain::balance_regen() {
@@ -354,12 +361,15 @@ void Drivetrain::balance_regen() {
     (is_front ? front : rear) += -wheel[i];
   }
   // Rear-only regen (rwd_emrax): there's no front regen to hold it to, so
-  // against the hydraulics. Their rear share (1 - b) of H plus the regen R,
-  // over H + R, at most s: R <= (s - (1 - b)) / (1 - s) x H. The rear can't
-  // take more of the braking than that whatever the driver or the stack
-  // asks, so it doesn't lock before the front
-  if (max_rear_share > 0) {
-    const double rear_max = rear_regen_room(hydraulic_nm);
+  // against the hydraulics F, R on each axle and the deceleration: the rear's
+  // share (R + regen) / (F + R + regen) at most the ideal rear share at that
+  // deceleration less the margin. Regen fades as braking gets harder and is
+  // none once the hydraulic bias alone is there (0.59 g on rwd_emrax), so
+  // the rear doesn't lock before the front whatever the driver or the stack
+  // asks
+  if (rear_axle_regen) {
+    const double rear_max =
+        rear_regen_room(hydraulic_front_nm, hydraulic_rear_nm, -ax);
     if (!(rear > rear_max)) // and NaN
       return;
     const double scale = rear > 0 ? rear_max / rear : 0;
@@ -448,14 +458,27 @@ void Drivetrain::send_drive(uint32_t now_ms) {
 void Drivetrain::limit_regen(uint32_t now_ms) {
   auto clamp01 = [](double x) { return x < 0 ? 0 : (x > 1 ? 1 : x); };
 
+  // Only a motor turning forward regenerates: on one turning backwards (the
+  // car rolling or sliding back) negative torque drives it, so none at all
+  for (size_t i = 0; i < n; i++)
+    if (!(double(inverters[i]->get_motor_rpm()) > REGEN_MIN_FORWARD_RPM)) {
+      motor_nm[i] = 0;
+      wheel[i] = 0;
+    }
+
   // The power it all puts back into the pack, against what the BMS lets it
-  // take: every motor alike
+  // take: every motor alike. rwd_emrax's Cascadia holds its own charge
+  // current to INVERTER_CHARGE_LIMIT too (set_current_limits), so no more is
+  // asked of it than it gives
+  const double charge_a =
+      n == 1 && charge_limit_a > INVERTER_CHARGE_LIMIT ? INVERTER_CHARGE_LIMIT
+                                                       : charge_limit_a;
   double mech_w = 0;
   for (size_t i = 0; i < n; i++)
     mech_w += -motor_nm[i] *
               std::fabs(double(inverters[i]->get_motor_rpm())) * RAD_S_PER_RPM;
   const double elec_w = mech_w * REGEN_EFFICIENCY;
-  const double charge_w = charge_limit_a * regen_pack_v;
+  const double charge_w = charge_a * regen_pack_v;
   double scale = elec_w > charge_w ? charge_w / elec_w : 1;
   // EV.3.3.2: fading out before the DC bus gets near 600 V
   scale *= clamp01((regen_v_max - max_bus_voltage()) /

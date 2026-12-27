@@ -462,6 +462,23 @@ void VCU::update_vehicle_sensors(const can_message &msg) {
     vn_accel = m.vn_accel_x;
     break;
   }
+  // The AN1's brake line pressures (rwd_emrax's regen, docs/regen.md)
+  case can::an1_front_brakepressure::kId: {
+    can::an1_front_brakepressure m;
+    if (from_frame(msg, m)) {
+      brake_front_kpa = m.pressure_kPa;
+      brake_pressure_heard.heard(now_ms);
+    }
+    break;
+  }
+  case can::an1_rear_brakepressure::kId: {
+    can::an1_rear_brakepressure m;
+    if (from_frame(msg, m)) {
+      brake_rear_kpa = m.pressure_kPa;
+      brake_rear_heard.heard(now_ms);
+    }
+    break;
+  }
   // The four wheels' frames share a layout
   case can::an1_fl_wheelspeed::kId: {
     can::an1_fl_wheelspeed m;

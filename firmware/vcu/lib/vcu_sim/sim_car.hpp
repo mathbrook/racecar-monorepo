@@ -208,6 +208,8 @@ struct Car : ResetFirst {
   // On the DAQ bus, where the logger and the wheel speed nodes are; the VCU
   // takes them from any bus
   void vectornav(double north, double east, double accel_forward);
+  // The AN1's brake line pressures, kPa, once (0x384, 0x385)
+  void brake_pressure(double front_kpa, double rear_kpa);
   void wheel_rpm(uint16_t fl, uint16_t fr, uint16_t rl, uint16_t rr);
   // A frame from the Pi on the DAQ bus, as is (pi_frame::encode makes a
   // good one)
@@ -292,6 +294,8 @@ private:
     ksu::can::an1_fr_wheelspeed wheel_fr;
     ksu::can::an1_rl_wheelspeed wheel_rl;
     ksu::can::an1_rr_wheelspeed wheel_rr;
+    ksu::can::an1_front_brakepressure brake_front;
+    ksu::can::an1_rear_brakepressure brake_rear;
     ksu::can::vcu_set_parameter parameter;
 #if VEHICLE_HAS_CASCADIA
     ksu::can::M165_Motor_Position_Info motor_position;

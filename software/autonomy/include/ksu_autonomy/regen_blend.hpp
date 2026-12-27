@@ -31,19 +31,23 @@ struct RegenCar {
   double brake_bias_front = 0.65;
   double hub_ratio = 1, hub_gear_eff = 1;
   std::array<bool, 4> hub{};  // a hub motor at fl, fr, rl, rr
-  // A motor at the rear axle (the EMRAX through the chain: rwd_emrax, the awd_emrax_* cars), its
-  // ratio and efficiency (final_drive, driveline_eff); its regen is the rear's only, so the rear
-  // and its hydraulics take at most max_rear_brake_share of the braking (kmslap's
-  // RegenPolicy.max_rear_brake_share, firmware/vcu vehicle.hpp's) and the front's hydraulics the rest
+  // rwd_emrax's EMRAX at the rear axle regenerates (the awd_emrax_* cars' doesn't), its ratio and
+  // efficiency (final_drive, driveline_eff). Its regen is the rear's only, so the rear's share of
+  // all the braking (its hydraulics and the regen) is held below the ideal rear share at the
+  // deceleration, (1 - front_weight) - cg_height / wheelbase x a / g, by rear_share_margin (the
+  // VCU's REGEN_REAR_SHARE_MARGIN and car_model::ideal_rear_share, which bound it the same way)
   bool rear_axle = false;
   double final_drive = 1, driveline_eff = 1;
-  double max_rear_brake_share = 0.55;
+  double front_weight = 0.5, cg_height = 0.275, wheelbase = 1.615, mass = 285, tire_radius = 0.229;
+  double rear_share_margin = 0.05;
 
   bool any_hub() const { return hub[0] || hub[1] || hub[2] || hub[3]; }
   bool any_regen() const { return any_hub() || rear_axle; }
-  // The rear axle motor's regen as a share of the brake asked for: (s - (1 - b)) / b, so with the
-  // hydraulics at bias b taking the rest the rear's share of all of it is s (0 if s <= 1 - b)
-  double rear_axle_share() const;
+  // The rear axle motor's regen as a share of a brake of wheels_nm (N m at the wheels): (s - (1 -
+  // b)) / b, s the rear's most share at the deceleration that brake gives (wheels_nm / (mass x
+  // tire_radius)), so with the hydraulics at bias b taking the rest the rear's share is s (0 once
+  // s <= 1 - b: 0.59 g on rwd_emrax)
+  double rear_axle_share(double wheels_nm) const;
   // From the car's parameters (car.max_brake_torque, brake_bias_front, hub_*); none, and why in
   // error, if one's missing
   static std::optional<RegenCar> from(const ksu_daq::models::VehicleParams& params, std::string& error);

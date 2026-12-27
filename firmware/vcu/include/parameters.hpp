@@ -67,6 +67,17 @@
 #define REGEN_SLIP_TARGET 0.08
 #define REGEN_SLIP_BAND 0.06
 #define REGEN_SLIP_TAU_S 0.02
+// Regen only while each motor turns forward, faster than this (rpm, + is
+// forward): a car rolling or sliding backwards would be driven, not braked
+#define REGEN_MIN_FORWARD_RPM 50
+// rwd_emrax's rear-only regen (docs/regen.md, "rwd_emrax"): the rear's share
+// of all the braking at least this far under its ideal at the deceleration
+// (car_model::ideal_rear_share)
+#define REGEN_REAR_SHARE_MARGIN 0.05
+// ...and on the brake pedal, only with the AN1's front line pressure over
+// this, heard within the timeout: a real press, not the BSE drifting
+#define REGEN_MIN_BRAKE_KPA 300.0
+#define BRAKE_PRESSURE_TIMEOUT_MS 100
 
 //
 //// Traction control (docs/traction-control.md)

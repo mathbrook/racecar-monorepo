@@ -191,7 +191,7 @@ def drive(driver, car: Car = None, motor: MotorMap | str = "228HV",
                     motor_rpm = 0.5 * (state[iw[2]] + state[iw[3]]) * gr * rpm_per_rads
                     held = hydraulic_after_rear(brake, car, out[itq]) * car.max_brake_torque
                     rear_cmd = rear_regen(regen, brake, car, motor, motor_rpm, state[ivx], out[ivoc],
-                                          out[irp], state[ibus], pack, held)
+                                          out[irp], state[ibus], pack, held, -out[iax])
                 if split is not None:
                     if inverters is not None:
                         # each wheel's ground speed: the car's, +- the yaw rate times its half track
