@@ -400,10 +400,11 @@ def export_trackdrive(drivetrain: Annotated[Drivetrain, typer.Option("--drivetra
 @app.command("export-endurance")
 def export_endurance(drivetrain: Annotated[Drivetrain, typer.Option("--drivetrain", "-d")] = Drivetrain.rwd_emrax,
                      soc_end: Annotated[float, typer.Option(help="the SOC to finish with (the pack gives out "
-                                                            "at ~0.05)")] = 0.10,
+                                                            "at ~0.05)")] = 0.15,
                      laps: Annotated[int, typer.Option(help="ac18's laps (19: D.12.2.1's ~22 km)")] = 19,
-                     regen_eff: Annotated[Optional[float], typer.Option(help="battery energy back per unit of "
-                                                                        "braking work (default: no regen)")] = None,
+                     regen: Annotated[Optional[bool], typer.Option("--regen/--no-regen",
+                                                                   help="regen first, #557 (default: the car's: the "
+                                                                        "hub cars regenerate, the EMRAX doesn't)")] = None,
                      predict: Annotated[bool, typer.Option(help="then drive it in kmslap, every lap, open loop "
                                                            "(endurance_plan_<drivetrain>.json)")] = False,
                      out: Out = None):
@@ -414,11 +415,11 @@ def export_endurance(drivetrain: Annotated[Drivetrain, typer.Option("--drivetrai
     from pathlib import Path
     from kmslap.car.export_trackdrive import endurance_plan, write_endurance
     where = Path(_into(dirs.out("export-endurance", out)))
-    plan = endurance_plan(drivetrain.value, soc_end, laps, regen_eff)
+    plan = endurance_plan(drivetrain.value, soc_end, laps, regen)
     write_endurance(drivetrain.value, where, plan=plan)
     if predict:
         from kmslap.events.endurance import trackdrive_endurance
-        s = trackdrive_endurance(drivetrain.value, laps, plan=plan).summary
+        s = trackdrive_endurance(drivetrain.value, laps, regen=bool(plan.regen), plan=plan).summary
         for k in ("finished", "laps", "driving_time_s", "energy_kwh", "soc_end", "pack_temp_max_c", "fade_s"):
             print(f"  {k}: {s[k]:.4g}" if isinstance(s[k], float) else f"  {k}: {s[k]}")
         (where / f"endurance_plan_{drivetrain.value}.json").write_text(json.dumps(s, indent=1))

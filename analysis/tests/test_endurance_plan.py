@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from kmslap.car.export_trackdrive import (PACE_MAX, PACE_MIN, endurance_plan, pack_energy,
+from kmslap.car.export_trackdrive import (PACE_MAX, PACE_MIN, SOC_END, endurance_plan, pack_energy,
                                           periodic_speed_profile, write_endurance)
 from kmslap.car.params import Car
 from kmslap.driving.paths import Path
@@ -83,11 +83,11 @@ def test_the_endurance_plan_file(tmp_path):
     doc = json.loads((tmp_path / "plans" / "ac18_endurance_rwd_emrax.json").read_text())
     plan, pacer = doc["plan"], doc["plan"]["pacer"]
     assert plan["kind"] == "endurance" and plan["closed"] and plan["laps"] == 19
-    assert pacer["laps"] == 19 and pacer["soc_end"] == 0.10
+    assert pacer["laps"] == 19 and pacer["soc_end"] == SOC_END
     assert pacer["pace_min"] == PACE_MIN and pacer["pace_max"] == PACE_MAX
     assert pacer["lap_kwh"] == pytest.approx(pacer["usable_kwh"] / 19)
     table = pacer["energy_above_end"]
-    assert table["soc"][0] == 0.10 and table["kwh"][0] == 0
+    assert table["soc"][0] == SOC_END and table["kwh"][0] == 0
     assert table["kwh"][-1] == pytest.approx(pacer["usable_kwh"])
     rows = np.genfromtxt(tmp_path / "plans" / "ac18_endurance_rwd_emrax.csv", delimiter=",", names=True)
     assert {"v_max", "e_cum"} <= set(rows.dtype.names)

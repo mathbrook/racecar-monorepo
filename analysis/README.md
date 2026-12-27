@@ -267,7 +267,7 @@ The C++ controller only handles drive torque so far: regen commands go straight 
 inverter.
 
 **The driverless endurance plan** (#575, big-sim's `--mission endurance`): `kmslap export-endurance -d
-VEHICLE [--soc-end 0.10] [--regen/--no-regen] [--predict]` writes `plans/ac18_endurance_VEHICLE.{csv,json}`:
+VEHICLE [--soc-end 0.15] [--regen/--no-regen] [--predict]` writes `plans/ac18_endurance_VEHICLE.{csv,json}`:
 trackdrive's line (the smoothed ac18 centreline) with its speeds the fastest within the pack's usable
 energy over the 19 laps, `models/mintime.solve_on_line` (mintime's per-lap energy budget on a fixed
 line: in v^2 the lap time is convex and the battery energy, max(F, 0) / eta less regen, linear, so

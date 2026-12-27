@@ -327,8 +327,9 @@ int main(int argc, char** argv) {
       spdlog::critical("{}", error);
       return 1;
     }
-    spdlog::info("braking: {}", regen_car->any_hub() ? "regen first on the hub motors, the hydraulics the rest"
-                                                     : "hydraulic only (no hub motors)");
+    spdlog::info("braking: {}", regen_car->any_hub()
+                                    ? "regen first on the hub motors, the hydraulics the rest"
+                                    : "hydraulic only (no hub motors)");
     if (map) {
       // A plan may carry the planner's limits (kmslap export-dv --profile fast); else its own
       PlannerConfig planner;

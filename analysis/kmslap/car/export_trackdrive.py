@@ -128,9 +128,11 @@ def write_trackdrive(drivetrain: str, out: Path, grip: float | None = None) -> l
 
 # The endurance plan (#575): trackdrive's line, its speeds the fastest within an energy budget a lap
 ENDURANCE_LAPS = 19             # D.12.2.1's ~22 km: 19 laps of ac18 (big-sim --mission endurance)
-SOC_END = 0.10                  # the charge to finish with: 5 % over where the pack gives out (the floor)
+SOC_END = 0.15                  # the charge to finish with: 10 % over where the pack gives out (the floor, ~5 %).
+#                                 Down to it the plan costs no lap time in kmslap; 10 % spends ~4 % more for none (#575)
 PACK = "cosmx600v"              # the BMS sim's pack (ksu_daq_bms_sim: kmslap's, cell by cell): 144s1p 13 Ah
 PACE_MIN, PACE_MAX = 0.85, 1.15  # the stack's pacer's bounds on the plan's speeds (never past trackdrive's)
+REGEN_EFF = 0.6                 # of the braking work back in the pack, regen first (#557): a first guess
 
 
 def pack_energy(soc_end: float, soc=None, loss: float = 0.0, pack: str = PACK):
@@ -157,7 +159,7 @@ def _follower_kw(tp, v) -> dict:
 
 
 def endurance_plan(drivetrain: str, soc_end: float = SOC_END, laps: int = ENDURANCE_LAPS,
-                   regen_eff: float | None = None, regen_force: float | None = None,
+                   regen: bool | None = None, regen_eff: float = REGEN_EFF,
                    calibrate: bool = True) -> SimpleNamespace:
     """The driverless endurance plan (big-sim --mission endurance, #575): trackdrive's line (the smoothed
     centreline, the conservative DV limits) with its speeds the fastest that spend at most the pack's
@@ -170,12 +172,20 @@ def endurance_plan(drivetrain: str, soc_end: float = SOC_END, laps: int = ENDURA
     the flying lap spent over what the OCP said, and solve again, so kmslap's car is on budget. What's
     left on the car (or the big sim) the stack's pacer closes, from the BMS.
 
-    regen_eff / regen_force: solve_on_line's (None: no regen, the driverless car brakes on its
-    hydraulics, #557). Returns trackdrive_plan's fields with the budgeted speeds (v), trackdrive's as
-    v_max (the pacer's ceiling), the energy along the lap (e_cum, kWh) and the budget's numbers."""
+    regen: the driverless car's regen first (#557, RegenPolicy blend="first": the stack asks the hub
+    motors first, the VCU bounds them, the hydraulics take the rest); None: the car's own (the hub
+    cars regenerate, the EMRAX's Cascadia never does). With it the OCP counts regen_eff of the braking
+    work back (a first guess), and the calibration lap measures it (what came back over the OCP's
+    braking work) for the final solve. Returns trackdrive_plan's fields with the budgeted speeds (v),
+    trackdrive's as v_max (the pacer's ceiling), the energy along the lap (e_cum, kWh) and the
+    budget's numbers."""
     from kmslap.driving.follower import PathFollower, power_limited_accel, steady_state_feedforward
+    from kmslap.driving.policies import RegenPolicy
     from kmslap.models.mintime import solve_on_line
     tp = trackdrive_plan(drivetrain)
+    if regen is None:
+        regen = bool(tp.car.hub_front or tp.car.hub_rear)
+    r_eff = regen_eff if regen else None
     a_long = power_limited_accel(tp.car, PathFollower.accel_max)
     _, usable, floor = pack_energy(soc_end, [1.0])
     loss = 0.025     # of the pack's OCV energy lost in its cells at endurance currents: a first guess
@@ -184,34 +194,44 @@ def endurance_plan(drivetrain: str, soc_end: float = SOC_END, laps: int = ENDURA
 
     def solve(kwh):
         return solve_on_line(tp.line, tp.v, car=tp.car, a_long=a_long, brake=tp.brake, energy_kwh=kwh,
-                             regen_eff=regen_eff, regen_force=regen_force, label=f"endurance plan, {drivetrain}")
+                             regen_eff=r_eff, label=f"endurance plan, {drivetrain}")
     r = solve(lap_budget / scale)
     driven = None
-    if calibrate:
+    # Twice with regen: its share back depends on how the plan brakes, which the first solve changes
+    for _ in range((2 if regen else 1) if calibrate else 0):
         from kmslap.events.endurance import endurance
         res = endurance(tp.car, laps=2, path=tp.line, speed=r.v, driver_change=False, log_period=0.02,
                         label=f"endurance plan calibration, {drivetrain}", torque_mode="load",
-                        follower_kw=_follower_kw(tp, r.v))
+                        follower_kw=_follower_kw(tp, r.v), regen=RegenPolicy(blend="first") if regen else None)
         if len(res.lap_times) == 2:
             flying = res.df[res.df.t > res.lap_times[0]]
-            terminal = float((flying.bus_v * flying.bus_i).sum() * 0.02 / 3.6e6)
-            cells = float((flying.pack_v_oc * flying.bus_i).sum() * 0.02 / 3.6e6)
-            scale = terminal / r.energy_kwh
-            loss = max(0.0, 1 - terminal / cells)
+            power = flying.bus_v * flying.bus_i
+            terminal = float(power.sum() * 0.02 / 3.6e6)
+            cells = float((flying.pack_v_oc * flying.bus_i).clip(lower=0).sum() * 0.02 / 3.6e6)
+            back = float(-power.clip(upper=0).sum() * 0.02 / 3.6e6)
+            # the OCP's lap in its model with the regen measured (its first guess's taken back out)
+            model = r.energy_kwh
+            if regen and r.braking_kwh > 0:
+                model += (r_eff or 0.0) * r.braking_kwh
+                r_eff = min(max(back / r.braking_kwh, 0.0), 0.85)
+                model -= r_eff * r.braking_kwh
+            scale = terminal / model
+            loss = max(0.0, 1 - float(power.clip(lower=0).sum() * 0.02 / 3.6e6) / cells) if cells > 0 else loss
             lap_budget = float(usable[0]) * (1 - loss) / laps
-            driven = {"lap_s": float(res.lap_times[1]), "kwh": terminal, "ocp_kwh": r.energy_kwh}
+            driven = {"lap_s": float(res.lap_times[1]), "kwh": terminal, "regen_kwh": back, "ocp_kwh": r.energy_kwh}
             r = solve(lap_budget / scale)
     steer_ff, beta_ff, yaw_ff = steady_state_feedforward(tp.car, tp.line.k, r.v)
     out = SimpleNamespace(**vars(tp))
     out.__dict__.update(v=r.v, v_max=tp.v, a=r.a, e_cum=r.e_cum, ocp=r, steer_ff=steer_ff, beta_ff=beta_ff,
                         yaw_ff=yaw_ff, follower_kw=_follower_kw(tp, r.v), laps=laps, soc_end=soc_end,
                         soc_floor=floor, loss=loss, scale=scale, lap_budget_kwh=lap_budget,
-                        usable_kwh=float(usable[0]) * (1 - loss), calibration=driven, regen_eff=regen_eff)
+                        usable_kwh=float(usable[0]) * (1 - loss), calibration=driven, regen=regen,
+                        regen_eff=r_eff)
     return out
 
 
 def write_endurance(drivetrain: str, out: Path, soc_end: float = SOC_END, laps: int = ENDURANCE_LAPS,
-                    regen_eff: float | None = None, plan: SimpleNamespace | None = None) -> list[Path]:
+                    regen: bool | None = None, plan: SimpleNamespace | None = None) -> list[Path]:
     """plans/ac18_endurance_<drivetrain>.{csv,json}: endurance_plan, with trackdrive's speeds as the column
     v_max, the energy along the lap as e_cum (kWh), and plan.pacer: what the stack's pacer (ksu_autonomy
     pacer.hpp) works to: the laps, the SOC to finish with, the pack's energy above it at each SOC, the
@@ -220,14 +240,14 @@ def write_endurance(drivetrain: str, out: Path, soc_end: float = SOC_END, laps: 
     import json
     from kmslap.car.export import _csv
     from kmslap.driving.follower import PathFollower
-    p = plan or endurance_plan(drivetrain, soc_end, laps, regen_eff)
+    p = plan or endurance_plan(drivetrain, soc_end, laps, regen)
     car, line, v = p.car, p.line, p.v
     f = PathFollower(line, speed=v, car=car, **p.follower_kw)
     ds = np.diff(np.append(line.s, line.length))
     lap_time = float(np.sum(ds / np.maximum(v, 0.05)))
     td_lap = float(np.sum(ds / np.maximum(p.v_max, 0.05)))
     soc, kwh, floor = pack_energy(p.soc_end, None, p.loss)
-    info = {"grip": p.grip, "regen": p.regen_eff is not None, "soc": 1.0, "lap_time_s": lap_time,
+    info = {"grip": p.grip, "regen": bool(p.regen), "soc": 1.0, "lap_time_s": lap_time,
             "converged": bool(p.ocp.stats["success"]),
             "solver": "kmslap models/mintime.solve_on_line (trackdrive's line, an energy budget a lap; convex in "
                       "v^2, Ipopt)",

@@ -58,6 +58,7 @@ class OnLine:
     energy_kwh: float         # battery energy per lap in the OCP's model (net of regen)
     e_cum: np.ndarray         # kWh, that energy spent from s = 0 to each of the line's points
     coasting: float           # fraction of the lap on neither the motors nor the brakes
+    braking_kwh: float        # the brakes' work a lap (regen's and the hydraulics')
     stats: dict
 
 
@@ -155,7 +156,7 @@ def solve_on_line(line, v_max, *, car, a_long, brake: float, energy_kwh: float |
     v_line = np.minimum(np.interp(line.s, s, v_nodes, period=L), np.asarray(v_max, float))
     a_line = np.interp(line.s, s, a_opt, period=L)
     return OnLine(v_line, a_line, float(val(lap_time)), float(cum_nodes[-1]),
-                  np.interp(line.s, s_nodes, cum_nodes), coasting,
+                  np.interp(line.s, s_nodes, cum_nodes), coasting, float(braking.sum() * ds / 3.6e6),
                   {"success": stats.get("success", False), "iterations": stats.get("iter_count"),
                    "status": stats.get("return_status")})
 
