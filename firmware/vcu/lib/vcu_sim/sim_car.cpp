@@ -435,6 +435,11 @@ int Car::last_discharge_limit() {
   ksu::can::BMS_Current_Limit m;
   return last_sent(inv(), &m) ? m.BMS_Max_Discharge_Current : -1;
 }
+
+int Car::last_charge_limit() {
+  ksu::can::BMS_Current_Limit m;
+  return last_sent(inv(), &m) ? m.BMS_Max_Charge_Current : -1;
+}
 #endif
 
 #if VEHICLE_HAS_DTI

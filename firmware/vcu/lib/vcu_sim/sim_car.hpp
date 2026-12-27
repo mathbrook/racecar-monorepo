@@ -242,6 +242,8 @@ struct Car : ResetFirst {
   bool last_inverter_command(InverterCommand *out);
   // Discharge limit in the most recent 0x202 on the inverter bus, -1 if none
   int last_discharge_limit();
+  // ...and its charge (regen) limit
+  int last_charge_limit();
 #elif VEHICLE_HAS_DTI
   // What the VCU last sent hub i's inverter, decoded with the DBC's code
   struct HubCommand {

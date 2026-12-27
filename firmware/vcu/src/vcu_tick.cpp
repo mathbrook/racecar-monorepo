@@ -1,6 +1,7 @@
 // Everything loop() used to do after reading the ADCs, moved here so it can be
 // driven by a simulated clock and CAN bus in tests. main.cpp now just reads
 // the sensors and calls vcu.tick(millis()).
+#include "car_model.hpp"
 #include "hal.hpp"
 #include "parameters.hpp"
 #include "vcu.hpp"
@@ -20,6 +21,7 @@ void VCU::begin() {
 
   drivetrain->set_power_limit_kw(POWER_LIMIT_KW);
   drivetrain->set_brake_bias(vehicle::THIS.brake_bias_front);
+  drivetrain->set_max_rear_brake_share(vehicle::THIS.max_rear_brake_share);
   pedals->set_regen_travel(vehicle::THIS.regen_brake_travel);
   // The most a Pi ceiling can be: full pedal, standing still
   pi.set_full_scale(drivetrain->full_scale());
@@ -147,6 +149,34 @@ void VCU::tick(uint32_t now) {
                       (REGEN_FULL_SPEED_MS - REGEN_MIN_SPEED_MS);
   regen_fade = fade < 0 ? 0 : (fade > 1 ? 1 : fade);
   regen_share = brake_regen * regen_fade;
+  // rwd_emrax (docs/regen.md, "rwd_emrax"): no regen travel, its pedal works
+  // the hydraulics from the start. Regen adds to them at the rear, as much as
+  // the rear-only balance has room for over the travel past the deadband
+  // (the BSE's travel standing for the pressure: the hydraulics' torque is
+  // travel x MAX_BRAKE_TORQUE_NM). The driver's only, never in Driverless
+  // Mode, and none with the sensor faulted (its travel reads 0)
+  const double hydraulic_nm =
+      dv_out.stack_drives
+          ? in.dv_command.msg.dv_brake_pressure / car_model::FULL_BRAKE_BAR *
+                car_model::MAX_BRAKE_TORQUE_NM
+          : pedals->get_brake_travel() * car_model::MAX_BRAKE_TORQUE_NM;
+  drivetrain->set_hydraulic_brake(hydraulic_nm);
+  pedal_rear_regen_nm = 0;
+  if (vehicle::THIS.max_rear_brake_share > 0 &&
+      current_state == READY_TO_DRIVE && !dv_out.stack_drives &&
+      !dv_hardware.dsms_on) {
+    const double past = (pedals->get_brake_travel() - REGEN_BRAKE_DEADBAND) /
+                        (1 - REGEN_BRAKE_DEADBAND);
+    if (past > 0) {
+      driver_nm = 0; // the brake overrides the throttle, as the hub cars'
+      const auto &d = drivetrain->drive(0);
+      pedal_rear_regen_nm =
+          drivetrain->rear_regen_room(past * car_model::MAX_BRAKE_TORQUE_NM) *
+          d.gear_eff / d.gear_ratio * regen_fade;
+      if (pedal_rear_regen_nm > 0)
+        regen_share = (past < 1 ? past : 1) * regen_fade;
+    }
+  }
   // Driverless (docs/regen.md, "Driverless"): the stack's regen, each motor
   // its own, while the Driverless System lets it drive and its frame is
   // valid; never otherwise (Emergency, Finished, the hold: the EBS and the
@@ -176,7 +206,9 @@ void VCU::tick(uint32_t now) {
   local_nm = traction.step(now, driver_nm);
   torque_nm = pi.step(now, local_nm, !(driver_nm > 0),
                       drivetrain->max_request());
-  if (regen_share > 0)
+  if (pedal_rear_regen_nm > 0)
+    torque_nm = -pedal_rear_regen_nm; // N m at the EMRAX
+  else if (regen_share > 0)
     torque_nm = -regen_share * drivetrain->max_regen_request();
 
   // Each of ours when the spec's rate says it's due
@@ -186,7 +218,8 @@ void VCU::tick(uint32_t now) {
     send_dv_status_message();
   if (out.dv_actuators.due(now))
     send_dv_actuators_message();
-  if (out.motor_torque.due(now) && drivetrain->count() > 1)
+  // Every car now: rwd_emrax's EMRAX too, as its regen (the stack reads it)
+  if (out.motor_torque.due(now))
     send_motor_torque_message();
   if (out.status.due(now))
     send_status_message();
@@ -326,7 +359,10 @@ void VCU::tick(uint32_t now) {
       if (timer_200hz.check(now)) {
         if (dv_regen_on) {
           drivetrain->command_regen(dv_regen_nm, regen_fade, now);
-          torque_nm = drivetrain->total_wheel_torque();
+          // In the drivetrain's units: rwd_emrax's are N m at the motor
+          torque_nm = drivetrain->count() == 1
+                          ? drivetrain->motor_torque(0)
+                          : drivetrain->total_wheel_torque();
         } else if (pi.per_motor() && !(regen_share > 0) &&
                    drivetrain->count() > 1) {
           // The Pi's torque for each drive, by its position

@@ -116,6 +116,9 @@ private:
   // the most regen asked for this pass (0..1, after the speed rule)
   Freshness charge_limit_heard;
   double regen_share = 0;
+  // rwd_emrax: the brake pedal's regen on top of the hydraulics this pass, N m
+  // at the EMRAX (0 or more; docs/regen.md, "rwd_emrax")
+  double pedal_rear_regen_nm = 0;
   // The stack's regen this pass, per drive, at the motor (0 or more), and
   // whether it asks for any: only while it drives and its frame is valid
   double dv_regen_nm[Drivetrain::MAX_DRIVES] = {};

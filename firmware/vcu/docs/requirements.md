@@ -182,8 +182,8 @@ free travel; the BSE, a rotary pot, measures travel)
 p.92. The powertrain must not regenerate energy at 0-5 km/h.
 
 VCU: no regen at 5 km/h or less on VectorNav's speed, fading in to 8 km/h,
-and none without VectorNav. rwd_emrax never commands negative torque at
-all. **met**, **assumption** (VectorNav's speed is the car's)
+and none without VectorNav; rwd_emrax's regen (docs/regen.md, "rwd_emrax")
+the same. **met**, **assumption** (VectorNav's speed is the car's)
 
 ### EV.3.3.2 — No more than 600 V
 p.92. The maximum voltage between any two points must not exceed 600 V DC

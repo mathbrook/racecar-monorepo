@@ -151,3 +151,52 @@ def test_first_charges_the_pack_and_brakes_as_hard():
     assert first.soc.iloc[-1] > first.soc.iloc[0]
     assert (first.bus_i < -1).any()
     assert first.vx.iloc[-1] == pytest.approx(hyd.vx.iloc[-1], abs=0.5)
+
+
+def _rear_bounds(brake=0.3, vx=20.0, bus_v=500.0, soc=0.6, hydraulic=None):
+    """rwd_emrax's EMRAX regen, blend="first" (#580), at vx with the hydraulics at `hydraulic` N m
+    (default: the whole brake, as at its onset)."""
+    from kmslap.car.powertrain import MotorMap
+    from kmslap.driving.policies import rear_regen
+    car, pack = Car(), Pack(PACKS["cosmx600v"])
+    v_oc = pack.series * float(np.interp(soc, pack.ocv_soc, pack.ocv_cell))
+    rpm = vx / car.tire_radius * car.final_drive * 60 / (2 * np.pi)
+    held = brake * car.max_brake_torque if hydraulic is None else hydraulic
+    return car, rear_regen(RegenPolicy(blend="first"), brake, car, MotorMap("228HV"), rpm, vx, v_oc,
+                           pack.resistance, bus_v, pack, held)
+
+
+def test_first_rwd_emrax_regenerates_its_rear_balance_share():
+    from kmslap.driving.policies import hydraulic_after_rear, rear_axle_share
+    car, m = _rear_bounds(brake=0.2)
+    b, s = car.brake_bias_front, RegenPolicy().max_rear_brake_share
+    k = (s - (1 - b)) / b
+    assert rear_axle_share(RegenPolicy(), car) == pytest.approx(k)
+    wheel = -m * car.final_drive / car.driveline_eff
+    assert wheel == pytest.approx(0.2 * car.max_brake_torque * k)
+    # the hydraulics the rest: the total as asked, the rear's share of it s
+    h = hydraulic_after_rear(0.2, car, m) * car.max_brake_torque
+    assert h + wheel == pytest.approx(0.2 * car.max_brake_torque)
+    assert ((1 - b) * h + wheel) / (h + wheel) == pytest.approx(s)
+
+
+def test_first_rwd_emrax_is_bounded_as_the_vcu_bounds_it():
+    assert _rear_bounds(vx=1.3)[1] == 0.0                   # EV.3.3.3
+    assert _rear_bounds(bus_v=600.0)[1] == 0.0              # EV.3.3.2
+    _, none = _rear_bounds(hydraulic=0.0)                   # no hydraulics: no room at the rear
+    assert none == 0.0
+    car, hard = _rear_bounds(brake=1.0, vx=25.0)            # the BMS's charge limit
+    pack = Pack(PACKS["cosmx600v"])
+    w = 25.0 / car.tire_radius * car.final_drive
+    assert -hard * w * 0.90 <= pack.max_charge_current * 600 + 1
+
+
+def test_first_rwd_emrax_charges_the_pack_and_brakes_as_hard():
+    brake = lambda: ScriptedDriver(pedal=lambda t: 0.0, brake=lambda t: 0.3)
+    kw = dict(t_max=2.0, vx0=20.0, soc0=0.6, log_period=0.01)
+    hyd = drive(brake(), Car(), **kw).df
+    first = drive(brake(), Car(), regen=RegenPolicy(blend="first"), **kw).df
+    assert first.soc.iloc[-1] > first.soc.iloc[0]
+    assert (first.bus_i < -1).any()
+    assert (first.motor_torque < -1).any()
+    assert first.vx.iloc[-1] == pytest.approx(hyd.vx.iloc[-1], abs=0.5)

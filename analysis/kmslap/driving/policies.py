@@ -76,9 +76,11 @@ class RegenPolicy:
     regen efficiency, the fade to 595 V (EV.3.3.2), the rear no more than the bias's
     share; and the hydraulics the rest of the brake, less what the motors gave last
     step (hydraulic_after). The motors' and inverters' losses generating are the
-    model's (the hub motor's efficiency map, from DTI's F-MOT data, both ways). The
-    EMRAX's Cascadia never regenerates, so a car without hub motors brakes on its
-    hydraulics alone, as big-sim's rwd_emrax does.
+    model's (the hub motor's efficiency map, from DTI's F-MOT data, both ways). On
+    rwd_emrax (#580) the EMRAX alone regenerates, at the rear: the stack asks it for
+    rear_axle_share of the brake, so the rear's share of all the braking (its hydraulics
+    and the regen) is max_rear_brake_share, the VCU bounds it the same way (rear_regen)
+    and the hydraulics take the rest (hydraulic_after_rear).
     """
     lift_torque: float = 0.0
     brake_fraction: float = 0.0
@@ -166,6 +168,51 @@ def hub_regen(policy: RegenPolicy, brake: float, car: Car, hub, wheel_rads, vx: 
         m[2] *= k
         m[3] *= k
     return tuple(-x for x in m)
+
+
+def rear_axle_share(policy: RegenPolicy, car: Car) -> float:
+    """blend="first" on a car whose only regen is the EMRAX at the rear axle (rwd_emrax): its
+    regen as a share of the brake asked for, (s - (1 - b)) / b, so with the hydraulics at bias b
+    taking the rest the rear's share of all the braking is max_rear_brake_share s (firmware/vcu
+    docs/regen.md, "rwd_emrax"; 0 if s is no more than the hydraulics' own rear share)."""
+    b, s = car.brake_bias_front, policy.max_rear_brake_share
+    return max((s - (1 - b)) / b, 0.0) if 0 < b < 1 and 0 < s < 1 else 0.0
+
+
+def rear_regen(policy: RegenPolicy, brake: float, car: Car, motor, motor_rpm: float, vx: float,
+               v_oc: float, r_pack: float, bus_v: float, pack, hydraulic_nm: float) -> float:
+    """blend="first" (#580) on rwd_emrax: the EMRAX's regen (N m at the motor, <= 0) for brake
+    pedal 0..1, the stack's ask (rear_axle_share of the brake) bounded as the VCU bounds it
+    (Drivetrain::command_regen): the speed fade, the inverter's regen limit and the motor's
+    curve at its speed, the BMS's continuous charge limit at the VCU's 0.90 regen efficiency, the
+    fade to 595 V, and the rear-only balance against the hydraulics now (hydraulic_nm, at the
+    wheels: regen at most (s - (1 - b)) / (1 - s) of them). motor: the MotorMap."""
+    if brake <= 0:
+        return 0.0
+    asked = brake * car.max_brake_torque * rear_axle_share(policy, car)       # at the wheels
+    fade = min(max((vx - car.regen_min_speed) / max(car.regen_fade_speed - car.regen_min_speed, 1e-6), 0.0), 1.0)
+    rpm = abs(motor_rpm)
+    m = asked * car.driveline_eff / car.final_drive * fade
+    m = min(m, policy.max_torque, float(motor.max_torque(rpm, bus_v)))
+    ccl = min(pack.max_charge_current, max((pack.series * pack.v_cell_max - v_oc) / max(r_pack, 1e-9), 0.0))
+    elec = m * rpm * 2 * math.pi / 60 * policy.vcu_regen_eff
+    scale = min(1.0, ccl * v_oc / elec) if elec > 0 else 1.0
+    lo, hi = policy.bus_v_fade
+    scale *= min(max((hi - bus_v) / (hi - lo), 0.0), 1.0)
+    m *= scale
+    b, s = car.brake_bias_front, policy.max_rear_brake_share
+    room = max((s - (1 - b)) / (1 - s), 0.0) * max(hydraulic_nm, 0.0) if 0 < s < 1 else 0.0
+    m = min(m, room * car.driveline_eff / car.final_drive)
+    return -m
+
+
+def hydraulic_after_rear(brake: float, car: Car, motor_torque: float) -> float:
+    """blend="first" on rwd_emrax: the hydraulics' share of full pressure for brake pedal 0..1,
+    less the EMRAX's delivered regen (motor_torque, N m, - regen) at the wheels through the chain."""
+    if brake <= 0:
+        return 0.0
+    regen = max(-motor_torque, 0.0) * car.final_drive / car.driveline_eff
+    return max(brake * car.max_brake_torque - regen, 0.0) / car.max_brake_torque
 
 
 def hydraulic_after(brake: float, car: Car, hub_torques) -> float:
