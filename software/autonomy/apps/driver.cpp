@@ -67,7 +67,9 @@ constexpr const char* kUsage = R"(Usage: ksu_autonomy_driver [--can IF] [--track
 
 With --map, the supervisor (supervisor.hpp) holds the driver to a creep when perception is gone:
 its nodes' liveliness tokens (ksu/RUN/@alive/perception/...) or no cones for --lost-after, then a
-stop once the budget is spent; it reports on supervisor/status.
+stop once the budget is spent; it reports on supervisor/status. On any line, mapped or given, it
+stops the car for good once the line is lost: 3 m off it or 60 deg from its heading for 0.1 s (a
+spin, off the course).
   --creep-mps V       the speed held to without perception (default 2)
   --lost-after SEC    no cones for this long is perception lost (default 0.5)
   --creep-budget-s SEC, --creep-budget-m M
@@ -394,8 +396,24 @@ int main(int argc, char** argv) {
   if (mapped) {
     perception.emplace(session, std::vector<std::string>(std::begin(kConeTopics), std::end(kConeTopics)));
     nodes.emplace(session);
+  }
+  // On every line it drives, mapped or given: the line lost stops the car for good (#537); with
+  // --map, perception gone too
+  if (!inspection) {
     supervisor.emplace(supervision);
   }
+  // The supervisor's say on what the driver asks, every step it drives a line: the line lost, the
+  // mode's limit. dv_drive_command goes out as always, so the VCU's stack-alive check (DD.3.2.2)
+  // hears the same stack in every mode
+  const auto supervise = [&](double t, bool drives, const ksu_daq::sim::PlanFollower& follower, double vx,
+                             DriveCommand cmd) {
+    if (drives && !cmd.mission_finished && !follower.plan().s.empty() &&
+        supervisor->on_line(t, follower.lateral_error(), follower.heading_error())) {
+      spdlog::warn("t {:.2f} s: supervisor: {}: {}", t, mode_name(supervisor->mode()),
+                   supervisor->status().reason);
+    }
+    return drives ? supervisor->limit(cmd, vx) : cmd;
+  };
   uint32_t supervisor_seq = 0;
   SupervisorMode last_supervisor_mode = SupervisorMode::kNominal;
   Clock::time_point next_supervisor_at{};
@@ -518,9 +536,7 @@ int main(int argc, char** argv) {
           spdlog::warn("t {:.2f} s: supervisor: {}: {}", t, mode_name(s.mode), s.reason);
         }
       }
-      if (drives) {
-        cmd = supervisor->limit(cmd, obs.vx);
-      }
+      cmd = supervise(t, drives, mapped->follower(), obs.vx, cmd);
       if (supervisor->mode() != last_supervisor_mode || now >= next_supervisor_at) {
         last_supervisor_mode = supervisor->mode();
         next_supervisor_at = now + std::chrono::seconds(1);
@@ -554,6 +570,13 @@ int main(int argc, char** argv) {
         publisher.publish("state/estimate", to_message(estimate, seq++));
       }
       cmd = driver->step(t, drives, obs);
+      supervisor->update(t, 0, obs.vx);  // no perception to watch: the line only
+      cmd = supervise(t, drives, driver->follower(), obs.vx, cmd);
+      if (supervisor->mode() != last_supervisor_mode || now >= next_supervisor_at) {
+        last_supervisor_mode = supervisor->mode();
+        next_supervisor_at = now + std::chrono::seconds(1);
+        publisher.publish("supervisor/status", to_message(supervisor->status(), supervisor_seq++));
+      }
       if (driver->finished() && !was_finished) {
         if (driver->follower().plan().closed) {
           spdlog::info("{} laps: the mission's done", driver->laps_done());

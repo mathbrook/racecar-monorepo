@@ -32,6 +32,14 @@ DvScore::DvScore(const Track& track, double half_length, double half_width, doub
   std::sort(crossings_s_.begin(), crossings_s_.end());
 }
 
+void DvScore::set_laps(int laps) {
+  laps_ = laps;
+  const size_t n = track_.x.size();
+  length_ = n > 1 && !track_.s.empty()
+                ? track_.s.back() + std::hypot(track_.x.front() - track_.x.back(), track_.y.front() - track_.y.back())
+                : 0;
+}
+
 void DvScore::cross_lines(double t, double s_after) {
   while (next_crossing_ < crossings_s_.size() && s_after >= crossings_s_[next_crossing_]) {
     crossings_t_.push_back(t);
@@ -58,16 +66,40 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
   const size_t n = tx.size();
   size_t best = i_;
   double best_d = INFINITY;
-  for (size_t j = i_; j < n && ts[j] - ts[i_] <= kSearchAheadM; ++j) {
-    const double d = std::hypot(tx[j] - x, track_.y[j] - y);
-    if (d < best_d) {
-      best_d = d;
-      best = j;
+  if (laps_ > 0) {
+    // Trackdrive's loop: on past its end into the next lap; the line (s 0) crossed when the
+    // nearest point comes round past it
+    for (size_t k = 0; k < n; ++k) {
+      const size_t j = (i_ + k) % n;
+      if ((j >= i_ ? ts[j] - ts[i_] : ts[j] + length_ - ts[i_]) > kSearchAheadM) {
+        break;
+      }
+      const double d = std::hypot(tx[j] - x, track_.y[j] - y);
+      if (d < best_d) {
+        best_d = d;
+        best = j;
+      }
+    }
+    if (best < i_ && start_t_) {
+      ++lap_;
+      lap_t_.push_back(t);
+    }
+  } else {
+    for (size_t j = i_; j < n && ts[j] - ts[i_] <= kSearchAheadM; ++j) {
+      const double d = std::hypot(tx[j] - x, track_.y[j] - y);
+      if (d < best_d) {
+        best_d = d;
+        best = j;
+      }
     }
   }
   i_ = best;
   s_ = ts[i_];
-  cross_lines(t, s_);
+  if (laps_ == 0) {
+    cross_lines(t, s_);
+  } else if (!start_t_ && status == DvStatus::kDriving && speed >= kStoppedBelow) {
+    start_t_ = t;  // staged on the line: the run starts as the car moves off it
+  }
 
   if (status == DvStatus::kDriving || status == DvStatus::kFinished || status == DvStatus::kEmergency) {
     // Cones the car's footprint touches
@@ -117,11 +149,24 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
 
   // The stop: the first standstill past the finish, and how long it takes to be Finished. The EBS
   // test: the first standstill after the remote stop, from where it was pressed
-  const double stop_from = ebs ? stop_pressed_s_.value_or(0) : track_.s_finish;
-  const bool can_stop = ebs ? stop_pressed_s_.has_value() : track_.s_finish >= 0 && s_ > track_.s_finish;
+  // Trackdrive: past the line after the last lap
+  const double stop_from = ebs ? stop_pressed_s_.value_or(0) : laps_ > 0 ? 0.0 : track_.s_finish;
+  const bool can_stop = ebs        ? stop_pressed_s_.has_value()
+                        : laps_ > 0 ? lap_ >= laps_
+                                    : track_.s_finish >= 0 && s_ > track_.s_finish;
   if (!stopped_t_ && speed < kStoppedBelow && can_stop) {
     stopped_t_ = t;
     r_.stopped_at_m = s_ - stop_from;
+  }
+  // Standing in Driving short of the finish (stopped off the course, or by the stack's
+  // supervisor): Finished can't come, and the run ends once it would have been due (DD.2.1.3 b).
+  // The start's 3 s (DD.3.2.3) and the inspection's stands are not that
+  const bool standing = status == DvStatus::kDriving && std::abs(speed) < kStoppedBelow && !can_stop &&
+                        track_.kind != "inspection" && (laps_ == 0 || start_t_);
+  if (standing && !standing_t_) {
+    standing_t_ = t;
+  } else if (!standing) {
+    standing_t_.reset();
   }
   if (stopped_t_ && status == DvStatus::kFinished && !r_.finished_after_stop_s) {
     r_.finished_after_stop_s = t - *stopped_t_;
@@ -140,6 +185,13 @@ void DvScore::step(double t, double x, double y, double psi, double speed, DvSta
   if (settled || (go_t_ && t - *go_t_ > kInspectionMaxS + 10 && track_.kind == "inspection") ||
       (stopped_t_ && t - *stopped_t_ > kFinishedWithinS + kSettleS) ||
       (!r_.ready_after_s && t > kReadyWithinS)) {
+    done_ = true;
+  }
+  if (standing_t_ && t - *standing_t_ > kFinishedWithinS + kSettleS) {
+    r_.standing_since_s = *standing_t_;
+    done_ = true;
+  }
+  if (laps_ > 0 && start_t_ && t - *start_t_ > laps_ * kTrackdriveLapMaxS) {
     done_ = true;
   }
 }
@@ -167,7 +219,15 @@ DvScoreResult DvScore::result() const {
     r.go_to_finished_s = *finished_t_ - *go_t_;
   }
   const size_t expected = crossings_s_.size();
-  if (track_.kind == "skidpad" && crossings_t_.size() >= 2) {
+  if (laps_ > 0) {
+    r.laps_done = lap_;
+    for (size_t k = 0; k < lap_t_.size(); ++k) {
+      r.lap_times_s.push_back(lap_t_[k] - (k == 0 ? *start_t_ : lap_t_[k - 1]));
+    }
+    if (lap_ >= laps_) {
+      r.run_time_s = lap_t_[size_t(laps_) - 1] - *start_t_;
+    }
+  } else if (track_.kind == "skidpad" && crossings_t_.size() >= 2) {
     for (size_t k = 1; k < crossings_t_.size(); ++k) {
       r.lap_times_s.push_back(crossings_t_[k] - crossings_t_[k - 1]);
     }
@@ -184,6 +244,14 @@ DvScoreResult DvScore::result() const {
   }
   if (crossings_t_.size() < expected) {
     fail(std::format("crossed {} of the {} timing lines", crossings_t_.size(), expected));
+  }
+  if (laps_ > 0 && lap_ < laps_) {
+    fail(std::format("{} of the {} laps (DNF)", lap_, laps_));
+  }
+  if (r.standing_since_s) {
+    fail(std::format("stood in Driving from {:.1f} s, {:.0f} m along the line, and never Finished: an unsafe stop "
+                     "(DD.2.1.3 b)",
+                     *r.standing_since_s, s_));
   }
   if (!r.cones.empty()) {
     fail(std::format("{} cones down or out", r.cones.size()));
@@ -235,11 +303,12 @@ DvScoreResult DvScore::result() const {
       fail(std::format("the car moved {:.2f} m (DO.1.3: wheels off the ground)", r.moved_m));
     }
   } else {
+    const double stop_within = track_.stop_within > 0 ? track_.stop_within : kStopZoneM;
     if (!r.stopped_at_m) {
       fail("never stopped past the finish");
-    } else if (*r.stopped_at_m > track_.stop_within) {
+    } else if (*r.stopped_at_m > stop_within) {
       fail(std::format("stopped {:.1f} m past the finish, {:.0f} allowed: an unsafe stop (DD.2.1.3 a)",
-                       *r.stopped_at_m, track_.stop_within));
+                       *r.stopped_at_m, stop_within));
     }
     if (r.final_status != DvStatus::kFinished) {
       fail(std::format("ended {}, not Finished", status_name(r.final_status)));

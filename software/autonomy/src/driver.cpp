@@ -44,14 +44,21 @@ DriveCommand Driver::step(double t, bool driving, const ksu_daq::sim::DriverObs&
   if (!driving) {
     return out;
   }
-  const ksu_daq::sim::DriverCommand cmd = follower_(t, obs);
-  // Done: a lap's after its laps; a DV event's line (open) once past the finish and stopped,
-  // the plan having braked it to a stop in the event's stop zone, or at the line's end
   const auto& plan = follower_.plan();
+  if (plan.closed && !stop_set_) {
+    // A lap plan has no stop of its own: after the laps, a stop kStopPastM past the line
+    follower_.set_stop(laps_ * plan.length + kStopPastM, kStopDecel);
+    stop_set_ = true;
+  }
+  const ksu_daq::sim::DriverCommand cmd = follower_(t, obs);
+  // Done: a lap plan's after its laps and stopped past the line (or well past the stop, still
+  // rolling: the brakes then); a DV event's line (open) once past the finish and stopped, the
+  // plan having braked it to a stop in the event's stop zone, or at the line's end
   const size_t i = follower_.index();
-  const bool done = plan.closed ? follower_.laps_done() >= laps_
-                                : (plan.s[i] >= plan.s_finish && std::hypot(obs.vx, obs.vy) < kStopped) ||
-                                      i + 1 >= plan.s.size();
+  const bool stopped = std::hypot(obs.vx, obs.vy) < kStopped;
+  const bool done = plan.closed ? follower_.laps_done() >= laps_ &&
+                                      (stopped || follower_.distance() > laps_ * plan.length + 2 * kStopPastM)
+                                : (plan.s[i] >= plan.s_finish && stopped) || i + 1 >= plan.s.size();
   if (done) {
     finished_ = true;
     return step(t, driving, obs);

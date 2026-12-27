@@ -44,6 +44,12 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
   status_.perception_nodes = perception_nodes;
   status_.perception_age_s = seen_message_ ? t - last_message_t_ : -1;
 
+  if (line_lost_) {
+    // Stopped for good: perception coming and going changes nothing
+    status_.degraded_s = t - lost_t_;
+    status_.speed_limit_mps = 0;
+    return false;
+  }
   const bool ok = perception_ok(t, perception_nodes);
   if (!ok) {
     messages_since_lost_ = 0;
@@ -106,6 +112,36 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
                             : status_.mode == SupervisorMode::kStopped ? 0.0
                                                                        : -1.0;
   return status_.mode != before;
+}
+
+bool Supervisor::on_line(double t, double lateral_error_m, double heading_error_rad) {
+  if (line_lost_) {
+    return false;
+  }
+  const bool off = std::abs(lateral_error_m) > config_.line_lost_m ||
+                   std::abs(heading_error_rad) > config_.line_lost_heading_rad ||
+                   !std::isfinite(lateral_error_m) || !std::isfinite(heading_error_rad);
+  if (!off) {
+    off_line_since_ = -1;
+    return false;
+  }
+  if (off_line_since_ < 0) {
+    off_line_since_ = t;
+  }
+  if (t - off_line_since_ < config_.line_lost_after_s - 1e-9) {
+    return false;
+  }
+  line_lost_ = true;
+  lost_t_ = t;
+  status_.mode = SupervisorMode::kStopped;
+  status_.degraded_s = 0;
+  status_.speed_limit_mps = 0;
+  status_.reason = fmt::format(
+      "the line is lost: {:.2f} m off it, heading {:.0f} deg from it (past {:.1f} m or {:.0f} deg): stopping "
+      "for good",
+      lateral_error_m, heading_error_rad * 180 / 3.141592653589793, config_.line_lost_m,
+      config_.line_lost_heading_rad * 180 / 3.141592653589793);
+  return true;  // stopped now, or stopped for another reason before (a new one: for good)
 }
 
 DriveCommand Supervisor::limit(DriveCommand cmd, double speed_mps) const {

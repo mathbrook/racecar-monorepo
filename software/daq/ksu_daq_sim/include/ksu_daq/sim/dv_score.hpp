@@ -21,6 +21,16 @@
 // and the drivetrain turning slowly while the car stays put (observe() gives it the steering
 // and the wheels).
 //
+// Trackdrive (set_laps, on a closed track: ac18) is laps of the loop from where the car is staged
+// on the line: the time from moving off to the last lap's crossing, each lap's, cones, off course,
+// and the stop within the stop zone past the line after the last lap (the track's, else
+// autocross's 30 m, DD.4.5) and Finished within 30 s of it. DD.4.6: no trackdrive event in 2027,
+// so this is the FS Germany shape (ten laps) on our own track.
+//
+// Any run ends, and fails, if the car stands in Driving for longer than Finished may take
+// (DD.2.1.3 b: stopped off the course, a supervisor's stop), or trackdrive runs past
+// kTrackdriveLapMaxS a lap.
+//
 // A run passes when it's Finished (the EBS test: Emergency) with none of these wrong and no
 // cones down.
 
@@ -39,7 +49,9 @@ enum class DvStatus { kOff = 0, kReady = 1, kDriving = 2, kEmergency = 3, kFinis
 struct DvScoreResult {
   std::optional<double> ready_after_s;  // staging to Ready
   std::optional<double> run_time_s;     // start to finish (skidpad: the timed laps' mean)
-  std::vector<double> lap_times_s;      // skidpad: its four laps
+  std::vector<double> lap_times_s;      // skidpad: its four laps; trackdrive: each lap done
+  int laps_done = 0;                    // trackdrive
+  std::optional<double> standing_since_s;  // stood in Driving, not past the finish, from (the end)
   std::set<size_t> cones;               // down or out, by index in the track's cones
   std::optional<double> off_course_at_s;  // along the line, the first time
   std::optional<double> stopped_at_m;   // along the line, past the finish
@@ -64,6 +76,11 @@ class DvScore {
   // offset from the centre, for off course
   DvScore(const Track& track, double half_length = 1.4, double half_width = 0.7,
           double wheel_half_track = 0.61);
+
+  // Trackdrive: score laps of a closed track instead of a DV track's lines. Before the first step
+  void set_laps(int laps);
+  int laps() const { return laps_; }
+  int laps_done() const { return lap_; }
 
   // Every step of the run: the time since staging, the car's pose and speed, the VCU's status
   void step(double t, double x, double y, double psi, double speed, DvStatus status);
@@ -97,8 +114,16 @@ class DvScore {
   static constexpr double kWheelsMinMs = 0.1, kWheelsSlowMs = 2.0;
   static constexpr double kStaysWithinM = 0.1;
   static constexpr double kSettleS = 1;          // Finished or Emergency this long: the end
+  static constexpr double kStopZoneM = 30;       // a stop zone where the track gives none (DD.4.5)
+  static constexpr double kTrackdriveLapMaxS = 180;  // trackdrive's whole run: this a lap at most
 
  private:
+  int laps_ = 0;          // trackdrive's
+  double length_ = 0;     // a closed track's lap
+  int lap_ = 0;           // the line crossed since the start
+  std::optional<double> start_t_;
+  std::vector<double> lap_t_;  // each crossing
+  std::optional<double> standing_t_;  // standing in Driving since, not past the finish
   void cross_lines(double t, double s_after);
 
   const Track& track_;

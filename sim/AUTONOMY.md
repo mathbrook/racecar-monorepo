@@ -22,7 +22,7 @@ the sim's clock (`--fast`, The clock below): each scored, in seconds. CI runs:
 - smoke tests that take seconds: the stack starts, a message round-trips through Zenoh
   into an MCAP and back out through replay, and the sim reaches Ready, then Driving;
 - the missions, `big-sim --fast --mission NAME --check` (acceleration, skidpad, autocross, the
-  EBS test, inspection, autocross on the stack's own map) and two faults to Emergency
+  EBS test, inspection, autocross on the stack's own map, two laps of trackdrive) and two faults to Emergency
   (`remote-stop`, `stack-silent`), and one of them run twice to show it's the same run
   (`sim/determinism.sh`). In `_sim.yml`; real time stays on the laptop.
 
@@ -287,6 +287,7 @@ flowchart LR
     subgraph driver["driver (@alive/driver)"]
         watch["NodeWatch<br/>perception tokens"] --> sup
         msgs["cone messages<br/>(age)"] --> sup["Supervisor<br/>nominal / creep / stopped"]
+        line["PlanFollower: off the line,<br/>heading from it (any line,<br/>mapped or given)"] -- "3 m or 60 deg for 0.1 s:<br/>stopped for good" --> sup
         sup -- "limit(): torque cut,<br/>brakes above the creep speed" --> cmd["dv_drive_command<br/>100 Hz, always"]
     end
     sup -- "supervisor/status<br/>SupervisorStatus" --> rec["recorder, plant, Foxglove"]
@@ -294,8 +295,9 @@ flowchart LR
     admin["Zenoh admin space<br/>(publishers, subscribers, tokens)"] --> graph["ksu_autonomy_graph"]
 ```
 
-**The supervisor** (`supervisor.hpp`, the driver's, `--map` only: the driver that drives on a
-known plan doesn't need perception) is a state machine on two inputs: the perception nodes'
+**The supervisor** (`supervisor.hpp`, the driver's; its perception inputs `--map` only: the driver
+that drives on a known plan doesn't need perception, but it has the line check below) is a state
+machine on two perception inputs: the perception nodes'
 tokens (`NodeWatch`, `perception` and what is under it) and the cone messages' age. Perception is
 lost when a token that was there has gone while none is left (at once, though the last message is
 fresh), or no cone message has come for `--lost-after` (0.5 s: five scans of the OS1's 10 Hz).
@@ -306,6 +308,16 @@ Before the first message there is nothing to supervise (no map, no line, the car
 | nominal | perception there | drives as the line asks |
 | creep | perception lost | the speed held to `--creep-mps` (2 m/s): torque cut above it and faded under it, brakes above it (8 bar per m/s over, at most 40); steering as the line asks |
 | stopped | in creep for `--creep-budget-s` (4 s) or `--creep-budget-m` (30 m, braking from speed counts), whichever first | brakes held at 50 bar (a finished mission's), no torque |
+
+**The line lost (#537)**, on every line the driver drives, given (trackdrive, autocross) or mapped:
+the follower's lateral error past 3 m (the car's centre past the edge of any course: DD.4.4.1's
+narrowest is 3 m) or its heading error past 60 deg (a spin; ac18's sliding lap peaks at 14 deg of
+body slip), for 0.1 s, is stopped, for good: no torque, 50 bar, and nothing brings it back to
+nominal (`Supervisor::on_line`). Without it both cars spun on trackdrive and circled off the course
+at full lock, the hub car at 27.6 m/s until its pack was empty: the follower's LQR, 8-170 m off the
+line, saturates the steering, and its speed PI holds the plan's speed. The VCU can't see this (it has
+no track), and the stack has no way yet to ask it for Emergency: the car stands in Driving, braked,
+and the scorer ends the run when Finished would have been due (DD.2.1.3 b).
 
 Back to nominal when a token is there and three messages have come in a row, from creep or from
 stopped alike: from stopped the car goes straight to nominal and launches from standstill, the
@@ -945,3 +957,39 @@ the walk's ends.
   9.1 m/s^2 out of the corner). So it is the fast plan's thin lateral margin on the fixed split,
   which the changed approach exposed, rather than the speed profile or the follower's speed control.
   Nothing was tuned: the fast plans want qp on this car until the load split is looked at again.
+
+### 2026-12-26: trackdrive, ten laps of ac18, scored; the line lost stops the car (#537)
+
+- **Why both cars failed** (`--mission trackdrive`, the default plans and controller): the stack drove
+  autodrive's plan, `plans/ac18_VEHICLE` (kmslap's minimum-time racing line at 0.85 grip, up to
+  33.6 m/s), not a DV plan. The plant's own driver laps it 10 times clean (59.0-59.7 s, rwd_emrax), on
+  the truth with no lag; the stack, through CAN, the stub steering and the VCU, spun at the same
+  corners every lap (s ~700 and ~1035 m), on its own estimate and on the raw VectorNav alike
+  (`--raw-pose`), so not the estimator. Lap wrap was not it: s wraps and the laps count; only once
+  the car is far off does the follower's forward nearest-point window jump (4WD: 546 to 696 m, 85 m
+  off). After a spin the follower's LQR, 8-170 m off the line, saturates the steering at full lock and
+  its speed PI holds the plan's speed: rwd_emrax circled at 5.5 m/s, ng_4wd_dti at 27.6 m/s until
+  the pack was empty. Nothing stopped them: the supervisor ran only with `--map` and only watched
+  perception, and the VCU has no track to see it by. A safety gap, closed here (Supervision, "The
+  line lost"). The plant refused `--check` (ac18 is an endurance track, not a DV one), and the stack,
+  done after its laps, braked at 50 bar from the line's 28 m/s with no stop zone.
+- **The fixes:** `kmslap export-trackdrive` (`plans/ac18_trackdrive_VEHICLE`): ac18's centreline as a
+  loop at the conservative DV plans' limits (0.7 grip, 6 m/s^2, braking 9.6, steady-state feedforward,
+  0.1 s steer preview), a flying lap's speeds over the line, the centreline smoothed first (its kinks,
+  R 2.3-2.9 m, are the car's full-lock turn: the 4WD put down a cone at one at 5 m/s), at most 0.58 m
+  off it and no turn under 4.2 m. The stack's lap plan stops 15 m past the line after its laps
+  (`PlanFollower::set_stop`, `Driver::kStopPastM`). The supervisor's line check on every line. The
+  scorer: trackdrive's laps on a closed track (`DvScore::set_laps`, `--mission-laps`, `big-sim
+  --mission trackdrive --laps N`), and any run standing in Driving short of the finish ends when
+  Finished would have been due (DD.2.1.3 b) instead of running for ever.
+- `big-sim --fast --mission trackdrive --check`, 10 laps, 0 cones, stopped 14.5 m past the line,
+  Finished 0.22 s after: ng_4wd_dti 803.47 s (laps 79.4-84.0 s), rwd_emrax 821.15 s (81.2-85.8 s),
+  2.5-4 min of wall time. CI runs `--laps 2` (165.79 s, 35 s on a laptop). On autodrive's racing plan
+  (the old failure, `--courses`) the supervisor stops each car at its first spin: rwd_emrax 52 s in,
+  82 deg from the line; ng_4wd_dti 35 s in, 3.5 m off it, stopped from 10.8 m/s; each run ends a DNF.
+- The regression (`--fast`, ng_4wd_dti) is unchanged: acceleration 4.44 s, skidpad 5.76, autocross
+  30.68, mapped 43.48 / 40.06 / 35.76, `--laps 1`, ebs-test, inspection, remote-stop, stack-silent,
+  perception-lost and -long all pass; `sim/determinism.sh` on the mapped autocross agrees; the line
+  check never tripped on them.
+- Left (#539): the stack, having stopped the car for a lost line, can't ask the VCU for Emergency
+  (`dv_drive_command` has no abort): the car stands in Driving, braked by the DSB.

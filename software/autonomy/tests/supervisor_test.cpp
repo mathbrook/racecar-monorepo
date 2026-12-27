@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 using namespace ksu_autonomy;
 
 namespace {
@@ -226,4 +228,61 @@ TEST(Supervisor, TheBudgetRefillsOnlyAfterPerceptionStaysHealthy) {
   q.advance(3, true);   // healthy long enough: refilled
   q.advance(2, false);  // 1.5 s of creep, inside a fresh budget
   EXPECT_EQ(q.sup.mode(), SupervisorMode::kCreep);
+}
+
+// The line lost (#537): both cars spun on trackdrive and circled off the course at full lock, one at
+// 27.6 m/s until its pack was empty, with nothing to stop them. Off the line or turned from it past
+// the limits, for long enough, stops the car for good
+TEST(Supervisor, OffTheLineStopsTheCarForGood) {
+  Supervisor sup;
+  double t = 0;
+  for (; t < 1; t += 0.01) {
+    EXPECT_FALSE(sup.on_line(t, 0.4, 0.2));  // a slide on the line: nominal
+    sup.update(t, 0, 20);
+  }
+  EXPECT_EQ(sup.mode(), SupervisorMode::kNominal);
+  EXPECT_FALSE(sup.on_line(t, 3.5, 0.3));  // off: not yet for long enough
+  EXPECT_FALSE(sup.on_line(t + 0.05, 3.5, 0.3));
+  EXPECT_TRUE(sup.on_line(t + 0.1, 3.5, 0.3));
+  EXPECT_EQ(sup.mode(), SupervisorMode::kStopped);
+  EXPECT_TRUE(sup.line_lost());
+  EXPECT_NE(sup.status().reason.find("the line is lost"), std::string::npos) << sup.status().reason;
+  EXPECT_EQ(sup.status().speed_limit_mps, 0);
+  // Stopped: no torque, the brakes held, whatever the follower asks
+  DriveCommand cmd;
+  cmd.torque_nm = 500;
+  cmd.steer_deg = 26.7;
+  const auto out = sup.limit(cmd, 27.6);
+  EXPECT_EQ(out.torque_nm, 0);
+  EXPECT_EQ(out.brake_bar, sup.config().stop_brake_bar);
+  // ...and nothing brings it back: back on the line, perception healthy
+  for (double u = t + 0.2; u < t + 10; u += 0.01) {
+    sup.on_message(u);
+    EXPECT_FALSE(sup.on_line(u, 0, 0));
+    EXPECT_FALSE(sup.update(u, 2, 0));
+  }
+  EXPECT_EQ(sup.mode(), SupervisorMode::kStopped);
+}
+
+TEST(Supervisor, ASpinIsTheLineLostAndABriefExcursionIsNot) {
+  Supervisor spin;
+  // Turned 90 deg from the line, on it: a spin
+  EXPECT_FALSE(spin.on_line(0, 0.5, 1.6));
+  EXPECT_TRUE(spin.on_line(0.1, 0.5, 1.6));
+  EXPECT_EQ(spin.mode(), SupervisorMode::kStopped);
+  // A heading wrapped past pi either way counts the same
+  Supervisor wrapped;
+  wrapped.on_line(0, 0, -3.0);
+  EXPECT_TRUE(wrapped.on_line(0.1, 0, -3.0));
+  // Off for less than line_lost_after_s, then back: nominal
+  Supervisor brief;
+  EXPECT_FALSE(brief.on_line(0, 3.2, 0));
+  EXPECT_FALSE(brief.on_line(0.05, 3.2, 0));
+  EXPECT_FALSE(brief.on_line(0.06, 1.0, 0));
+  EXPECT_FALSE(brief.on_line(0.2, 3.2, 0));  // the time starts again
+  EXPECT_EQ(brief.mode(), SupervisorMode::kNominal);
+  // Not a number: lost
+  Supervisor nan;
+  nan.on_line(0, std::nan(""), 0);
+  EXPECT_TRUE(nan.on_line(0.1, std::nan(""), 0));
 }

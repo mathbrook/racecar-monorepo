@@ -58,6 +58,9 @@ jobs:
             ./result/bin/big-sim --fast --mission "$mission" --check
           done
           ./result/bin/big-sim --fast --mission autocross --map --check
+          # Trackdrive on ac18, two of its ten laps (166 s of sim time, 35 s on a laptop; the ten on a
+          # laptop): the lap over the line, the stop past it, the supervisor's line check
+          ./result/bin/big-sim --fast --mission trackdrive --laps 2 --check
           for fault in remote-stop stack-silent; do
             ./result/bin/big-sim --fast --mission acceleration --fault "$fault"
           done

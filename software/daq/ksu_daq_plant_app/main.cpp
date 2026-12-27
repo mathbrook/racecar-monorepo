@@ -137,6 +137,7 @@ struct Options {
   double go_after = 6;  // press Go once Ready this long (0: only from the gamepad)
   double stop_at = -1;  // press Stop this long into the run (< 0: never)
   bool check = false;   // score the run, passing or failing
+  int mission_laps = 10;  // trackdrive's laps, scored with --check
   bool smoke = false;   // stop once the VCU goes Ready, then Driving
   // With --mission: the cone sensors (sim/AUTONOMY.md step 3), their numbers and where they publish
   std::string sensors = std::string(KSU_DAQ_SHARE_DIR) + "/sensors/cone_sensors.toml";
@@ -180,7 +181,9 @@ void usage(const char* program, std::ostream& out) {
       << "      --stop-at SEC         press Stop SEC into the run\n"
       << "      --check               with --mission on its DV track (kmslap export-dv): score the run as\n"
       << "                            the officials would (Ready in time, the time, cones, off course,\n"
-      << "                            the stop, Finished), stop when it's over, exit 0 if it passed\n"
+      << "                            the stop, Finished), stop when it's over, exit 0 if it passed.\n"
+      << "                            trackdrive: on a closed track (ac18), --mission-laps laps\n"
+      << "      --mission-laps N      trackdrive's laps (default 10)\n"
       << "      --smoke               with --mission: stop once the VCU's Driverless System Status goes\n"
       << "                            Ready, then Driving: exit 0 if it did within 20 s\n"
       << "      --sensors FILE        with --mission: the cone sensors' numbers (default sensors/cone_sensors.toml)\n"
@@ -224,7 +227,7 @@ bool parse(const char* text, T& out) {
 }
 
 enum Long { Inv = 1000, Daq, Pad, TorquePad, ToVcu, Autodrive, PlanOpt, Lateral, SteerAxis, ThrottleAxis, BrakeAxis, ResetButton, Plant, Params, TrackOpt,
-            Host, LapsOpt, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, RunOpt, ConnectOpt, ListenOpt, NoScoutOpt,
+            Host, LapsOpt, MissionLaps, LapWindow, Record, MissionOpt, GoAfter, StopAt, GoButton, StopButton, Check, Smoke, SensorsOpt, RunOpt, ConnectOpt, ListenOpt, NoScoutOpt,
             FaultOpt, StackPid, StateNoise, TireScale, ClockOpt, ClockTimeout };
 
 std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
@@ -248,6 +251,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
     {"host", required_argument, nullptr, Host},
     {"port", required_argument, nullptr, 'p'},
     {"laps", required_argument, nullptr, LapsOpt},
+    {"mission-laps", required_argument, nullptr, MissionLaps},
     {"lap-window", required_argument, nullptr, LapWindow},
     {"record", required_argument, nullptr, Record},
     {"mission", required_argument, nullptr, MissionOpt},
@@ -299,6 +303,7 @@ std::optional<Options> parse_options(int argc, char** argv, int& exit_code) {
       case TrackOpt: o.track = optarg; break;
       case Host: o.host = optarg; break;
       case LapsOpt: ok = parse(optarg, o.laps) && o.laps > 0; break;
+      case MissionLaps: ok = parse(optarg, o.mission_laps) && o.mission_laps > 0; break;
       case LapWindow: {
         const std::string_view w(optarg);
         const auto colon = w.find(':');
@@ -872,14 +877,22 @@ int main(int argc, char** argv) {
   bool supervisor_reason = false, sensors_alive = true;
   // The EBS test on its own track decides when to press Stop, so it follows the run too
   const bool ebs_test = o.mission && *o.mission == dv::Mission::kEbsTest && track->kind == "ebs-test" && o.stop_at < 0;
+  // Trackdrive is laps of a closed track (ac18, an endurance course: there's no DV trackdrive track)
+  const bool trackdrive = o.mission && *o.mission == dv::Mission::kTrackdrive;
   if (o.check) {
-    if (track->kind.empty() || track->kind != dv::mission_name(*o.mission)) {
-      spdlog::critical("--check: {} isn't a {} track (kmslap export-dv)", track->name, dv::mission_name(*o.mission));
+    if (trackdrive ? !track->closed
+                   : track->kind.empty() || track->kind != dv::mission_name(*o.mission)) {
+      spdlog::critical("--check: {} isn't a {} track ({})", track->name, dv::mission_name(*o.mission),
+                       trackdrive ? "a closed one" : "kmslap export-dv");
       return 1;
     }
   }
   if (o.check || ebs_test) {
     score.emplace(*track);
+    if (trackdrive) {
+      score->set_laps(o.mission_laps);
+      spdlog::info("trackdrive: {} laps of {}, scored", o.mission_laps, track->name);
+    }
   }
   if (o.check || o.smoke || o.fault || o.perception_fault || ebs_test) {
     dv_status_reader = std::make_unique<SocketCanReader>(o.daq, [&](const CanFrame& f) {
@@ -1495,8 +1508,13 @@ int main(int argc, char** argv) {
             const double wheels = (std::abs(x[size_t(s->omega[2])]) + std::abs(x[size_t(s->omega[3])])) / 2 * tire_radius;
             score->observe(dv_hw && dv_hw->steering_engaged() ? dv_hw->steering_deg() : 0.0, wheels);
           }
+          const int laps_before = score->laps_done();
           score->step(double(tick) * 1e-3, x[size_t(s->X)], x[size_t(s->Y)], x[size_t(s->psi)], x[size_t(s->vx)],
                       status);
+          if (score->laps_done() > laps_before) {
+            spdlog::info("t {:.2f} s: lap {} of {}, {} cones", double(tick) * 1e-3, score->laps_done(), score->laps(),
+                         cones_hit.size());
+          }
           finished = o.check && score->done();
         }
         // --smoke: Ready, then Driving, within kSmokeWithinS
@@ -1681,8 +1699,10 @@ int main(int argc, char** argv) {
                    track->name, opt(r.ready_after_s, "s"), opt(r.go_to_finished_s, "s"), r.steer_min_deg,
                    r.steer_max_deg, r.steer_crossings, r.wheel_speed_peak_ms, r.moved_m);
     } else {
-      spdlog::info("{}: Ready after {}, time {}{}, {} cones, stopped {} past the finish, Finished {} after",
-                   track->name, opt(r.ready_after_s, "s"), opt(r.run_time_s, "s"),
+      spdlog::info("{}: Ready after {}, {}time {}{}, {} cones, stopped {} past the finish, Finished {} after",
+                   track->name, opt(r.ready_after_s, "s"),
+                   trackdrive ? fmt::format("{} of {} laps, ", r.laps_done, score->laps()) : "",
+                   opt(r.run_time_s, "s"),
                    r.lap_times_s.empty() ? "" : fmt::format(" (laps {:.2f})", fmt::join(r.lap_times_s, ", ")),
                    r.cones.size(), opt(r.stopped_at_m, "m"), opt(r.finished_after_stop_s, "s"));
     }
