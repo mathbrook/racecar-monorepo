@@ -75,6 +75,7 @@ void VCU::tick(uint32_t now) {
       dvi.stack_abort_reason = dv::AbortReason(cmd.dv_abort_reason);
     }
     const dv::Status dv_before = driverless.status();
+    const bool held_before = driverless.abort_holds_relay();
     dvi.ts_active = current_state == TRACTIVE_SYSTEM_ENERGIZED ||
                     current_state == TRACTIVE_SYSTEM_ENABLED ||
                     current_state == READY_TO_DRIVE;
@@ -88,6 +89,12 @@ void VCU::tick(uint32_t now) {
       hal::log(long(driverless.reason()));
       hal::log(", the stack's ");
       hal::log(long(driverless.abort_reason()));
+      hal::logln("");
+    }
+    if (driverless.abort_holds_relay() && !held_before) {
+      hal::log("Driverless: the stack's abort holds the DV relay open, the "
+               "stack's reason ");
+      hal::log(long(driverless.held_reason()));
       hal::logln("");
     }
 

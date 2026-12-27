@@ -312,7 +312,7 @@ Before the first message there is nothing to supervise (no map, no line, the car
 | nominal | perception there | drives as the line asks |
 | creep | perception lost | the speed held to `--creep-mps` (2 m/s): torque cut above it and faded under it, brakes above it (8 bar per m/s over, at most 40); steering as the line asks |
 | stopped | in creep for `--creep-budget-s` (4 s) or `--creep-budget-m` (30 m, braking from speed counts), whichever first | brakes held at 50 bar (a finished mission's), no torque |
-| stopped, aborted | the line lost; perception lost for 20 s; the stack's own fault (below) | as stopped, for good, and `dv_abort` with its reason in every frame: the VCU goes to Emergency |
+| stopped, aborted | the line lost; perception lost 20 s without a break while Driving; the stack's own fault (below) | as stopped, for good, and `dv_abort` with its reason in every frame: the VCU goes to Emergency |
 
 ```mermaid
 stateDiagram-v2
@@ -322,7 +322,7 @@ stateDiagram-v2
     creep --> stopped: the budget spent (4 s, 30 m)
     nominal --> stopped: 3 losses in 10 s
     stopped --> nominal: a token, 3 messages in a row
-    stopped --> aborted: perception lost 20 s (perception lost)
+    stopped --> aborted: perception lost 20 s unbroken, in Driving
     nominal --> aborted: the line lost (off course),<br/>no pose 1 s (stack fault)
     creep --> aborted: the line lost, no pose
     stopped --> aborted: the line lost, no pose
@@ -339,9 +339,12 @@ line, saturates the steering, and its speed PI holds the plan's speed. The VCU c
 no track), so the stack ends the run (below).
 
 **Ending the run (#539).** A run the stack can't go on with ends: the line lost (off course),
-perception lost for `perception_abort_after_s` (20 s from the loss, stopped and not back: under
-DD.2.1.3 b's 30 s from stopping to Finished, and well past the 10 s `perception-lost-long` gap), or
-the driver's own fault (`Supervisor::fault`: no pose for 1 s while the VCU lets it drive). The
+perception lost for `perception_abort_after_s` (20 s of one unbroken loss while the VCU lets the
+stack drive, and stopped: under DD.2.1.3 b's 30 s from stopping to Finished, well past the 10 s
+`perception-lost-long` gap; short losses don't add up to it, and a perception restart while staging
+never counts), or the driver's own fault (`Supervisor::fault`: no pose for 1 s while the VCU lets it
+drive). The line check runs only while the VCU lets the stack drive, so off course is gated the same
+way. Inspection runs no supervisor (the car is on stands), so the stack never aborts it. The
 supervisor latches the abort for the program's life, and every `dv_drive_command` from then on
 carries `dv_abort` and `dv_abort_reason` (1 off course, 2 perception lost, 3 stack fault), inside its
 counter and CRC. The VCU takes it as a fault: relay open, the EBS, Emergency, `vcu_dv_reason` stack
@@ -1037,7 +1040,7 @@ the walk's ends.
   fault is; the relay won't close while the stack aborts; after Finished it changes nothing. Tests in
   `test_driverless` (mid-run, in Ready and before, finishing, repeated, after Finished, a corrupt
   frame, a reason without the bit, through the firmware over CAN).
-- **The stack** (`supervisor.hpp`): the line lost, perception lost for 20 s, or no pose for 1 s while
+- **The stack** (`supervisor.hpp`): the line lost, perception lost 20 s without a break while Driving, or no pose for 1 s while
   the VCU lets it drive end the run, latched; every frame carries the abort, and the brakes stay asked
   for. `SupervisorStatus.abort`.
 - **The sim:** `--fault off-course` (the stub steering runs to full lock silently): on autocross, the

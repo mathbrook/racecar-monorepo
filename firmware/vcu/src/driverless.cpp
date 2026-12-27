@@ -106,7 +106,11 @@ Outputs DriverlessSystem::step(const Inputs &in, uint32_t now_ms) {
 
   // The DV relay closes in Driverless Mode once the brakes hold pressure
   // (DT.4), and only once a run. Never while the stack says the run's over:
-  // a stack that aborted stays aborted until it's restarted
+  // a stack that aborted stays aborted until it's restarted. Said in
+  // vcu_dv_status while it holds the relay open, so the DSO knows why the car
+  // never reaches Ready
+  held = !relay && !relay_opened && in.stack_abort;
+  held_why = held ? in.stack_abort_reason : AbortReason::NONE;
   if (!relay && !relay_opened && in.dsms_on && driverless(in.mission) &&
       in.ebs == Ebs::ARMED && in.dsb_ok && in.brakes_engaged &&
       !in.stack_abort) {

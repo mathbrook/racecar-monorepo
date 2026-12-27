@@ -163,6 +163,10 @@ public:
   Reason reason() const { return why; }
   // The stack's reason, when reason() is STACK_ABORT (NONE otherwise)
   AbortReason abort_reason() const { return abort_why; }
+  // The stack is asking for an abort before this run's relay has closed: the
+  // relay stays open (the car never reaches Ready), and this is its reason
+  bool abort_holds_relay() const { return held; }
+  AbortReason held_reason() const { return held_why; }
   // The mission locked in when the relay closed (NONE when it's open)
   Mission mission() const { return locked; }
 
@@ -175,6 +179,8 @@ private:
   Status current = Status::OFF;
   Reason why = Reason::NONE;
   AbortReason abort_why = AbortReason::NONE;
+  bool held = false; // the stack's abort holding the relay open before it closed
+  AbortReason held_why = AbortReason::NONE;
   Mission locked = Mission::NONE;
   bool relay = false;
   bool relay_opened = false; // opened this run: stays open until start_over

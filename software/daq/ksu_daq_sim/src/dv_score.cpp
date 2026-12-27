@@ -217,7 +217,9 @@ const char* DvScore::reason_name(int reason) {
 
 const char* DvScore::abort_reason_name(int abort_reason) {
   static constexpr const char* kNames[] = {"no reason given", "off course", "perception lost", "stack fault"};
-  return abort_reason >= 0 && abort_reason < int(std::size(kNames)) ? kNames[abort_reason] : "?";
+  return abort_reason >= 0 && abort_reason < int(std::size(kNames)) ? kNames[abort_reason]
+         : abort_reason < 16                                          ? "reserved"
+                                                                      : "?";
 }
 
 bool DvScore::ebs_stop_due() const {

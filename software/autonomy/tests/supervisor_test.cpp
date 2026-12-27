@@ -16,6 +16,7 @@ struct Scene {
   int nodes = 2;
   double speed = 2;  // m/s: a creep, so the time budget decides unless a test sets a speed
   double last_message = -1;
+  bool driving = true;  // the VCU lets the stack drive
 
   explicit Scene(SupervisorConfig config = {}) : sup(config) {}
 
@@ -27,7 +28,7 @@ struct Scene {
         sup.on_message(t);
         last_message = t;
       }
-      sup.update(t, nodes, speed);
+      sup.update(t, nodes, speed, driving);
     }
   }
 };
@@ -331,6 +332,32 @@ TEST(Supervisor, PerceptionGoneForGoodAbortsTheRun) {
   s.advance(5, true);
   EXPECT_EQ(s.sup.mode(), SupervisorMode::kStopped);
   EXPECT_TRUE(s.sup.aborted());
+}
+
+TEST(Supervisor, PerceptionLostWhileStagingNeverAborts) {
+  // A perception restart in Ready (the VCU not letting the stack drive) mustn't end the run
+  Scene s;
+  s.driving = false;
+  s.advance(2, true);
+  s.advance(60, false);
+  EXPECT_FALSE(s.sup.aborted());
+  // Driving now, still without perception: its own 20 s from here, not from the loss
+  s.driving = true;
+  s.advance(s.sup.config().perception_abort_after_s - 1, false);
+  EXPECT_FALSE(s.sup.aborted());
+  s.advance(1.5, false);
+  EXPECT_TRUE(s.sup.aborted());
+}
+
+TEST(Supervisor, ShortLossesDontAddUpToAnAbort) {
+  // Losses of 8 s, each back for 0.5 s: 40 s lost in all, never 20 s without a break
+  Scene s;
+  s.advance(2, true);
+  for (int i = 0; i < 5; ++i) {
+    s.advance(8, false);
+    s.advance(0.5, true);
+  }
+  EXPECT_FALSE(s.sup.aborted());
 }
 
 TEST(Supervisor, PerceptionBackInTimeIsNoAbort) {

@@ -67,7 +67,7 @@ bool Supervisor::perception_ok(double t, int nodes) const {
   return fresh && token;
 }
 
-bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
+bool Supervisor::update(double t, int perception_nodes, double speed_mps, bool driving) {
   const double dt = started_ ? std::max(t - last_t_, 0.0) : 0.0;
   started_ = true;
   last_t_ = t;
@@ -86,6 +86,13 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
   const bool ok = perception_ok(t, perception_nodes);
   if (!ok) {
     messages_since_lost_ = 0;
+  }
+  // The perception abort's clock: one unbroken loss while the VCU lets the stack drive (not a
+  // total over losses, and nothing while staging: a restart in Ready mustn't end the run)
+  if (ok || !driving) {
+    lost_driving_since_ = -1;
+  } else if (lost_driving_since_ < 0) {
+    lost_driving_since_ = t;
   }
   const SupervisorMode before = status_.mode;
   if (status_.mode == SupervisorMode::kNominal) {
@@ -140,11 +147,13 @@ bool Supervisor::update(double t, int perception_nodes, double speed_mps) {
           "crept)",
           status_.degraded_s, config_.creep_budget_s, config_.creep_budget_m, status_.degraded_m);
     }
-    // Stopped, and perception not back for too long: the run can't go on (#539)
-    if (status_.mode == SupervisorMode::kStopped && status_.degraded_s >= config_.perception_abort_after_s) {
+    // Stopped, and perception gone for too long without a break while driving: the run can't go on
+    // (#539)
+    if (status_.mode == SupervisorMode::kStopped && lost_driving_since_ >= 0 &&
+        t - lost_driving_since_ >= config_.perception_abort_after_s) {
       return abort(t, AbortReason::kPerceptionLost,
-                   fmt::format("perception lost for {:.1f} s (past {:.0f} s)", status_.degraded_s,
-                               config_.perception_abort_after_s));
+                   fmt::format("perception lost for {:.1f} s without a break while driving (past {:.0f} s)",
+                               t - lost_driving_since_, config_.perception_abort_after_s));
     }
   }
   status_.speed_limit_mps = status_.mode == SupervisorMode::kCreep     ? config_.creep_mps

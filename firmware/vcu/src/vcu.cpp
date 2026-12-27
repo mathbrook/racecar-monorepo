@@ -690,7 +690,12 @@ void VCU::send_dv_status_message() {
   m.vcu_dv_remote_stop = dv_hardware.remote_stop;
   m.vcu_dv_go = dv_hardware.go;
   m.vcu_dv_stack_alive = in.dv_command.valid(now_ms);
-  m.vcu_dv_abort_reason = uint8_t(driverless.abort_reason());
+  // The stack's reason for the Emergency it asked for, or for the abort that
+  // holds the relay open before it ever closed
+  m.vcu_dv_abort_reason = uint8_t(driverless.abort_holds_relay()
+                                      ? driverless.held_reason()
+                                      : driverless.abort_reason());
+  m.vcu_dv_abort_held = driverless.abort_holds_relay();
   m.vcu_dv_rejected_frames = in.dv_command.bad_frames();
   daq_can->send_controller_message(frame(out.dv_status));
 }

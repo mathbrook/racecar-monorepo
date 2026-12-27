@@ -70,7 +70,7 @@ its nodes' liveliness tokens (ksu/RUN/@alive/perception/...) or no cones for --l
 stop once the budget is spent; it reports on supervisor/status. On any line, mapped or given, it
 stops the car for good once the line is lost: 3 m off it or 60 deg from its heading for 0.1 s (a
 spin, off the course). A run it can't go on with it ends (#539): the line lost, perception lost
-for 20 s, or no pose for 1 s while the VCU lets it drive; dv_drive_command then carries dv_abort
+for 20 s without a break while driving, or no pose for 1 s while the VCU lets it drive; dv_drive_command then carries dv_abort
 and its reason in every frame, and the VCU goes to Emergency.
   --creep-mps V       the speed held to without perception (default 2)
   --lost-after SEC    no cones for this long is perception lost (default 0.5)
@@ -555,7 +555,7 @@ int main(int argc, char** argv) {
       // Supervision: perception gone holds the speed to a creep and then stops the car; it only
       // lowers what the line asks for. dv_drive_command below goes out as always, so the VCU's
       // stack-alive check (DD.3.2.2) hears the same stack in every mode
-      if (supervisor->update(t, int(nodes->count_under("perception")), obs.vx)) {
+      if (supervisor->update(t, int(nodes->count_under("perception")), obs.vx, vcu_lets_drive)) {
         const auto& s = supervisor->status();
         if (s.mode == SupervisorMode::kNominal) {
           spdlog::info("t {:.2f} s: perception is back: driving as planned", t);
@@ -597,7 +597,7 @@ int main(int argc, char** argv) {
         publisher.publish("state/estimate", to_message(estimate, seq++));
       }
       cmd = driver->step(t, drives, obs);
-      supervisor->update(t, 0, obs.vx);  // no perception to watch: the line only
+      supervisor->update(t, 0, obs.vx, vcu_lets_drive);  // no perception to watch: the line only
       cmd = supervise(t, drives, driver->follower(), obs.vx, cmd);
       if (supervisor->mode() != last_supervisor_mode || now >= next_supervisor_at) {
         last_supervisor_mode = supervisor->mode();

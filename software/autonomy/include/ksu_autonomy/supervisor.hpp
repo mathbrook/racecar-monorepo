@@ -18,8 +18,9 @@
 // the program's life and goes to the VCU in every dv_drive_command (dv_abort, dv_abort_reason),
 // which opens the DV relay: the EBS brakes, Emergency. The aborts:
 //   off course       the line lost (above);
-//   perception lost  stopped without perception for `perception_abort_after_s` since it was lost
-//                    (DD.2.1.3 b: a car stopped in Driving must be Finished within 30 s);
+//   perception lost  stopped, and perception gone without a break for `perception_abort_after_s`
+//                    while the VCU lets the stack drive (DD.2.1.3 b: a car stopped in Driving
+//                    must be Finished within 30 s); never while staging;
 //   stack fault      the driver's own (fault()): no pose while the VCU lets it drive.
 // Until the VCU's Emergency the brakes stay held (limit(), whether the VCU lets the stack drive or
 // not): belt and braces.
@@ -69,8 +70,9 @@ struct SupervisorConfig {
   double line_lost_m = 3.0;
   double line_lost_heading_rad = 1.0472;  // 60 deg
   double line_lost_after_s = 0.1;
-  // Perception lost this long (from the loss: the creep and the stop count) and not back: the run
-  // ends (#539). Under DD.2.1.3 b's 30 s from stopping to Finished, and well past a short gap
+  // Perception lost this long without a break while driving (the creep and the stop count), and
+  // stopped: the run ends (#539). Under DD.2.1.3 b's 30 s from stopping to Finished, and well past
+  // a short gap; a series of short losses doesn't add up to it
   double perception_abort_after_s = 20;
 };
 
@@ -98,9 +100,10 @@ class Supervisor {
   // A perception message arrived at time t (s)
   void on_message(double t);
 
-  // Every driver step: the time, how many perception nodes hold a token, the car's speed (m/s).
-  // True if the mode changed (the reason says why)
-  bool update(double t, int perception_nodes, double speed_mps);
+  // Every driver step: the time, how many perception nodes hold a token, the car's speed (m/s),
+  // and whether the VCU lets the stack drive (Driving: only then can perception's loss end the
+  // run). True if the mode changed (the reason says why)
+  bool update(double t, int perception_nodes, double speed_mps, bool driving = true);
 
   // Every step the driver drives a line: how far the car is off it (m, + left) and how far its
   // heading is from the line's (rad). Off it by more than line_lost_m, or turned from it by more
@@ -142,9 +145,10 @@ class Supervisor {
   double last_t_ = 0, lost_t_ = 0;
   double spent_s_ = 0, spent_m_ = 0;  // the creep budget used by losses that ended, until refilled
   double healthy_since_ = -1;
-  std::deque<double> losses_;    // when each recent loss began
-  int messages_since_lost_ = 0;  // while degraded: messages in a row since perception was last not ok
-  double off_line_since_ = -1;   // on_line: since when the car has been off the line or turned from it
+  std::deque<double> losses_;       // when each recent loss began
+  int messages_since_lost_ = 0;     // while degraded: messages in a row since perception was last not ok
+  double lost_driving_since_ = -1;  // perception lost without a break while driving, since
+  double off_line_since_ = -1;      // on_line: since when the car has been off the line or turned from it
   bool line_lost_ = false;
 };
 

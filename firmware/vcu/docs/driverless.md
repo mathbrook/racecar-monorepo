@@ -71,7 +71,7 @@ After an Emergency, the run starts over only once the DSMS is off and the EBS re
 
 The stack decides when a run can't go on: its supervisor (`software/autonomy`
 `supervisor.hpp`) has lost the line (3 m off it or 60 deg from it: a spin, off the course),
-has been without perception for 20 s, or the driver has no pose while the VCU lets it drive.
+has been without perception for 20 s unbroken while driving, or the driver has no pose while the VCU lets it drive.
 The VCU can't see any of this (it has no track), so the stack asks for Emergency in the
 frame it already sends:
 
@@ -106,6 +106,14 @@ sequenceDiagram
 - **Logged.** `vcu_dv_reason` is stack abort (10) and `vcu_dv_abort_reason` the stack's
   reason, kept with it until the next run's relay closes; the VCU's serial log says
   `Driverless: Emergency, reason 10, the stack's 1`.
+- **Before the relay closes.** An abort while staging, before this run's relay has closed,
+  keeps it open: the car never reaches Ready. `vcu_dv_abort_held` says so, with the stack's
+  reason in `vcu_dv_abort_reason`, and the serial log says `Driverless: the stack's abort
+  holds the DV relay open`. The stack only aborts for perception or a missing pose while the
+  VCU lets it drive, so this is a stack that aborted in an earlier run and wasn't restarted.
+- **Not in inspection.** The inspection mission (DO.1.3: on stands, the stack's sweep) runs no
+  supervisor, so the stack never aborts it. Its stops are the VCU's: the remote stop, the
+  faults above, and Finished after the 26 s drive.
 
 ## A run
 

@@ -647,6 +647,7 @@ TEST_CASE("[DO.1.1.1] the stack's abort in Ready and before it: Emergency") {
 TEST_CASE("the stack aborting before the relay closes: it never closes") {
   Bench b;
   b.in.stack_abort = true;
+  b.in.stack_abort_reason = dv::AbortReason::PERCEPTION_LOST;
   b.stage(Mission::ACCELERATION);
   b.run(dv::READY_BEFORE_GO_MS);
   b.press_go();
@@ -654,6 +655,18 @@ TEST_CASE("the stack aborting before the relay closes: it never closes") {
   CHECK(b.dv.status() == Status::OFF);
   CHECK_FALSE(b.out.ready_to_drive);
   CHECK(b.out.hold_brakes); // the DSB still holds the car
+  // Said, so the DSO knows why the car never reaches Ready
+  CHECK(b.dv.abort_holds_relay());
+  CHECK(b.dv.held_reason() == dv::AbortReason::PERCEPTION_LOST);
+  CHECK(b.dv.reason() == Reason::NONE); // no run to have ended
+  // The stack restarted: the relay closes, nothing held
+  b.in.stack_abort = false;
+  b.in.stack_abort_reason = dv::AbortReason::NONE;
+  b.run(100);
+  CHECK(b.out.close_relay);
+  CHECK(b.dv.status() == Status::READY);
+  CHECK_FALSE(b.dv.abort_holds_relay());
+  CHECK(b.dv.held_reason() == dv::AbortReason::NONE);
 }
 
 TEST_CASE("the stack's abort while finishing, before the standstill: Emergency") {
