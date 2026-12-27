@@ -108,6 +108,37 @@ Rev3's input: `+GLV` → T1 CMC → R63 3 mΩ → Q9 IXTA24P085T (P-FET, reverse
 - U12 SHDN, EN, FLT, IN+, AOUT unconnected: check the datasheet's handling of each (pending).
 - A surge stopper limits linearly until its timer runs out: FET SOA for the timer length is the design check (sim S1).
 
+
+## Input front end for 60 V (from the datasheets, 2026-12-27)
+
+| | LTC4367 (user's pick) | LT4356-1 (rev3) | LM74930-Q1 (today) |
+|---|---|---|---|
+| Abs max on the input | VIN -40..100 V; VOUT, UV, SHDN 80 V; OV 5 V (Rev. D p.2) | VCC, SHDN -60..100 V; OUT 80 V (p.2) | A -65..70 V (SNOSDF6 6.1) |
+| Over-voltage | **cuts off** in ~1 µs at OV = 0.5 V rising, 25 mV hysteresis; back on after 32 ms (-1: 500 µs) | **linear clamp** at FB = 1.25 V until the timer (TMR) runs out, then off, retries when TMR falls to 0.5 V | clamp (OVCLAMP) or cut-off (OV) |
+| Current limit / breaker | **none** | yes: 50 mV (42.5-55 mV H grade) across the sense resistor, on the same timer | yes: breaker + short-circuit trip |
+| Reverse | -40 V (chip); back-to-back FETs block | -60 V (chip); needs its own reverse FET/diode | -65 V |
+| AEC-Q100 | **yes** (LTC4367HDD#W, -40..125 °C, DFN-8) | not stated | yes |
+| 60 V sustained | off, no dissipation | clamps, FET burns (VIN - VOUT) x I for the timer, then retries | TVS conducts; 70 V part has no TVS margin |
+
+**Proposed:** `LV_IN` → bidirectional TVS (SMBJ60CA class, VBR > 66 V, Vc < 100 V) → LTC4367HDD#W
+with back-to-back 100 V N-FETs (M1 forward block, M2 reverse block; Rev. D Fig. 7), UV about 8 V
+and OV about 35 V from one divider on the raw input. The VIN pin goes through 1k + a bidirectional
+~34 V clamp (Rev. D Fig. 20, "12 V application with 150 V transient protection"), so the chip sees
+at most about ±37 V while the FETs take ±60 V. Overcurrent: either keep the LM74930 behind it as
+the breaker (a third FET in the path, ~1.9 W more at 17.6 A worst case) or a board fuse.
+**Decision for the user.**
+
+### Rev3 checked against LT4356 Rev. D
+
+- **IN+ is floating**: the datasheet says "Connect to ground if unused" (pin functions).
+- **C41 (TMR)**: the datasheet needs at least 10 nF to compensate the loop and recommends a 10 V X7R.
+  The BOM line describes a 10 pF 0402 part (value field 0.1 µF). If 10 pF was fitted, the gate loop
+  had no compensation.
+- SHDN floating is allowed (internal 4 µA pull-up) unless board leakage exceeds 1 µA.
+- FB 59k/4.99k: clamp at 1.25 x 64/4.99 = 16.0 V, right for 12 V only.
+- D22 5.0SMDJ14A (14 V standoff) on `+GLV`: conducts on any input above about 15.6 V.
+- R67 0402: 0.2 W at 60 V.
+
 ## Simulations to run
 
 LTspice XVII is installed (`C:\Program Files\LTC\LTspiceXVII`, batch `XVIIx64.exe -b`) with models
