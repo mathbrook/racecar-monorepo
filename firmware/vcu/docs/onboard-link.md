@@ -124,8 +124,7 @@ The stack's commands may fail over to CAN mid-run, and the run goes on. The reas
 
 The alternative, a safe stop on any failover in Driving, is one switch:
 `DV_COMMANDS_CAN_BACKUP false` (parameters.hpp) makes the stack's streams on-board only, so a dead
-link is a silent stack and the EBS. **Question for the user:** keep the failover in driverless
-mode (recommended), or stop on it?
+link is a silent stack and the EBS. **Decided** (user, 2026-12-27): keep the failover on in driverless mode.
 
 ## The modules' side
 
